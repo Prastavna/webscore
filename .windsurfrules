@@ -1,7 +1,9 @@
 # General Code Style & Formatting
 - Follow the Airbnb Style Guide for code formatting.
+- Use small caps for folder names.
 - Use PascalCase for Vue component file names (e.g., UserCard.vue, not user-card.vue).
 - Prefer named exports for components.
+- Use biomejs for linting and formatting.
 
 # Project Structure & Architecture
 - Follow Vue.js patterns
