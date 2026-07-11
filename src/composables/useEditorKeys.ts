@@ -27,6 +27,13 @@ export function useEditorKeys() {
 	const store = useScoreStore();
 
 	function onKeyDown(e: KeyboardEvent) {
+		// Save works everywhere, including while editing the title field.
+		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+			e.preventDefault();
+			void store.saveToCloud();
+			return;
+		}
+
 		if (inFormField(e.target)) return;
 
 		// Undo / redo

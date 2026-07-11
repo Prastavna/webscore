@@ -1,0 +1,35 @@
+---
+name: verify
+description: Build, launch, and drive WebScore headlessly to verify changes at the UI surface.
+---
+
+# Verifying WebScore
+
+Vue 3 + Vite SPA, no router, no tests. Verify at the browser surface.
+
+## Launch
+
+```bash
+bun run dev   # note the port it prints — 5173 is often taken, it falls back to 5174+
+```
+
+## Drive (headless, no playwright package installed)
+
+Use the playwright-cached headless shell directly via CDP with node 24's native WebSocket:
+
+- Binary: `~/.cache/ms-playwright/chromium_headless_shell-1228/chrome-headless-shell-linux64/chrome-headless-shell`
+- Launch with `--remote-debugging-port=<port> --no-sandbox about:blank`, poll `http://127.0.0.1:<port>/json` for the page target, connect to `webSocketDebuggerUrl`.
+- Useful CDP calls: `Runtime.enable`, `Page.navigate`, `Runtime.evaluate` (`awaitPromise`, `returnByValue`), `Page.captureScreenshot`.
+- Wait ~2.5s after navigate for VexFlow to render.
+
+## Flows worth driving
+
+- Note entry: dispatch `keydown` for letters a–g on `window`; check `svg .vf-notehead` count grows.
+- Toolbar buttons: find by trimmed `textContent` (`New`, `Save`, `My scores`, `Play`).
+- Toasts: `[data-sonner-toast]` elements, read `textContent`.
+- Confirm dialogs: override `window.confirm = () => true` before clicking New / examples / remove-part.
+
+## Gotchas
+
+- Cloud save (Supabase `scores` table) needs a signed-in Google session — not drivable headlessly; verify the signed-out gating toasts instead and say so.
+- Keyboard shortcuts are ignored when focus is in a form field (except Ctrl+S).

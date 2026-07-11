@@ -34,3 +34,7 @@ dist-ssr
 .env.development.local
 .env.test.local
 .env.production.local
+client_secret_*.json
+
+# Supabase
+supabase/.temp

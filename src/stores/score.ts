@@ -15,7 +15,10 @@ import {
 } from "@/core/model";
 import { findStringFret, nearestMidiForLetter } from "@/core/pitch";
 import { player } from "@/core/playback";
+import { createCloudScore, updateCloudScore } from "@/lib/scores";
+import { useAuthStore } from "@/stores/auth";
 import { defineStore } from "pinia";
+import { toast } from "vue-sonner";
 
 export interface Cursor {
 	partIndex: number;
@@ -35,6 +38,9 @@ interface ScoreState {
 	/** Pending multi-digit fret entry on tab. */
 	fretBuffer: string;
 	fretBufferAt: number;
+	/** Supabase row id when the score came from / was saved to the cloud. */
+	cloudId: string | null;
+	saving: boolean;
 }
 
 function makeDefaultScore(): Score {
@@ -70,6 +76,8 @@ export const useScoreStore = defineStore("score", {
 		redoStack: [],
 		fretBuffer: "",
 		fretBufferAt: 0,
+		cloudId: null,
+		saving: false,
 	}),
 
 	getters: {
@@ -105,15 +113,41 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		// ----- score / parts -----
-		loadScore(score: Score) {
+		loadScore(score: Score, cloudId: string | null = null) {
 			this.snapshot();
 			this.score = score;
 			this.cursor = { partIndex: 0, eventIndex: 0 };
+			this.cloudId = cloudId;
 		},
 		newScore() {
 			this.snapshot();
 			this.score = makeDefaultScore();
 			this.cursor = { partIndex: 0, eventIndex: 0 };
+			this.cloudId = null;
+		},
+
+		/** Save to Supabase: update the existing row or create a new one. */
+		async saveToCloud() {
+			if (this.saving) return;
+			const auth = useAuthStore();
+			if (!auth.user) {
+				toast.error("Sign in with Google to save scores to the cloud");
+				return;
+			}
+			this.saving = true;
+			try {
+				const plain: Score = JSON.parse(JSON.stringify(this.score));
+				if (this.cloudId) {
+					await updateCloudScore(this.cloudId, plain);
+				} else {
+					this.cloudId = await createCloudScore(plain);
+				}
+				toast.success(`Saved "${this.score.title || "Untitled Score"}"`);
+			} catch (err) {
+				toast.error(err instanceof Error ? err.message : "Save failed");
+			} finally {
+				this.saving = false;
+			}
 		},
 		addPart(instrumentId: string) {
 			this.snapshot();

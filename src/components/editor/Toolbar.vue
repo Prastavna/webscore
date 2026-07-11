@@ -4,10 +4,15 @@ import { INSTRUMENTS } from "@/core/instruments";
 import { DURATIONS } from "@/core/model";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
 import { KEY_SIGNATURES } from "@/core/pitch";
+import { useAuthStore } from "@/stores/auth";
 import { useScoreStore } from "@/stores/score";
 import {
+	CloudUpload,
 	Dot,
 	Download,
+	FilePlus,
+	FolderOpen,
+	Loader2,
 	Music,
 	Pause,
 	Play,
@@ -20,10 +25,13 @@ import {
 } from "lucide-vue-next";
 import { ref } from "vue";
 import { toast } from "vue-sonner";
+import ScoreLibrary from "./ScoreLibrary.vue";
 
 const store = useScoreStore();
+const auth = useAuthStore();
 const fileInput = ref<HTMLInputElement>();
 const addInstrumentId = ref("guitar");
+const showLibrary = ref(false);
 
 const TIME_SIGS = [
 	{ label: "4/4", beats: 4, beatValue: 4 },
@@ -89,12 +97,34 @@ function onLoadExample(e: Event) {
 	if (!example) return;
 	if (
 		hasContent() &&
-		!confirm(`Replace the current score with "${example.name}"? (Undo restores it.)`)
+		!confirm(
+			`Replace the current score with "${example.name}"? (Undo restores it.)`,
+		)
 	) {
 		return;
 	}
 	store.loadScore(example.build());
 	toast.success(`Loaded "${store.score.title}"`);
+}
+
+function onNewScore() {
+	if (
+		hasContent() &&
+		!confirm(
+			"Start a new score? The current one will be replaced. (Undo restores it.)",
+		)
+	) {
+		return;
+	}
+	store.newScore();
+}
+
+function onOpenLibrary() {
+	if (!auth.user) {
+		toast.error("Sign in with Google to access your saved scores");
+		return;
+	}
+	showLibrary.value = true;
 }
 
 function onAddPart() {
@@ -216,6 +246,32 @@ function onRemovePart(index: number) {
 
       <span class="mx-1 h-6 w-px bg-gray-300"></span>
 
+      <button
+        @click="onNewScore"
+        class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50"
+        title="New score"
+      >
+        <FilePlus class="h-4 w-4" /> New
+      </button>
+      <button
+        @click="store.saveToCloud()"
+        :disabled="store.saving"
+        class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50 disabled:opacity-50"
+        :title="auth.user ? 'Save to cloud (Ctrl+S)' : 'Sign in to save to the cloud'"
+      >
+        <component :is="store.saving ? Loader2 : CloudUpload" :class="['h-4 w-4', store.saving && 'animate-spin']" />
+        Save
+      </button>
+      <button
+        @click="onOpenLibrary"
+        class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50"
+        title="Open a saved score"
+      >
+        <FolderOpen class="h-4 w-4" /> My scores
+      </button>
+
+      <span class="mx-1 h-6 w-px bg-gray-300"></span>
+
       <button @click="fileInput?.click()" class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50">
         <Upload class="h-4 w-4" /> Import
       </button>
@@ -267,5 +323,7 @@ function onRemovePart(index: number) {
         <Plus class="h-4 w-4" /> Add instrument
       </button>
     </div>
+
+    <ScoreLibrary v-if="showLibrary" @close="showLibrary = false" />
   </div>
 </template>

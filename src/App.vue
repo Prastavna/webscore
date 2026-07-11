@@ -35,6 +35,7 @@ const SHORTCUTS = [
 	["Del", "Delete note"],
 	["Space", "Play / stop"],
 	["Ctrl+Z / Y", "Undo / redo"],
+	["Ctrl+S", "Save to cloud (requires sign-in)"],
 ];
 </script>
 

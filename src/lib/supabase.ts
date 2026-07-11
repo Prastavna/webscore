@@ -14,7 +14,8 @@ export const signInWithGoogle = async () => {
 	const { data, error } = await supabase.auth.signInWithOAuth({
 		provider: "google",
 		options: {
-			redirectTo: `${window.location.origin}/auth/callback`,
+			// No router: land back on the app root, where initAuth picks up the session.
+			redirectTo: window.location.origin,
 		},
 	});
 
