@@ -1,0 +1,117 @@
+// Pitch helpers: MIDI <-> note names, VexFlow keys, fretboard mapping.
+
+const SHARP_NAMES = [
+	"c",
+	"c#",
+	"d",
+	"d#",
+	"e",
+	"f",
+	"f#",
+	"g",
+	"g#",
+	"a",
+	"a#",
+	"b",
+];
+const FLAT_NAMES = [
+	"c",
+	"db",
+	"d",
+	"eb",
+	"e",
+	"f",
+	"gb",
+	"g",
+	"ab",
+	"a",
+	"bb",
+	"b",
+];
+
+const LETTER_SEMITONE: Record<string, number> = {
+	c: 0,
+	d: 2,
+	e: 4,
+	f: 5,
+	g: 7,
+	a: 9,
+	b: 11,
+};
+
+export function midiOctave(midi: number): number {
+	return Math.floor(midi / 12) - 1;
+}
+
+/** VexFlow key like "c#/4" plus the accidental glyph to attach, if any. */
+export function midiToVexKey(
+	midi: number,
+	keyFifths: number,
+): { key: string; accidental?: string } {
+	const useFlats = keyFifths < 0;
+	const name = (useFlats ? FLAT_NAMES : SHARP_NAMES)[((midi % 12) + 12) % 12];
+	const octave = midiOctave(midi);
+	const accidental =
+		name.length > 1 ? (name[1] === "#" ? "#" : "b") : undefined;
+	return { key: `${name}/${octave}`, accidental };
+}
+
+/** Human-readable name like "F#3". */
+export function midiToName(midi: number): string {
+	const name = SHARP_NAMES[((midi % 12) + 12) % 12].toUpperCase();
+	return `${name}${midiOctave(midi)}`;
+}
+
+/**
+ * MuseScore-style letter entry: pick the octave placing the note closest to a
+ * reference pitch.
+ */
+export function nearestMidiForLetter(letter: string, refMidi: number): number {
+	const semitone = LETTER_SEMITONE[letter.toLowerCase()];
+	if (semitone === undefined) return refMidi;
+	const refOctave = Math.floor(refMidi / 12);
+	let best = refOctave * 12 + semitone;
+	for (const oct of [refOctave - 1, refOctave + 1]) {
+		const candidate = oct * 12 + semitone;
+		if (Math.abs(candidate - refMidi) < Math.abs(best - refMidi)) {
+			best = candidate;
+		}
+	}
+	return Math.min(127, Math.max(0, best));
+}
+
+/**
+ * Find a playable (string, fret) for a sounding midi pitch. Prefers the lowest
+ * fret; avoids strings already used in the chord.
+ */
+export function findStringFret(
+	midi: number,
+	strings: number[],
+	usedStrings: number[] = [],
+): { string: number; fret: number } | null {
+	let best: { string: number; fret: number } | null = null;
+	for (let i = 0; i < strings.length; i++) {
+		const stringNum = i + 1;
+		if (usedStrings.includes(stringNum)) continue;
+		const fret = midi - strings[i];
+		if (fret < 0 || fret > 24) continue;
+		if (!best || fret < best.fret) best = { string: stringNum, fret };
+	}
+	return best;
+}
+
+export const KEY_SIGNATURES: { fifths: number; name: string; vex: string }[] = [
+	{ fifths: -4, name: "A♭ major", vex: "Ab" },
+	{ fifths: -3, name: "E♭ major", vex: "Eb" },
+	{ fifths: -2, name: "B♭ major", vex: "Bb" },
+	{ fifths: -1, name: "F major", vex: "F" },
+	{ fifths: 0, name: "C major", vex: "C" },
+	{ fifths: 1, name: "G major", vex: "G" },
+	{ fifths: 2, name: "D major", vex: "D" },
+	{ fifths: 3, name: "A major", vex: "A" },
+	{ fifths: 4, name: "E major", vex: "E" },
+];
+
+export function vexKeySignature(fifths: number): string {
+	return KEY_SIGNATURES.find((k) => k.fifths === fifths)?.vex ?? "C";
+}

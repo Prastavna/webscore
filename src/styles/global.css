@@ -142,3 +142,22 @@
     @apply bg-background text-foreground;
   }
 }
+/* Print: show only the score */
+@media print {
+	body * {
+		visibility: hidden;
+	}
+	.print-area,
+	.print-area * {
+		visibility: visible;
+	}
+	.print-area {
+		position: absolute;
+		inset: 0;
+		width: 100%;
+	}
+	.score-canvas {
+		border: none !important;
+		box-shadow: none !important;
+	}
+}

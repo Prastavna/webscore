@@ -1,0 +1,402 @@
+import {
+	DRUMS,
+	type DrumDef,
+	getDrum,
+	getInstrument,
+} from "@/core/instruments";
+import {
+	type DrumKey,
+	type Duration,
+	type NotePitch,
+	type Part,
+	type Score,
+	type ScoreEvent,
+	newId,
+} from "@/core/model";
+import { findStringFret, nearestMidiForLetter } from "@/core/pitch";
+import { player } from "@/core/playback";
+import { defineStore } from "pinia";
+
+export interface Cursor {
+	partIndex: number;
+	/** Index into part.events. Equal to events.length = append position. */
+	eventIndex: number;
+}
+
+interface ScoreState {
+	score: Score;
+	cursor: Cursor;
+	selectedDuration: Duration;
+	dotted: boolean;
+	isPlaying: boolean;
+	playbackTick: number;
+	undoStack: string[];
+	redoStack: string[];
+	/** Pending multi-digit fret entry on tab. */
+	fretBuffer: string;
+	fretBufferAt: number;
+}
+
+function makeDefaultScore(): Score {
+	return {
+		title: "Untitled Score",
+		composer: "",
+		tempo: 120,
+		timeSig: { beats: 4, beatValue: 4 },
+		keyFifths: 0,
+		parts: [
+			{
+				id: newId(),
+				instrumentId: "guitar",
+				name: "Guitar",
+				events: [],
+			},
+		],
+	};
+}
+
+const MAX_UNDO = 100;
+const FRET_BUFFER_MS = 600;
+
+export const useScoreStore = defineStore("score", {
+	state: (): ScoreState => ({
+		score: makeDefaultScore(),
+		cursor: { partIndex: 0, eventIndex: 0 },
+		selectedDuration: "q",
+		dotted: false,
+		isPlaying: false,
+		playbackTick: -1,
+		undoStack: [],
+		redoStack: [],
+		fretBuffer: "",
+		fretBufferAt: 0,
+	}),
+
+	getters: {
+		currentPart(state): Part | null {
+			return state.score.parts[state.cursor.partIndex] ?? null;
+		},
+		currentEvent(state): ScoreEvent | null {
+			const part = state.score.parts[state.cursor.partIndex];
+			return part?.events[state.cursor.eventIndex] ?? null;
+		},
+	},
+
+	actions: {
+		// ----- history -----
+		snapshot() {
+			this.undoStack.push(JSON.stringify(this.score));
+			if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+			this.redoStack = [];
+		},
+		undo() {
+			const prev = this.undoStack.pop();
+			if (!prev) return;
+			this.redoStack.push(JSON.stringify(this.score));
+			this.score = JSON.parse(prev);
+			this.clampCursor();
+		},
+		redo() {
+			const next = this.redoStack.pop();
+			if (!next) return;
+			this.undoStack.push(JSON.stringify(this.score));
+			this.score = JSON.parse(next);
+			this.clampCursor();
+		},
+
+		// ----- score / parts -----
+		loadScore(score: Score) {
+			this.snapshot();
+			this.score = score;
+			this.cursor = { partIndex: 0, eventIndex: 0 };
+		},
+		newScore() {
+			this.snapshot();
+			this.score = makeDefaultScore();
+			this.cursor = { partIndex: 0, eventIndex: 0 };
+		},
+		addPart(instrumentId: string) {
+			this.snapshot();
+			const instr = getInstrument(instrumentId);
+			const count = this.score.parts.filter(
+				(p) => p.instrumentId === instrumentId,
+			).length;
+			this.score.parts.push({
+				id: newId(),
+				instrumentId,
+				name: count > 0 ? `${instr.name} ${count + 1}` : instr.name,
+				events: [],
+			});
+			this.cursor = { partIndex: this.score.parts.length - 1, eventIndex: 0 };
+		},
+		removePart(partIndex: number) {
+			if (this.score.parts.length <= 1) return;
+			this.snapshot();
+			this.score.parts.splice(partIndex, 1);
+			this.clampCursor();
+		},
+
+		clampCursor() {
+			this.cursor.partIndex = Math.min(
+				this.cursor.partIndex,
+				this.score.parts.length - 1,
+			);
+			const part = this.score.parts[this.cursor.partIndex];
+			this.cursor.eventIndex = Math.min(
+				this.cursor.eventIndex,
+				part ? part.events.length : 0,
+			);
+		},
+
+		setCursor(partIndex: number, eventIndex: number) {
+			this.cursor = { partIndex, eventIndex };
+			const event = this.currentEvent;
+			if (event) {
+				this.selectedDuration = event.duration;
+				this.dotted = event.dotted;
+			}
+		},
+		moveCursor(delta: number) {
+			const part = this.currentPart;
+			if (!part) return;
+			const next = this.cursor.eventIndex + delta;
+			this.setCursor(
+				this.cursor.partIndex,
+				Math.max(0, Math.min(part.events.length, next)),
+			);
+		},
+
+		// ----- duration -----
+		setDuration(d: Duration) {
+			this.selectedDuration = d;
+			const event = this.currentEvent;
+			if (event) {
+				this.snapshot();
+				event.duration = d;
+			}
+		},
+		toggleDot() {
+			this.dotted = !this.dotted;
+			const event = this.currentEvent;
+			if (event) {
+				this.snapshot();
+				event.dotted = this.dotted;
+			}
+		},
+
+		// ----- note entry -----
+		/** Insert or replace at the cursor, then advance. */
+		placeEvent(event: ScoreEvent, chord = false) {
+			const part = this.currentPart;
+			if (!part) return;
+			this.snapshot();
+			const idx = this.cursor.eventIndex;
+			if (chord && idx > 0 && !event.rest) {
+				// Merge into the previous event as a chord.
+				const target = part.events[idx - 1];
+				if (target && !target.rest) {
+					const instr = getInstrument(part.instrumentId);
+					for (const n of event.notes) {
+						if (target.notes.some((t) => t.midi === n.midi)) continue;
+						if (instr.strings) {
+							// Re-pick a free string so tab chords stay playable.
+							const used = target.notes
+								.map((t) => t.string)
+								.filter((s): s is number => s !== undefined);
+							const pos = findStringFret(n.midi, instr.strings, used);
+							if (pos) {
+								n.string = pos.string;
+								n.fret = pos.fret;
+							}
+						}
+						target.notes.push(n);
+					}
+					return;
+				}
+			}
+			if (idx < part.events.length) {
+				part.events.splice(idx, 1, event);
+			} else {
+				part.events.push(event);
+			}
+			this.cursor.eventIndex = idx + 1;
+		},
+
+		makeEvent(notes: NotePitch[], rest = false): ScoreEvent {
+			return {
+				id: newId(),
+				duration: this.selectedDuration,
+				dotted: this.dotted,
+				rest,
+				notes: rest ? [] : notes,
+			};
+		},
+
+		/** Reference pitch for letter entry: previous note or instrument default. */
+		refMidi(): number {
+			const part = this.currentPart;
+			if (!part) return 60;
+			for (
+				let i = Math.min(this.cursor.eventIndex, part.events.length) - 1;
+				i >= 0;
+				i--
+			) {
+				const e = part.events[i];
+				if (!e.rest && e.notes.length > 0) return e.notes[0].midi;
+			}
+			return getInstrument(part.instrumentId).defaultMidi;
+		},
+
+		inputLetter(letter: string, chord = false) {
+			const part = this.currentPart;
+			if (!part) return;
+			const instr = getInstrument(part.instrumentId);
+			if (instr.playback === "drums") {
+				const drum = DRUMS.find((d) => d.shortcut === letter.toLowerCase());
+				if (drum) this.inputDrum(drum.key, chord);
+				return;
+			}
+			const midi = nearestMidiForLetter(letter, this.refMidi());
+			const note: NotePitch = { midi };
+			if (instr.strings) {
+				const pos = findStringFret(midi, instr.strings);
+				if (pos) {
+					note.string = pos.string;
+					note.fret = pos.fret;
+				}
+			}
+			this.placeEvent(this.makeEvent([note]), chord);
+		},
+
+		inputDrum(key: DrumKey, chord = false) {
+			const drum: DrumDef = getDrum(key);
+			this.placeEvent(
+				this.makeEvent([{ midi: drum.gmMidi, drum: drum.key }]),
+				chord,
+			);
+		},
+
+		/** Digit entry on fretted instruments: set fret on the selected string. */
+		inputFretDigit(digit: string) {
+			const part = this.currentPart;
+			if (!part) return;
+			const instr = getInstrument(part.instrumentId);
+			if (!instr.strings) return;
+
+			const now = Date.now();
+			const continuing =
+				this.fretBuffer.length > 0 && now - this.fretBufferAt < FRET_BUFFER_MS;
+			const buffer = continuing ? this.fretBuffer + digit : digit;
+			const fret = Number.parseInt(buffer, 10);
+			if (fret > 24) return;
+			this.fretBuffer = buffer;
+			this.fretBufferAt = now;
+
+			if (continuing) {
+				// Rewrite the note we just placed with the extra digit.
+				this.cursor.eventIndex = Math.max(0, this.cursor.eventIndex - 1);
+			}
+			const existing = this.currentEvent;
+			const string =
+				existing && !existing.rest && existing.notes[0]?.string
+					? existing.notes[0].string
+					: Math.ceil(instr.strings.length / 2);
+			const midi = instr.strings[string - 1] + fret;
+			this.placeEvent(this.makeEvent([{ midi, string, fret }]));
+		},
+
+		insertRest() {
+			this.fretBuffer = "";
+			this.placeEvent(this.makeEvent([], true));
+		},
+
+		deleteAtCursor() {
+			const part = this.currentPart;
+			if (!part) return;
+			const idx = Math.min(this.cursor.eventIndex, part.events.length - 1);
+			if (idx < 0) return;
+			this.snapshot();
+			part.events.splice(idx, 1);
+			this.cursor.eventIndex = idx;
+		},
+
+		/** Arrow up/down: transpose (pitched), move string (tab keeps pitch), cycle drum. */
+		transposeSelection(direction: 1 | -1) {
+			const part = this.currentPart;
+			const event = this.currentEvent;
+			if (!part || !event || event.rest || event.notes.length === 0) return;
+			const instr = getInstrument(part.instrumentId);
+			this.snapshot();
+			for (const note of event.notes) {
+				if (instr.playback === "drums") {
+					const idx = DRUMS.findIndex((d) => d.key === note.drum);
+					const next = DRUMS[(idx + direction + DRUMS.length) % DRUMS.length];
+					note.drum = next.key;
+					note.midi = next.gmMidi;
+				} else {
+					const midi = Math.min(127, Math.max(0, note.midi + direction));
+					note.midi = midi;
+					if (instr.strings) {
+						const pos = findStringFret(midi, instr.strings);
+						if (pos) {
+							note.string = pos.string;
+							note.fret = pos.fret;
+						}
+					}
+				}
+			}
+		},
+
+		/** Move the selected tab note to an adjacent string, keeping the pitch. */
+		changeString(direction: 1 | -1) {
+			const part = this.currentPart;
+			const event = this.currentEvent;
+			if (!part || !event || event.rest) return;
+			const instr = getInstrument(part.instrumentId);
+			if (!instr.strings) return;
+			const note = event.notes[0];
+			if (!note?.string) return;
+			const target = note.string + direction;
+			if (target < 1 || target > instr.strings.length) return;
+			const fret = note.midi - instr.strings[target - 1];
+			if (fret < 0 || fret > 24) return;
+			this.snapshot();
+			note.string = target;
+			note.fret = fret;
+		},
+
+		// ----- playback -----
+		togglePlay() {
+			if (this.isPlaying) {
+				player.stop();
+				this.isPlaying = false;
+				this.playbackTick = -1;
+				return;
+			}
+			this.isPlaying = true;
+			player.play(
+				JSON.parse(JSON.stringify(this.score)),
+				(tick) => {
+					this.playbackTick = tick;
+				},
+				() => {
+					this.isPlaying = false;
+					this.playbackTick = -1;
+				},
+			);
+		},
+
+		// ----- score settings -----
+		setTempo(tempo: number) {
+			this.score.tempo = Math.min(400, Math.max(20, tempo));
+		},
+		setTimeSig(beats: number, beatValue: number) {
+			this.snapshot();
+			this.score.timeSig = { beats, beatValue };
+		},
+		setKeyFifths(fifths: number) {
+			this.snapshot();
+			this.score.keyFifths = fifths;
+		},
+	},
+});
