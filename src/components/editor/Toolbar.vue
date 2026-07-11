@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { EXAMPLES } from "@/core/examples";
 import { INSTRUMENTS } from "@/core/instruments";
 import { DURATIONS } from "@/core/model";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
@@ -75,6 +76,25 @@ async function onImportFile(e: Event) {
 
 function onPrint() {
 	window.print();
+}
+
+function hasContent(): boolean {
+	return store.score.parts.some((p) => p.events.length > 0);
+}
+
+function onLoadExample(e: Event) {
+	const select = e.target as HTMLSelectElement;
+	const example = EXAMPLES.find((x) => x.id === select.value);
+	select.value = "";
+	if (!example) return;
+	if (
+		hasContent() &&
+		!confirm(`Replace the current score with "${example.name}"? (Undo restores it.)`)
+	) {
+		return;
+	}
+	store.loadScore(example.build());
+	toast.success(`Loaded "${store.score.title}"`);
 }
 
 function onAddPart() {
@@ -206,6 +226,13 @@ function onRemovePart(index: number) {
       <button @click="onPrint" class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50">
         <Printer class="h-4 w-4" /> Print / PDF
       </button>
+
+      <span class="mx-1 h-6 w-px bg-gray-300"></span>
+
+      <select value="" @change="onLoadExample" class="rounded border bg-white px-2 py-1.5 text-sm" title="Load an example score">
+        <option value="" disabled>Examples…</option>
+        <option v-for="x in EXAMPLES" :key="x.id" :value="x.id">{{ x.name }}</option>
+      </select>
     </div>
 
     <!-- Parts -->

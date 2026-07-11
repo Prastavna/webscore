@@ -35,7 +35,7 @@ const playheadStyle = ref<Record<string, string> | null>(null);
 
 const MARGIN_X = 16;
 const NOTATION_H = 110;
-const TAB_H = 100;
+const TAB_H = 120;
 const SYSTEM_GAP = 24;
 
 interface EventBox {
