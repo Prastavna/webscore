@@ -247,7 +247,17 @@ export class Player {
 		this.bus.connect(this.master as GainNode);
 
 		this.ticksPerSecond = (score.tempo / 60) * PPQ;
-		const t0 = ctx.currentTime + 0.1;
+
+		// Every note is scheduled up front, so the whole loop has to finish before
+		// the first note is due — otherwise its start time is already in the past
+		// and Web Audio fires it (and everything else behind schedule) at once,
+		// which reads as a garbled or missing opening. Building ~1300 nodes for a
+		// 1000-note score measured ~60 ms, so scale the lead with the work.
+		const eventCount = score.parts.reduce(
+			(total, part) => total + part.events.length,
+			0,
+		);
+		const t0 = ctx.currentTime + Math.min(0.6, 0.12 + eventCount * 0.0004);
 		this.startTime = t0;
 		let totalTicks = 0;
 
