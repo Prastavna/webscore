@@ -4,6 +4,9 @@
 import { type PlaybackKind, getInstrument } from "./instruments";
 import { PPQ, type Score, eventTicks } from "./model";
 
+/** How long to wait for a blocked AudioContext before giving up on it. */
+const RESUME_TIMEOUT_MS = 1000;
+
 function midiToFreq(midi: number): number {
 	return 440 * 2 ** ((midi - 69) / 12);
 }
@@ -201,14 +204,45 @@ export class Player {
 		else this.scheduleSynth(midi, time, seconds);
 	}
 
+	/** Bumped by every play()/stop() so a slow resume cannot schedule late. */
+	private generation = 0;
+
 	/**
 	 * Play the score. onTick fires with the current tick position (for the
 	 * playhead); onEnd when playback finishes or is stopped.
+	 *
+	 * Resolves false when the browser refused to start audio — the caller should
+	 * surface that, since the alternative is silence with no explanation.
 	 */
-	play(score: Score, onTick: (tick: number) => void, onEnd: () => void) {
+	async play(
+		score: Score,
+		onTick: (tick: number) => void,
+		onEnd: () => void,
+	): Promise<boolean> {
 		this.stop();
+		const generation = ++this.generation;
 		const ctx = this.ensureCtx();
-		void ctx.resume();
+
+		// A suspended context has a frozen clock: `currentTime` stays at 0, so
+		// scheduling against it silently puts every note on a clock that never
+		// advances. Wait for the context to actually start before reading it.
+		if (ctx.state !== "running") {
+			// When autoplay policy blocks audio, resume() neither resolves nor
+			// rejects — it stays pending until a user gesture arrives. Awaiting it
+			// bare would hang playback forever, so race it against a deadline and
+			// judge by the resulting state.
+			await Promise.race([
+				ctx.resume().catch(() => undefined),
+				new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS)),
+			]);
+			// Superseded by another play() or a stop() while we were waiting.
+			if (generation !== this.generation) return false;
+		}
+		if (ctx.state !== "running") {
+			onEnd();
+			return false;
+		}
+
 		this.bus = ctx.createGain();
 		this.bus.connect(this.master as GainNode);
 
@@ -236,7 +270,7 @@ export class Player {
 
 		if (totalTicks === 0) {
 			onEnd();
-			return;
+			return false;
 		}
 
 		this.timer = window.setInterval(() => {
@@ -248,9 +282,12 @@ export class Player {
 				onTick(Math.max(0, tick));
 			}
 		}, 30);
+
+		return true;
 	}
 
 	stop() {
+		this.generation++;
 		if (this.timer !== null) {
 			window.clearInterval(this.timer);
 			this.timer = null;

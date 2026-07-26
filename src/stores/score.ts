@@ -400,7 +400,7 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		// ----- playback -----
-		togglePlay() {
+		async togglePlay() {
 			if (this.isPlaying) {
 				player.stop();
 				this.isPlaying = false;
@@ -408,7 +408,7 @@ export const useScoreStore = defineStore("score", {
 				return;
 			}
 			this.isPlaying = true;
-			player.play(
+			const started = await player.play(
 				JSON.parse(JSON.stringify(this.score)),
 				(tick) => {
 					this.playbackTick = tick;
@@ -418,6 +418,13 @@ export const useScoreStore = defineStore("score", {
 					this.playbackTick = -1;
 				},
 			);
+			if (!started) {
+				this.isPlaying = false;
+				this.playbackTick = -1;
+				toast.error(
+					"Your browser blocked audio playback. Click anywhere on the page, then press Play again.",
+				);
+			}
 		},
 
 		// ----- score settings -----
