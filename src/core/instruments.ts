@@ -15,6 +15,8 @@ export interface InstrumentDef {
 	midiProgram: number;
 	/** Default midi for the first entered note. */
 	defaultMidi: number;
+	/** Playable sounding range [low, high] as MIDI note numbers. */
+	range: [number, number];
 }
 
 export const INSTRUMENTS: InstrumentDef[] = [
@@ -27,6 +29,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		playback: "pluck",
 		midiProgram: 25,
 		defaultMidi: 52, // E3
+		range: [40, 88],
 	},
 	{
 		id: "bass",
@@ -37,6 +40,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		playback: "pluck",
 		midiProgram: 34,
 		defaultMidi: 40,
+		range: [28, 67],
 	},
 	{
 		id: "piano",
@@ -46,6 +50,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		playback: "synth",
 		midiProgram: 1,
 		defaultMidi: 60,
+		range: [21, 108],
 	},
 	{
 		id: "violin",
@@ -55,6 +60,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		playback: "synth",
 		midiProgram: 41,
 		defaultMidi: 67,
+		range: [55, 100],
 	},
 	{
 		id: "flute",
@@ -64,6 +70,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		playback: "synth",
 		midiProgram: 74,
 		defaultMidi: 72,
+		range: [60, 96],
 	},
 	{
 		id: "drums",
@@ -73,6 +80,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		playback: "drums",
 		midiProgram: 1,
 		defaultMidi: 38,
+		range: [35, 81],
 	},
 ];
 

@@ -10,6 +10,7 @@
 		"check:fix": "biome check --fix"
 	},
 	"dependencies": {
+		"@spotify/basic-pitch": "^1.0.1",
 		"@supabase/supabase-js": "^2.49.4",
 		"@tailwindcss/vite": "^4.1.4",
 		"class-variance-authority": "^0.7.1",

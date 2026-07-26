@@ -1,0 +1,413 @@
+<script setup lang="ts">
+import {
+	type Analysis,
+	type Grid,
+	type PartSpec,
+	analyze,
+	arrange,
+	beatOffsetFor,
+} from "@/core/arrange";
+import {
+	ACCEPTED_AUDIO_TYPES,
+	type DecodedAudio,
+	decodeForTranscription,
+	formatDuration,
+} from "@/core/audio";
+import { INSTRUMENTS } from "@/core/instruments";
+import type { Score } from "@/core/model";
+import { KEY_SIGNATURES } from "@/core/pitch";
+import { type Sensitivity, preloadModel, transcribe } from "@/core/transcribe";
+import { type Arrangement, requestArrangement } from "@/lib/ai-arrange";
+import { useScoreStore } from "@/stores/score";
+import { Loader2, Music, Sparkles, Upload, X } from "lucide-vue-next";
+import { computed, ref } from "vue";
+import { toast } from "vue-sonner";
+
+const emit = defineEmits<{ close: [] }>();
+const store = useScoreStore();
+
+type Stage = "pick" | "options" | "working" | "preview";
+
+const stage = ref<Stage>("pick");
+const dragging = ref(false);
+const fileName = ref("");
+const decoded = ref<DecodedAudio | null>(null);
+const analysis = ref<Analysis | null>(null);
+const arrangement = ref<Arrangement | null>(null);
+const preview = ref<Score | null>(null);
+const errorMessage = ref("");
+
+const progressLabel = ref("");
+const progressFraction = ref(0);
+
+// Drum kits are excluded on purpose: Basic Pitch is a pitch-detection model and
+// produces nothing meaningful for percussion.
+const AVAILABLE = INSTRUMENTS.filter((i) => i.playback !== "drums");
+
+const selectedInstruments = ref<string[]>(["piano"]);
+const sensitivity = ref<Sensitivity>("balanced");
+const grid = ref<Grid>(16);
+const tempoMode = ref<"auto" | "manual">("auto");
+const manualTempo = ref(120);
+const useAi = ref(true);
+
+const GRIDS: { value: Grid; label: string }[] = [
+	{ value: 8, label: "1/8 — simple, forgiving" },
+	{ value: 16, label: "1/16 — balanced" },
+	{ value: 32, label: "1/32 — detailed, noisier" },
+];
+
+const SENSITIVITIES: { value: Sensitivity; label: string }[] = [
+	{ value: "conservative", label: "Conservative — fewer, surer notes" },
+	{ value: "balanced", label: "Balanced" },
+	{ value: "sensitive", label: "Sensitive — catches quiet notes" },
+];
+
+const canTranscribe = computed(
+	() => decoded.value !== null && selectedInstruments.value.length > 0,
+);
+
+const previewParts = computed(() =>
+	(preview.value?.parts ?? []).map((part) => ({
+		name: part.name,
+		noteCount: part.events.filter((e) => !e.rest).length,
+	})),
+);
+
+const previewKey = computed(
+	() =>
+		KEY_SIGNATURES.find((k) => k.fifths === preview.value?.keyFifths)?.name ??
+		"C major",
+);
+
+function toggleInstrument(id: string) {
+	const index = selectedInstruments.value.indexOf(id);
+	if (index >= 0) selectedInstruments.value.splice(index, 1);
+	else selectedInstruments.value.push(id);
+}
+
+async function onFiles(files: FileList | null) {
+	const file = files?.[0];
+	if (!file) return;
+	errorMessage.value = "";
+	fileName.value = file.name;
+	progressLabel.value = "Reading audio…";
+	stage.value = "working";
+	try {
+		decoded.value = await decodeForTranscription(file);
+		stage.value = "options";
+		// Fetch the model chunk while the user picks instruments.
+		preloadModel();
+	} catch (err) {
+		errorMessage.value =
+			err instanceof Error
+				? err.message
+				: "Could not read that file. Try MP3, WAV, OGG or FLAC.";
+		stage.value = "pick";
+	}
+}
+
+function onDrop(event: DragEvent) {
+	dragging.value = false;
+	void onFiles(event.dataTransfer?.files ?? null);
+}
+
+async function run() {
+	if (!decoded.value) return;
+	errorMessage.value = "";
+	stage.value = "working";
+	progressFraction.value = 0;
+
+	try {
+		progressLabel.value = "Loading the transcription model…";
+		const detected = await transcribe(decoded.value.mono, {
+			sensitivity: sensitivity.value,
+			onProgress: (fraction) => {
+				progressLabel.value = "Listening for notes…";
+				progressFraction.value = fraction;
+			},
+		});
+
+		if (detected.length === 0) {
+			errorMessage.value =
+				"No notes were detected. Try a more sensitive setting, or a cleaner recording.";
+			stage.value = "options";
+			return;
+		}
+
+		const stats = analyze(detected);
+		analysis.value = stats;
+
+		let plan: Arrangement | null = null;
+		if (useAi.value) {
+			progressLabel.value = "Arranging for your instruments…";
+			progressFraction.value = 1;
+			plan = await requestArrangement({
+				analysis: stats,
+				notes: detected,
+				instrumentIds: selectedInstruments.value,
+				filename: fileName.value,
+			});
+			if (!plan) {
+				toast.info("AI arranger unavailable — used the built-in arranger.");
+			}
+		}
+		arrangement.value = plan;
+
+		const tempo =
+			tempoMode.value === "manual"
+				? manualTempo.value
+				: (plan?.tempo ?? stats.tempo);
+
+		const specs: PartSpec[] =
+			plan?.parts ??
+			selectedInstruments.value.map((instrumentId) => ({ instrumentId }));
+
+		preview.value = arrange(detected, {
+			parts: specs,
+			tempo,
+			timeSig: plan?.timeSig ?? { beats: 4, beatValue: 4 },
+			keyFifths: plan?.keyFifths ?? stats.keyFifths,
+			grid: grid.value,
+			beatOffsetSec:
+				tempo === stats.tempo
+					? stats.beatOffsetSec
+					: beatOffsetFor(detected, tempo),
+			title: plan?.title ?? fileName.value.replace(/\.[^.]+$/, ""),
+		});
+		stage.value = "preview";
+	} catch (err) {
+		errorMessage.value =
+			err instanceof Error ? err.message : "Transcription failed.";
+		stage.value = "options";
+	}
+}
+
+function accept() {
+	if (!preview.value) return;
+	// loadScore snapshots first, so this stays undoable.
+	store.loadScore(preview.value);
+	toast.success(`Imported "${preview.value.title}"`);
+	emit("close");
+}
+
+function back() {
+	preview.value = null;
+	stage.value = "options";
+}
+</script>
+
+<template>
+  <div
+    class="fixed inset-0 z-50 flex items-start justify-center bg-black/30 p-4 pt-16 print:hidden"
+    @click.self="emit('close')"
+  >
+    <div class="flex max-h-[85vh] w-full max-w-xl flex-col rounded-lg border bg-white shadow-xl">
+      <div class="flex items-center justify-between border-b px-4 py-3">
+        <h2 class="flex items-center gap-2 font-semibold">
+          <Music class="h-4 w-4" /> Transcribe audio
+        </h2>
+        <button @click="emit('close')" class="text-gray-400 hover:text-gray-700">
+          <X class="h-4 w-4" />
+        </button>
+      </div>
+
+      <div class="min-h-0 flex-1 overflow-y-auto p-4">
+        <p v-if="errorMessage" class="mb-3 rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {{ errorMessage }}
+        </p>
+
+        <!-- 1. Pick a file -->
+        <div v-if="stage === 'pick'">
+          <label
+            class="flex cursor-pointer flex-col items-center gap-2 rounded-lg border-2 border-dashed px-6 py-10 text-center transition-colors"
+            :class="dragging ? 'border-blue-400 bg-blue-50' : 'border-gray-300 hover:bg-gray-50'"
+            @dragover.prevent="dragging = true"
+            @dragleave.prevent="dragging = false"
+            @drop.prevent="onDrop"
+          >
+            <Upload class="h-6 w-6 text-gray-400" />
+            <span class="text-sm font-medium">Drop an audio file, or click to browse</span>
+            <span class="text-xs text-gray-500">MP3, WAV, OGG, M4A or FLAC · up to 10 minutes</span>
+            <input
+              type="file"
+              class="hidden"
+              :accept="ACCEPTED_AUDIO_TYPES"
+              @change="onFiles(($event.target as HTMLInputElement).files)"
+            />
+          </label>
+          <p class="mt-3 text-xs text-gray-500">
+            Audio is analysed entirely in your browser and is never uploaded.
+          </p>
+        </div>
+
+        <!-- 2. Options -->
+        <div v-else-if="stage === 'options' && decoded" class="space-y-4">
+          <div class="rounded border bg-gray-50 p-3">
+            <div class="mb-2 flex items-baseline justify-between gap-2">
+              <span class="truncate text-sm font-medium">{{ fileName }}</span>
+              <span class="shrink-0 text-xs text-gray-500">{{ formatDuration(decoded.durationSec) }}</span>
+            </div>
+            <div class="flex h-12 items-center gap-px">
+              <div
+                v-for="(peak, i) in decoded.peaks"
+                :key="i"
+                class="flex-1 rounded-sm bg-blue-400"
+                :style="{ height: `${Math.max(2, peak * 100)}%` }"
+              />
+            </div>
+          </div>
+
+          <div>
+            <p class="mb-1.5 text-sm font-medium">Instruments in the score</p>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="instrument in AVAILABLE"
+                :key="instrument.id"
+                @click="toggleInstrument(instrument.id)"
+                class="rounded-full border px-3 py-1 text-sm transition-colors"
+                :class="selectedInstruments.includes(instrument.id)
+                  ? 'border-blue-500 bg-blue-50 text-blue-700'
+                  : 'border-gray-300 hover:bg-gray-50'"
+              >
+                {{ instrument.name }}
+              </button>
+            </div>
+            <p class="mt-1.5 text-xs text-gray-500">
+              The transcription is split across these — melody goes to the highest
+              instrument, the bass line to the lowest. Drum kits are not offered:
+              the model detects pitch, not percussion.
+            </p>
+          </div>
+
+          <div class="grid gap-3 sm:grid-cols-2">
+            <label class="block">
+              <span class="mb-1 block text-sm font-medium">Note detection</span>
+              <select v-model="sensitivity" class="w-full rounded border px-2 py-1.5 text-sm">
+                <option v-for="s in SENSITIVITIES" :key="s.value" :value="s.value">{{ s.label }}</option>
+              </select>
+            </label>
+            <label class="block">
+              <span class="mb-1 block text-sm font-medium">Rhythm grid</span>
+              <select v-model="grid" class="w-full rounded border px-2 py-1.5 text-sm">
+                <option v-for="g in GRIDS" :key="g.value" :value="g.value">{{ g.label }}</option>
+              </select>
+            </label>
+          </div>
+
+          <div>
+            <span class="mb-1 block text-sm font-medium">Tempo</span>
+            <div class="flex items-center gap-3">
+              <label class="flex items-center gap-1.5 text-sm">
+                <input type="radio" value="auto" v-model="tempoMode" /> Detect
+              </label>
+              <label class="flex items-center gap-1.5 text-sm">
+                <input type="radio" value="manual" v-model="tempoMode" /> Set
+              </label>
+              <input
+                v-if="tempoMode === 'manual'"
+                type="number"
+                v-model.number="manualTempo"
+                min="40"
+                max="220"
+                class="w-20 rounded border px-2 py-1 text-sm"
+              />
+              <span v-if="tempoMode === 'manual'" class="text-sm text-gray-500">BPM</span>
+            </div>
+          </div>
+
+          <label class="flex items-start gap-2 rounded border bg-gray-50 p-3">
+            <input type="checkbox" v-model="useAi" class="mt-0.5" />
+            <span class="text-sm">
+              <span class="flex items-center gap-1.5 font-medium">
+                <Sparkles class="h-3.5 w-3.5" /> Let AI arrange the result
+              </span>
+              <span class="mt-0.5 block text-xs text-gray-500">
+                Claude picks the key, time signature, part roles and octaves. It never
+                writes notes. Falls back to the built-in arranger if unavailable.
+              </span>
+            </span>
+          </label>
+        </div>
+
+        <!-- 3. Working -->
+        <div v-else-if="stage === 'working'" class="py-10 text-center">
+          <Loader2 class="mx-auto h-6 w-6 animate-spin text-gray-400" />
+          <p class="mt-3 text-sm font-medium">{{ progressLabel }}</p>
+          <div class="mx-auto mt-3 h-1.5 w-56 overflow-hidden rounded-full bg-gray-200">
+            <div
+              class="h-full rounded-full bg-blue-500 transition-[width] duration-200"
+              :style="{ width: `${Math.round(progressFraction * 100)}%` }"
+            />
+          </div>
+          <p class="mt-3 text-xs text-gray-500">The first run downloads a ~1 MB model.</p>
+        </div>
+
+        <!-- 4. Preview -->
+        <div v-else-if="stage === 'preview' && preview" class="space-y-4">
+          <div>
+            <label class="mb-1 block text-sm font-medium">Title</label>
+            <input v-model="preview.title" class="w-full rounded border px-2 py-1.5 text-sm" />
+          </div>
+
+          <dl class="grid grid-cols-3 gap-2 text-sm">
+            <div class="rounded border p-2">
+              <dt class="text-xs text-gray-500">Tempo</dt>
+              <dd class="font-medium">{{ preview.tempo }} BPM</dd>
+            </div>
+            <div class="rounded border p-2">
+              <dt class="text-xs text-gray-500">Time</dt>
+              <dd class="font-medium">{{ preview.timeSig.beats }}/{{ preview.timeSig.beatValue }}</dd>
+            </div>
+            <div class="rounded border p-2">
+              <dt class="text-xs text-gray-500">Key</dt>
+              <dd class="font-medium">{{ previewKey }}</dd>
+            </div>
+          </dl>
+
+          <ul class="divide-y rounded border">
+            <li v-for="part in previewParts" :key="part.name" class="flex items-center justify-between px-3 py-2 text-sm">
+              <span class="font-medium">{{ part.name }}</span>
+              <span class="text-gray-500">{{ part.noteCount }} notes</span>
+            </li>
+          </ul>
+
+          <p v-if="arrangement?.notes" class="flex gap-2 rounded border bg-blue-50 p-3 text-xs text-blue-900">
+            <Sparkles class="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            <span>{{ arrangement.notes }}</span>
+          </p>
+
+          <p class="text-xs text-gray-500">
+            {{ analysis?.noteCount }} notes detected. Accepting replaces the score in the
+            editor — you can undo with Ctrl+Z.
+          </p>
+        </div>
+      </div>
+
+      <div v-if="stage === 'options' || stage === 'preview'" class="flex justify-end gap-2 border-t px-4 py-3">
+        <button
+          v-if="stage === 'preview'"
+          @click="back"
+          class="rounded border px-3 py-1.5 text-sm hover:bg-gray-50"
+        >
+          Adjust settings
+        </button>
+        <button
+          v-if="stage === 'options'"
+          @click="run"
+          :disabled="!canTranscribe"
+          class="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+        >
+          Transcribe
+        </button>
+        <button
+          v-else
+          @click="accept"
+          class="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
+        >
+          Use this score
+        </button>
+      </div>
+    </div>
+  </div>
+</template>

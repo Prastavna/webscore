@@ -7,6 +7,7 @@ import { KEY_SIGNATURES } from "@/core/pitch";
 import { useAuthStore } from "@/stores/auth";
 import { useScoreStore } from "@/stores/score";
 import {
+	AudioLines,
 	CloudUpload,
 	Dot,
 	Download,
@@ -25,6 +26,7 @@ import {
 } from "lucide-vue-next";
 import { ref } from "vue";
 import { toast } from "vue-sonner";
+import AudioImportDialog from "./AudioImportDialog.vue";
 import ScoreLibrary from "./ScoreLibrary.vue";
 
 const store = useScoreStore();
@@ -32,6 +34,7 @@ const auth = useAuthStore();
 const fileInput = ref<HTMLInputElement>();
 const addInstrumentId = ref("guitar");
 const showLibrary = ref(false);
+const showAudioImport = ref(false);
 
 const TIME_SIGS = [
 	{ label: "4/4", beats: 4, beatValue: 4 },
@@ -272,6 +275,13 @@ function onRemovePart(index: number) {
 
       <span class="mx-1 h-6 w-px bg-gray-300"></span>
 
+      <button
+        @click="showAudioImport = true"
+        class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50"
+        title="Transcribe an audio file into notation"
+      >
+        <AudioLines class="h-4 w-4" /> Transcribe audio
+      </button>
       <button @click="fileInput?.click()" class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50">
         <Upload class="h-4 w-4" /> Import
       </button>
@@ -325,5 +335,6 @@ function onRemovePart(index: number) {
     </div>
 
     <ScoreLibrary v-if="showLibrary" @close="showLibrary = false" />
+    <AudioImportDialog v-if="showAudioImport" @close="showAudioImport = false" />
   </div>
 </template>
