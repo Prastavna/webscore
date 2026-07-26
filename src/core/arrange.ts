@@ -12,9 +12,11 @@
 //     written as the largest duration that fits plus rests. That keeps every
 //     later note in the part on the beat instead of drifting.
 
-import { getInstrument } from "./instruments";
+import type { DrumHit } from "./drums";
+import { getDrum, getInstrument } from "./instruments";
 import {
 	DURATION_TICKS,
+	type DrumKey,
 	type Duration,
 	PPQ,
 	type Part,
@@ -42,6 +44,8 @@ export interface PartSpec {
 
 export interface ArrangeOptions {
 	parts: PartSpec[];
+	/** Percussion hits, routed to any drum-kit part (see `detectDrums`). */
+	drumHits?: DrumHit[];
 	tempo: number;
 	timeSig: TimeSignature;
 	keyFifths: number;
@@ -80,12 +84,37 @@ const EMPTY_ANALYSIS: Analysis = {
 	durationSec: 0,
 };
 
-export function analyze(notes: RawNote[]): Analysis {
-	if (notes.length === 0) return { ...EMPTY_ANALYSIS };
+/**
+ * Tempo comes from pitched onsets *and* drum hits — percussion carries the beat,
+ * so including it sharpens the estimate and is the only source on a drums-only
+ * track. Key and range come from pitched notes alone.
+ */
+export function analyze(notes: RawNote[], drumHits: DrumHit[] = []): Analysis {
+	if (notes.length === 0 && drumHits.length === 0) return { ...EMPTY_ANALYSIS };
 
-	const { bpm, beatOffsetSec } = detectTempo(notes);
+	const rhythmic: RawNote[] = [
+		...notes,
+		...drumHits.map((hit) => ({
+			startSec: hit.timeSec,
+			endSec: hit.timeSec + 0.05,
+			midi: 38,
+			amplitude: hit.strength,
+		})),
+	].sort((a, b) => a.startSec - b.startSec);
+
+	const { bpm, beatOffsetSec } = detectTempo(rhythmic);
+	const durationSec = Math.max(...rhythmic.map((n) => n.endSec));
+
+	if (notes.length === 0) {
+		return {
+			...EMPTY_ANALYSIS,
+			tempo: bpm,
+			beatOffsetSec,
+			durationSec,
+		};
+	}
+
 	const pitchClasses = pitchClassWeights(notes);
-	const durationSec = Math.max(...notes.map((n) => n.endSec));
 
 	// Mean polyphony: total sounding time divided by wall-clock coverage.
 	const sounding = notes.reduce((sum, n) => sum + (n.endSec - n.startSec), 0);
@@ -185,9 +214,22 @@ function detectTempo(notes: RawNote[]): { bpm: number; beatOffsetSec: number } {
  * Re-derive the beat phase for a tempo other than the detected one — the offset
  * from `analyze` is only valid for the tempo it was measured at.
  */
-export function beatOffsetFor(notes: RawNote[], tempo: number): number {
-	if (notes.length === 0 || tempo <= 0) return 0;
-	return detectBeatOffset(notes, 60 / tempo);
+export function beatOffsetFor(
+	notes: RawNote[],
+	tempo: number,
+	drumHits: DrumHit[] = [],
+): number {
+	const rhythmic: RawNote[] = [
+		...notes,
+		...drumHits.map((hit) => ({
+			startSec: hit.timeSec,
+			endSec: hit.timeSec + 0.05,
+			midi: 38,
+			amplitude: hit.strength,
+		})),
+	];
+	if (rhythmic.length === 0 || tempo <= 0) return 0;
+	return detectBeatOffset(rhythmic, 60 / tempo);
 }
 
 /** Phase of the beat grid: whichever offset the onsets cluster around. */
@@ -466,6 +508,75 @@ function buildEvents(
 	return events;
 }
 
+/**
+ * Build a percussion part. Drum hits have no meaningful sounding length, so each
+ * event simply runs until the next hit — the notation shows rhythm, not sustain.
+ */
+function buildDrumEvents(
+	hits: DrumHit[],
+	tempo: number,
+	beatOffsetSec: number,
+	grid: Grid,
+	startOffset: number,
+): ScoreEvent[] {
+	const step = gridTicks(grid);
+	const ticksPerSecond = (tempo / 60) * PPQ;
+
+	// Simultaneous strokes (kick + hi-hat) become one chord on the staff.
+	const byTick = new Map<number, Set<DrumKey>>();
+	for (const hit of hits) {
+		const tick = Math.max(
+			0,
+			Math.round(((hit.timeSec - beatOffsetSec) * ticksPerSecond) / step) *
+				step,
+		);
+		const existing = byTick.get(tick);
+		if (existing) existing.add(hit.drum);
+		else byTick.set(tick, new Set([hit.drum]));
+	}
+
+	const ordered = [...byTick.entries()].sort((a, b) => a[0] - b[0]);
+	const events: ScoreEvent[] = [];
+	let cursor = 0;
+
+	const rest = (ticks: number) => {
+		for (const { duration, dotted } of decompose(ticks)) {
+			events.push({ id: newId(), duration, dotted, rest: true, notes: [] });
+		}
+	};
+
+	for (let i = 0; i < ordered.length; i++) {
+		const [tick, drums] = ordered[i];
+		const start = tick - startOffset;
+		if (start < cursor) continue;
+		if (start > cursor) rest(start - cursor);
+
+		const nextStart =
+			i + 1 < ordered.length ? ordered[i + 1][0] - startOffset : start + step;
+		// Cap at one beat: drum parts read as rhythm, and a held whole-note kick
+		// before a long gap is misleading. Any leftover becomes rests next pass.
+		const span = Math.max(step, Math.min(nextStart - start, PPQ));
+		const [head] = decompose(span);
+		if (!head) continue;
+		const headTicks = DURATION_TICKS[head.duration] * (head.dotted ? 1.5 : 1);
+
+		events.push({
+			id: newId(),
+			duration: head.duration,
+			dotted: head.dotted,
+			rest: false,
+			notes: [...drums].map((key) => ({
+				midi: getDrum(key).gmMidi,
+				drum: key,
+			})),
+		});
+		// The next iteration's leading rest covers anything up to the next hit.
+		cursor = start + headTicks;
+	}
+
+	return events;
+}
+
 /** Turn transcribed notes into a playable, renderable `Score`. */
 export function arrange(notes: RawNote[], options: ArrangeOptions): Score {
 	const specs: PartSpec[] = options.parts.length
@@ -488,10 +599,25 @@ export function arrange(notes: RawNote[], options: ArrangeOptions): Score {
 		options.grid,
 	);
 
+	const drumHits = options.drumHits ?? [];
+	const ticksPerSecond = (options.tempo / 60) * PPQ;
+
 	// Drop whole bars of leading silence rather than opening with empty measures.
+	// Both note and drum timelines share one offset so the parts stay aligned.
 	const bar = measureTicks(options.timeSig);
+	const firstTicks = [
+		...(quantized.length > 0 ? [quantized[0].startTick] : []),
+		...(drumHits.length > 0
+			? [
+					Math.max(
+						0,
+						(drumHits[0].timeSec - options.beatOffsetSec) * ticksPerSecond,
+					),
+				]
+			: []),
+	];
 	const startOffset =
-		quantized.length > 0 ? Math.floor(quantized[0].startTick / bar) * bar : 0;
+		firstTicks.length > 0 ? Math.floor(Math.min(...firstTicks) / bar) * bar : 0;
 
 	// Simultaneous notes have to become chords — a part cannot hold two
 	// independent voices.
@@ -508,28 +634,48 @@ export function arrange(notes: RawNote[], options: ArrangeOptions): Score {
 			notes: group.sort((a, b) => b.midi - a.midi),
 		}));
 
-	const ranges = specs.map(resolvedRange);
+	// Percussion parts are driven by `drumHits`, so they take no pitched notes.
+	const pitchedIndices = specs
+		.map((spec, index) => ({ spec, index }))
+		.filter(({ spec }) => getInstrument(spec.instrumentId).playback !== "drums")
+		.map(({ index }) => index);
+
+	const ranges = pitchedIndices.map((index) => resolvedRange(specs[index]));
 	const perPart: { startTick: number; notes: QuantizedNote[] }[][] = specs.map(
 		() => [],
 	);
 
-	for (const chord of chords) {
-		const buckets = assignToParts(chord.notes, ranges);
-		buckets.forEach((indices, partIndex) => {
-			if (indices.length === 0) return;
-			perPart[partIndex].push({
-				startTick: chord.startTick,
-				notes: indices.map((i) => chord.notes[i]),
+	if (pitchedIndices.length > 0) {
+		for (const chord of chords) {
+			const buckets = assignToParts(chord.notes, ranges);
+			buckets.forEach((indices, bucket) => {
+				if (indices.length === 0) return;
+				perPart[pitchedIndices[bucket]].push({
+					startTick: chord.startTick,
+					notes: indices.map((i) => chord.notes[i]),
+				});
 			});
-		});
+		}
 	}
 
-	score.parts = specs.map<Part>((spec, index) => ({
-		id: newId(),
-		instrumentId: spec.instrumentId,
-		name: spec.name ?? getInstrument(spec.instrumentId).name,
-		events: buildEvents(perPart[index], spec, options.grid, startOffset),
-	}));
+	score.parts = specs.map<Part>((spec, index) => {
+		const instrument = getInstrument(spec.instrumentId);
+		return {
+			id: newId(),
+			instrumentId: spec.instrumentId,
+			name: spec.name ?? instrument.name,
+			events:
+				instrument.playback === "drums"
+					? buildDrumEvents(
+							drumHits,
+							options.tempo,
+							options.beatOffsetSec,
+							options.grid,
+							startOffset,
+						)
+					: buildEvents(perPart[index], spec, options.grid, startOffset),
+		};
+	});
 
 	return score;
 }

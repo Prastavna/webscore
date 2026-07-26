@@ -13,10 +13,16 @@ import {
 	decodeForTranscription,
 	formatDuration,
 } from "@/core/audio";
-import { INSTRUMENTS } from "@/core/instruments";
+import { type DrumHit, detectDrums } from "@/core/drums";
+import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import type { Score } from "@/core/model";
 import { KEY_SIGNATURES } from "@/core/pitch";
-import { type Sensitivity, preloadModel, transcribe } from "@/core/transcribe";
+import {
+	type RawNote,
+	type Sensitivity,
+	preloadModel,
+	transcribe,
+} from "@/core/transcribe";
 import { type Arrangement, requestArrangement } from "@/lib/ai-arrange";
 import { useScoreStore } from "@/stores/score";
 import { Loader2, Music, Sparkles, Upload, X } from "lucide-vue-next";
@@ -34,15 +40,16 @@ const fileName = ref("");
 const decoded = ref<DecodedAudio | null>(null);
 const analysis = ref<Analysis | null>(null);
 const arrangement = ref<Arrangement | null>(null);
+const drumCount = ref(0);
 const preview = ref<Score | null>(null);
 const errorMessage = ref("");
 
 const progressLabel = ref("");
 const progressFraction = ref(0);
 
-// Drum kits are excluded on purpose: Basic Pitch is a pitch-detection model and
-// produces nothing meaningful for percussion.
-const AVAILABLE = INSTRUMENTS.filter((i) => i.playback !== "drums");
+const AVAILABLE = INSTRUMENTS;
+
+const isDrumKit = (id: string) => getInstrument(id).playback === "drums";
 
 const selectedInstruments = ref<string[]>(["piano"]);
 const sensitivity = ref<Sensitivity>("balanced");
@@ -118,25 +125,46 @@ async function run() {
 	stage.value = "working";
 	progressFraction.value = 0;
 
-	try {
-		progressLabel.value = "Loading the transcription model…";
-		const detected = await transcribe(decoded.value.mono, {
-			sensitivity: sensitivity.value,
-			onProgress: (fraction) => {
-				progressLabel.value = "Listening for notes…";
-				progressFraction.value = fraction;
-			},
-		});
+	const wantsPitched = selectedInstruments.value.some((id) => !isDrumKit(id));
+	const wantsDrums = selectedInstruments.value.some(isDrumKit);
 
-		if (detected.length === 0) {
-			errorMessage.value =
-				"No notes were detected. Try a more sensitive setting, or a cleaner recording.";
+	try {
+		// Skip the pitch model entirely for a drums-only score — it is the slow
+		// half of the pipeline and none of its output would be used.
+		let detected: RawNote[] = [];
+		if (wantsPitched) {
+			progressLabel.value = "Loading the transcription model…";
+			detected = await transcribe(decoded.value.mono, {
+				sensitivity: sensitivity.value,
+				onProgress: (fraction) => {
+					progressLabel.value = "Listening for notes…";
+					progressFraction.value = fraction;
+				},
+			});
+		}
+
+		let hits: DrumHit[] = [];
+		if (wantsDrums) {
+			progressLabel.value = "Listening for drum hits…";
+			progressFraction.value = 0;
+			// Synchronous and CPU-bound; yield first so the label paints.
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			hits = detectDrums(decoded.value.mono, {
+				sensitivity: sensitivity.value,
+			});
+		}
+
+		if (detected.length === 0 && hits.length === 0) {
+			errorMessage.value = wantsPitched
+				? "No notes were detected. Try a more sensitive setting, or a cleaner recording."
+				: "No drum hits were detected. Try a more sensitive setting.";
 			stage.value = "options";
 			return;
 		}
 
-		const stats = analyze(detected);
+		const stats = analyze(detected, hits);
 		analysis.value = stats;
+		drumCount.value = hits.length;
 
 		let plan: Arrangement | null = null;
 		if (useAi.value) {
@@ -165,6 +193,7 @@ async function run() {
 
 		preview.value = arrange(detected, {
 			parts: specs,
+			drumHits: hits,
 			tempo,
 			timeSig: plan?.timeSig ?? { beats: 4, beatValue: 4 },
 			keyFifths: plan?.keyFifths ?? stats.keyFifths,
@@ -172,7 +201,7 @@ async function run() {
 			beatOffsetSec:
 				tempo === stats.tempo
 					? stats.beatOffsetSec
-					: beatOffsetFor(detected, tempo),
+					: beatOffsetFor(detected, tempo, hits),
 			title: plan?.title ?? fileName.value.replace(/\.[^.]+$/, ""),
 		});
 		stage.value = "preview";
@@ -274,9 +303,13 @@ function back() {
               </button>
             </div>
             <p class="mt-1.5 text-xs text-gray-500">
-              The transcription is split across these — melody goes to the highest
-              instrument, the bass line to the lowest. Drum kits are not offered:
-              the model detects pitch, not percussion.
+              Pitched material is split across these — melody goes to the highest
+              instrument, the bass line to the lowest.
+            </p>
+            <p v-if="selectedInstruments.some(isDrumKit)" class="mt-1.5 text-xs text-gray-500">
+              Drums use a separate detector that sorts each hit into a kit voice by
+              its timbre. It works best on drum-forward recordings; on a dense mix
+              expect to correct some hits with ↑ / ↓ in the editor.
             </p>
           </div>
 
@@ -378,8 +411,9 @@ function back() {
           </p>
 
           <p class="text-xs text-gray-500">
-            {{ analysis?.noteCount }} notes detected. Accepting replaces the score in the
-            editor — you can undo with Ctrl+Z.
+            {{ analysis?.noteCount }} notes<span v-if="drumCount"> and {{ drumCount }} drum
+            hits</span> detected. Accepting replaces the score in the editor — you can
+            undo with Ctrl+Z.
           </p>
         </div>
       </div>

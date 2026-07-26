@@ -18,8 +18,12 @@ never uploaded, and no sign-in is required.
 | --- | --- | --- |
 | Decode → mono 22050 Hz | Browser (`OfflineAudioContext`) | `src/core/audio.ts` |
 | Audio → note events | Browser ([Basic Pitch](https://github.com/spotify/basic-pitch-ts) on TensorFlow.js) | `src/core/transcribe.ts` |
+| Audio → drum hits | Browser, band-wise onset detection + timbre classifier | `src/core/drums.ts` |
 | Arrangement decisions | Supabase Edge Function → Claude *(optional)* | `supabase/functions/arrange-score/` |
-| Notes → `Score` | Browser, deterministic | `src/core/arrange.ts` |
+| Notes + hits → `Score` | Browser, deterministic | `src/core/arrange.ts` |
+
+Selecting only a drum kit skips the pitch model entirely — it is the slow half of
+the pipeline, and none of its output would be used.
 
 The AI step only chooses **key, time signature, tempo, part roles, octave
 placement and title**. It never returns notes — all note math is deterministic,
@@ -36,7 +40,35 @@ ticks and no ties, which shapes the output:
 - A span no single legal duration covers is written as the **longest duration
   that fits plus rests**, so later notes stay on the beat instead of drifting.
 - Grids are straight only (1/8, 1/16, 1/32) — there is no tuplet support.
-- **Drum kits are not offered.** Basic Pitch detects pitch, not percussion.
+- Drum events are capped at one beat, since a drum part reads as rhythm and a
+  held whole-note kick before a long gap is misleading.
+
+### Drums
+
+Basic Pitch detects pitch, not percussion, so drums take a separate path in
+`src/core/drums.ts`: spectral-flux onset detection followed by a timbre
+classifier that sorts each hit into a kit voice.
+
+Onsets are detected **per frequency band** (low / mid / high) rather than on the
+full spectrum. Kit voices mask each other badly — a kick struck with a hi-hat
+measures ~99% low-band energy, and the hat disappears from whole-spectrum
+features entirely. Watching bands separately lets each voice announce itself, so
+simultaneous strokes survive and become chords on the staff.
+
+The thresholds in `classifyOnset` were tuned against measured features from
+reference hits, not guessed; `analyzeOnsets` exposes those features if they need
+re-tuning. Measured against synthetic ground truth:
+
+| Signal | Exact | Onsets missed |
+| --- | --- | --- |
+| 15 isolated + combined hits | 13/15 | 0 |
+| kick/snare/hat groove, 32 onsets | 28/32 | 0 |
+
+Known limits: a quiet closed hi-hat struck at the same instant as a snare is
+sometimes dropped (the snare's own noise covers that band — the classifier
+prefers omitting a voice to inventing one), and dense full mixes degrade it
+because pitched instruments contribute onsets of their own. Results are a
+starting point — hits are editable with ↑ / ↓ and the drum shortcut keys.
 
 ### The model file
 

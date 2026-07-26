@@ -17,7 +17,14 @@ const CORS_HEADERS = {
 	"Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const INSTRUMENT_IDS = ["guitar", "bass", "piano", "violin", "flute"] as const;
+const INSTRUMENT_IDS = [
+	"guitar",
+	"bass",
+	"piano",
+	"violin",
+	"flute",
+	"drums",
+] as const;
 
 /**
  * Structured output schema. Numeric bounds are deliberately expressed as enums
@@ -63,7 +70,7 @@ const SCHEMA = {
 					},
 					role: {
 						type: "string",
-						enum: ["melody", "harmony", "bass"],
+						enum: ["melody", "harmony", "bass", "percussion"],
 					},
 					octaveShift: {
 						type: "integer",
@@ -92,6 +99,7 @@ You receive a statistical summary of notes that a pitch-detection model extracte
 Rules:
 - Return exactly one part per requested instrument, in the order given. Never add or drop instruments.
 - Assign roles so the arrangement makes sense: the highest-register instrument usually carries the melody, the lowest carries the bass. With a single instrument, use "melody".
+- A drum kit always has role "percussion" and octaveShift 0. Its notes come from a separate onset detector, so the pitch statistics below say nothing about it.
 - Choose octaveShift so each part's material sits comfortably in that instrument's register rather than at the extreme ends. 0 is correct unless the pitch range clearly calls for a shift.
 - Treat the detected tempo and key as strong evidence. Only override them when the pitch-class weights or note spacing clearly contradict them.
 - Infer the time signature from the note spacing and the detected tempo. Prefer 4/4 unless the evidence points elsewhere.
