@@ -24,7 +24,12 @@ import {
 	transcribe,
 } from "@/core/transcribe";
 import { type Arrangement, requestArrangement } from "@/lib/ai-arrange";
-import { type Fidelity, aiTranscribe } from "@/lib/ai-transcribe";
+import {
+	type Fidelity,
+	MAX_AUTO_BARS,
+	aiTranscribe,
+	barsForRecording,
+} from "@/lib/ai-transcribe";
 import { useAiKeyStore } from "@/stores/ai-key";
 import { useScoreStore } from "@/stores/score";
 import {
@@ -78,14 +83,33 @@ type Arranger = "none" | "plan" | "notes";
 
 const arranger = ref<Arranger>("plan");
 const fidelity = ref<Fidelity>("cleaned");
-const aiBars = ref(16);
+
+/** `auto` follows the recording; a number caps it to that many 4/4 bars. */
+const aiLength = ref<"auto" | number>("auto");
 
 /** Set by whichever AI path ran, and shown on the preview. */
 const aiSummary = ref("");
 const aiWarnings = ref<string[]>([]);
 const controller = ref<AbortController | null>(null);
 
-const AI_BAR_COUNTS = [4, 8, 16, 24, 32];
+const AI_BAR_COUNTS = [4, 8, 16, 24, 32, 48, 64];
+
+/**
+ * Rough bar count for the label, before the real tempo is known — detection has
+ * not run yet at this point, so it assumes the tempo the analyser defaults to.
+ */
+const estimatedBars = computed(() =>
+	decoded.value
+		? barsForRecording(
+				decoded.value.durationSec,
+				tempoMode.value === "manual" ? manualTempo.value : 120,
+			)
+		: 0,
+);
+
+const recordingExceedsMax = computed(
+	() => estimatedBars.value >= MAX_AUTO_BARS,
+);
 
 const FIDELITIES: { value: Fidelity; label: string }[] = [
 	{ value: "faithful", label: "Faithful — keep what was detected" },
@@ -213,14 +237,23 @@ async function run() {
 			progressFraction.value = 1;
 			controller.value = new AbortController();
 			{
+				const tempo =
+					tempoMode.value === "manual" ? manualTempo.value : stats.tempo;
+				// Now that detection has run the tempo is real, so "auto" can size
+				// the score to the recording rather than to a guess.
+				const maxBars =
+					aiLength.value === "auto"
+						? barsForRecording(stats.durationSec, tempo)
+						: aiLength.value;
+
 				const written = await aiTranscribe({
 					analysis: stats,
 					notes: detected,
 					drumHits: hits,
 					instrumentIds: selectedInstruments.value,
-					tempo: tempoMode.value === "manual" ? manualTempo.value : stats.tempo,
+					tempo,
 					grid: grid.value,
-					maxBars: aiBars.value,
+					maxBars,
 					fidelity: fidelity.value,
 					filename: fileName.value,
 					apiKey: keyStore.apiKey,
@@ -478,13 +511,27 @@ function back() {
                 </label>
                 <label class="block">
                   <span class="mb-1 block text-sm font-medium">Length</span>
-                  <select v-model.number="aiBars" class="w-full rounded border px-2 py-1.5 text-sm">
-                    <option v-for="n in AI_BAR_COUNTS" :key="n" :value="n">{{ n }} bars</option>
+                  <select v-model="aiLength" class="w-full rounded border px-2 py-1.5 text-sm">
+                    <option value="auto">
+                      Whole recording<span v-if="estimatedBars"> (~{{ estimatedBars }} bars)</span>
+                    </option>
+                    <option v-for="n in AI_BAR_COUNTS" :key="n" :value="n">
+                      First {{ n }} bars
+                    </option>
                   </select>
                 </label>
               </div>
-              <p class="text-xs text-gray-500">
-                Long recordings are transcribed from the start up to this many bars.
+              <p v-if="aiLength === 'auto'" class="text-xs text-gray-500">
+                The score is sized to the audio once the tempo is detected, so it
+                runs the full length of the file.
+                <span v-if="recordingExceedsMax">
+                  This recording is long — it will be capped at {{ MAX_AUTO_BARS }} bars,
+                  since more notation than that gets cut off mid-bar.
+                </span>
+              </p>
+              <p v-else class="text-xs text-gray-500">
+                Only the opening of the recording is transcribed. Pick
+                <em>Whole recording</em> to match the file's length.
               </p>
             </div>
           </div>

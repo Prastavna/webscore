@@ -60,8 +60,24 @@ Two things to be clear about. **Claude never hears the audio** — the Messages 
 has no audio content block, so the model reads the *detectors' output*, never the
 recording; the result is bounded by how good the detection was. And the note math
 is still not the model's job: it emits the same notation strings as the compose
-path and `src/core/ai-notation.ts` owns every tick. Long recordings are
-transcribed from the start up to the bar count you pick.
+path and `src/core/ai-notation.ts` owns every tick.
+
+#### Length
+
+By default the score is sized to the recording: once detection has run and the
+tempo is known, `barsForRecording` converts the duration into bars and the model
+is told to write exactly that many. A 32-second file at 120 BPM becomes 16 bars,
+and every part is that long.
+
+Two limits sit behind that. The prompt's note budget scales with the bar count,
+so a long recording is not starved of its later bars; and the whole thing is
+capped at `MAX_AUTO_BARS` (96), because past that the notation outgrows
+`max_tokens` and the reply gets cut off mid-bar. The dialog says when a recording
+hits the cap, and fixed "first N bars" options are still there for a cheaper run.
+
+The bar count is the one thing `parseNotation` cannot enforce — a part that stops
+early is well-formed, just short — so `aiTranscribe` compares what came back
+against what was asked for and warns when the score covers only the opening.
 
 ### Notation constraints
 

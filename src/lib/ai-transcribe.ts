@@ -15,6 +15,7 @@
 import type { Analysis } from "@/core/arrange";
 import type { DrumHit } from "@/core/drums";
 import { getInstrument } from "@/core/instruments";
+import { eventTicks, measureTicks } from "@/core/model";
 import { midiToName } from "@/core/pitch";
 import type { RawNote } from "@/core/transcribe";
 import { NOTATION_GUIDE, type ScoreResult, requestScore } from "@/lib/ai-score";
@@ -29,7 +30,10 @@ export interface AiTranscribeRequest {
 	tempo: number;
 	/** Grid the user picked, as a note value: 8, 16 or 32. */
 	grid: number;
-	/** How much of the recording to hand over, in 4/4 bars. */
+	/**
+	 * How much of the recording to transcribe, in 4/4 bars. Pass the value from
+	 * {@link barsForRecording} to cover the whole thing.
+	 */
 	maxBars: number;
 	fidelity: Fidelity;
 	filename?: string;
@@ -39,12 +43,33 @@ export interface AiTranscribeRequest {
 }
 
 /**
- * Ceiling on how many detected notes are described. A dense mix can produce
- * thousands; past this point the prompt costs more than the extra detail is
- * worth, so the quietest are dropped.
+ * Hard ceiling on an auto-computed length. A long recording would otherwise
+ * produce more notation than `max_tokens` can hold, and the response would be
+ * cut off mid-bar — a truncation the user can see coming is better than one
+ * that arrives as a parse failure.
  */
-const MAX_NOTES = 700;
-const MAX_DRUM_HITS = 400;
+export const MAX_AUTO_BARS = 96;
+
+/** Bars of 4/4 needed to cover a recording at a given tempo. */
+export function barsForRecording(durationSec: number, tempo: number): number {
+	if (durationSec <= 0 || tempo <= 0) return 8;
+	const beats = durationSec / (60 / tempo);
+	return Math.max(1, Math.min(MAX_AUTO_BARS, Math.ceil(beats / 4)));
+}
+
+/**
+ * Ceiling on how many detected notes are described, scaled to the length being
+ * transcribed — a fixed cap starves a long recording of its later bars. A dense
+ * mix can still exceed it, and past that point the prompt costs more than the
+ * extra detail is worth, so the quietest are dropped.
+ */
+function noteBudget(bars: number): number {
+	return Math.max(400, Math.min(2400, bars * 28));
+}
+
+function drumBudget(bars: number): number {
+	return Math.max(200, Math.min(1600, bars * 20));
+}
 
 /** Beats per line in the timeline, purely so the shape is readable. */
 const BEATS_PER_LINE = 4;
@@ -120,12 +145,11 @@ function placeNotes(request: AiTranscribeRequest, maxBeats: number): Placed[] {
 	}
 
 	let result = [...unique.values()];
-	if (result.length > MAX_NOTES) {
+	const budget = noteBudget(request.maxBars);
+	if (result.length > budget) {
 		// Keep the most confident — a truncation in time would lose the ending,
 		// whereas the quietest detections are mostly artefacts anyway.
-		result = result
-			.sort((a, b) => b.amplitude - a.amplitude)
-			.slice(0, MAX_NOTES);
+		result = result.sort((a, b) => b.amplitude - a.amplitude).slice(0, budget);
 	}
 	return result.sort((a, b) => a.beat - b.beat || b.midi - a.midi);
 }
@@ -152,9 +176,10 @@ function placeDrums(
 		placed.push({ beat, drum: hit.drum, strength: hit.strength });
 	}
 
+	const budget = drumBudget(request.maxBars);
 	const bounded =
-		placed.length > MAX_DRUM_HITS
-			? placed.sort((a, b) => b.strength - a.strength).slice(0, MAX_DRUM_HITS)
+		placed.length > budget
+			? placed.sort((a, b) => b.strength - a.strength).slice(0, budget)
 			: placed;
 
 	return bounded
@@ -232,10 +257,10 @@ function buildUserPrompt(request: AiTranscribeRequest): string {
 		analysis.noteCount > 0 ? `Pitch-class weights: ${histogram}` : null,
 		`Quantization grid: 1/${request.grid} notes`,
 		"",
-		`Write ${request.maxBars} bars for exactly these instruments, in this order: ${instruments}.`,
+		`Write exactly ${request.maxBars} bars of 4/4 — or the equivalent span in whatever time signature you choose — for exactly these instruments, in this order: ${instruments}.`,
 		truncated
-			? `Only the first ${request.maxBars} bars of the recording are listed below; transcribe that opening section.`
-			: null,
+			? `The recording is longer than that, so only its first ${request.maxBars} bars are listed below. Transcribe that opening section.`
+			: "That covers the whole recording. The material below runs to its end, and your notation must too: do not stop early, and do not summarise a repeated passage as fewer bars than it occupies. Where the detection is empty, write rests.",
 		"",
 		FIDELITY_GUIDANCE[request.fidelity],
 		"",
@@ -267,12 +292,40 @@ export async function aiTranscribe(
 		throw new Error("Nothing was detected in the audio to transcribe.");
 	}
 
-	return requestScore({
+	const result = await requestScore({
 		system: SYSTEM_PROMPT,
 		user: buildUserPrompt(request),
 		apiKey: request.apiKey,
 		baseUrl: request.baseUrl,
 		instrumentIds: request.instrumentIds,
+		// Long recordings need room for the notation itself on top of thinking.
+		maxTokens: Math.min(64000, 16000 + request.maxBars * 500),
 		signal: request.signal,
 	});
+
+	// The bar count is the one thing the parser cannot enforce: a part that
+	// simply stops early is well-formed, it is just short. Say so rather than
+	// letting a half-length score look like the whole recording.
+	const bar = measureTicks(result.score.timeSig);
+	const written = Math.max(
+		0,
+		...result.score.parts.map((part) =>
+			Math.round(
+				part.events.reduce((ticks, event) => ticks + eventTicks(event), 0) /
+					bar,
+			),
+		),
+	);
+	const expected = Math.round(
+		(request.maxBars * 4) /
+			(result.score.timeSig.beats * (4 / result.score.timeSig.beatValue)),
+	);
+
+	if (written > 0 && written < expected * 0.9) {
+		result.warnings.unshift(
+			`Claude wrote ${written} bar${written === 1 ? "" : "s"} where the recording needed about ${expected}. The score covers only the opening — try a shorter length, or a coarser grid.`,
+		);
+	}
+
+	return result;
 }
