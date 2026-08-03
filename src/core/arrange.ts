@@ -323,7 +323,9 @@ const LEGAL_DURATIONS: {
 const SHORTEST_TICKS = LEGAL_DURATIONS[LEGAL_DURATIONS.length - 1].ticks;
 
 /** Greedily cover `ticks` with legal durations, longest first. */
-function decompose(ticks: number): { duration: Duration; dotted: boolean }[] {
+export function decompose(
+	ticks: number,
+): { duration: Duration; dotted: boolean }[] {
 	const parts: { duration: Duration; dotted: boolean }[] = [];
 	let left = ticks;
 	while (left >= SHORTEST_TICKS) {
@@ -373,7 +375,10 @@ function resolvedRange(spec: PartSpec): [number, number] {
 }
 
 /** Shift by octaves until the pitch sits inside `[low, high]`. */
-function foldIntoRange(midi: number, [low, high]: [number, number]): number {
+export function foldIntoRange(
+	midi: number,
+	[low, high]: [number, number],
+): number {
 	let value = midi;
 	while (value < low) value += 12;
 	while (value > high) value -= 12;

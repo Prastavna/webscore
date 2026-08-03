@@ -56,6 +56,20 @@ export function midiToVexKey(
 	return { key: `${name}/${octave}`, accidental };
 }
 
+/**
+ * Parse a written pitch like "F#3", "Bb5" or "C4" into a MIDI number. Returns
+ * null for anything unparseable — callers decide whether that is fatal.
+ */
+export function midiFromName(name: string): number | null {
+	const match = /^([A-Ga-g])([#b]?)(-?\d)$/.exec(name.trim());
+	if (!match) return null;
+	const [, letter, accidental, octave] = match;
+	const offset = accidental === "#" ? 1 : accidental === "b" ? -1 : 0;
+	const midi =
+		(Number(octave) + 1) * 12 + LETTER_SEMITONE[letter.toLowerCase()] + offset;
+	return midi >= 0 && midi <= 127 ? midi : null;
+}
+
 /** Human-readable name like "F#3". */
 export function midiToName(midi: number): string {
 	const name = SHARP_NAMES[((midi % 12) + 12) % 12].toUpperCase();

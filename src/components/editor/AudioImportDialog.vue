@@ -24,13 +24,24 @@ import {
 	transcribe,
 } from "@/core/transcribe";
 import { type Arrangement, requestArrangement } from "@/lib/ai-arrange";
+import { type Fidelity, aiTranscribe } from "@/lib/ai-transcribe";
+import { useAiKeyStore } from "@/stores/ai-key";
 import { useScoreStore } from "@/stores/score";
-import { Loader2, Music, Sparkles, Upload, X } from "lucide-vue-next";
+import {
+	AlertTriangle,
+	Loader2,
+	Music,
+	Sparkles,
+	Upload,
+	X,
+} from "lucide-vue-next";
 import { computed, ref } from "vue";
 import { toast } from "vue-sonner";
+import AiKeyPanel from "./AiKeyPanel.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const store = useScoreStore();
+const keyStore = useAiKeyStore();
 
 type Stage = "pick" | "options" | "working" | "preview";
 
@@ -56,7 +67,31 @@ const sensitivity = ref<Sensitivity>("balanced");
 const grid = ref<Grid>(16);
 const tempoMode = ref<"auto" | "manual">("auto");
 const manualTempo = ref(120);
-const useAi = ref(true);
+
+/**
+ * How much of the score the model is allowed to decide. `plan` is the original
+ * behaviour — the hosted function picks key, tempo, roles and octaves while
+ * `arrange()` writes the notes literally. `notes` hands the detected material
+ * to the user's own key and lets Claude write the notation itself.
+ */
+type Arranger = "none" | "plan" | "notes";
+
+const arranger = ref<Arranger>("plan");
+const fidelity = ref<Fidelity>("cleaned");
+const aiBars = ref(16);
+
+/** Set by whichever AI path ran, and shown on the preview. */
+const aiSummary = ref("");
+const aiWarnings = ref<string[]>([]);
+const controller = ref<AbortController | null>(null);
+
+const AI_BAR_COUNTS = [4, 8, 16, 24, 32];
+
+const FIDELITIES: { value: Fidelity; label: string }[] = [
+	{ value: "faithful", label: "Faithful — keep what was detected" },
+	{ value: "cleaned", label: "Cleaned up — same music, readable notation" },
+	{ value: "arranged", label: "Arranged — re-write it idiomatically" },
+];
 
 const GRIDS: { value: Grid; label: string }[] = [
 	{ value: 8, label: "1/8 — simple, forgiving" },
@@ -71,7 +106,10 @@ const SENSITIVITIES: { value: Sensitivity; label: string }[] = [
 ];
 
 const canTranscribe = computed(
-	() => decoded.value !== null && selectedInstruments.value.length > 0,
+	() =>
+		decoded.value !== null &&
+		selectedInstruments.value.length > 0 &&
+		(arranger.value !== "notes" || keyStore.hasKey),
 );
 
 const previewParts = computed(() =>
@@ -122,6 +160,8 @@ function onDrop(event: DragEvent) {
 async function run() {
 	if (!decoded.value) return;
 	errorMessage.value = "";
+	aiSummary.value = "";
+	aiWarnings.value = [];
 	stage.value = "working";
 	progressFraction.value = 0;
 
@@ -166,8 +206,37 @@ async function run() {
 		analysis.value = stats;
 		drumCount.value = hits.length;
 
+		// The AI-notation path replaces `arrange()` rather than feeding it: the
+		// model writes the notes, and `parseNotation` turns them into the score.
+		if (arranger.value === "notes") {
+			progressLabel.value = "Writing notation from what was detected…";
+			progressFraction.value = 1;
+			controller.value = new AbortController();
+			{
+				const written = await aiTranscribe({
+					analysis: stats,
+					notes: detected,
+					drumHits: hits,
+					instrumentIds: selectedInstruments.value,
+					tempo: tempoMode.value === "manual" ? manualTempo.value : stats.tempo,
+					grid: grid.value,
+					maxBars: aiBars.value,
+					fidelity: fidelity.value,
+					filename: fileName.value,
+					apiKey: keyStore.apiKey,
+					baseUrl: keyStore.baseUrl,
+					signal: controller.value.signal,
+				});
+				preview.value = written.score;
+				aiSummary.value = written.notes;
+				aiWarnings.value = written.warnings;
+				stage.value = "preview";
+			}
+			return;
+		}
+
 		let plan: Arrangement | null = null;
-		if (useAi.value) {
+		if (arranger.value === "plan") {
 			progressLabel.value = "Arranging for your instruments…";
 			progressFraction.value = 1;
 			plan = await requestArrangement({
@@ -181,6 +250,7 @@ async function run() {
 			}
 		}
 		arrangement.value = plan;
+		aiSummary.value = plan?.notes ?? "";
 
 		const tempo =
 			tempoMode.value === "manual"
@@ -206,9 +276,14 @@ async function run() {
 		});
 		stage.value = "preview";
 	} catch (err) {
-		errorMessage.value =
-			err instanceof Error ? err.message : "Transcription failed.";
+		// Cancelling is a user action, not a failure to report back to them.
+		if (!controller.value?.signal.aborted) {
+			errorMessage.value =
+				err instanceof Error ? err.message : "Transcription failed.";
+		}
 		stage.value = "options";
+	} finally {
+		controller.value = null;
 	}
 }
 
@@ -349,18 +424,70 @@ function back() {
             </div>
           </div>
 
-          <label class="flex items-start gap-2 rounded border bg-gray-50 p-3">
-            <input type="checkbox" v-model="useAi" class="mt-0.5" />
-            <span class="text-sm">
-              <span class="flex items-center gap-1.5 font-medium">
-                <Sparkles class="h-3.5 w-3.5" /> Let AI arrange the result
-              </span>
-              <span class="mt-0.5 block text-xs text-gray-500">
-                Claude picks the key, time signature, part roles and octaves. It never
-                writes notes. Falls back to the built-in arranger if unavailable.
-              </span>
+          <div class="space-y-2 rounded border bg-gray-50 p-3">
+            <span class="flex items-center gap-1.5 text-sm font-medium">
+              <Sparkles class="h-3.5 w-3.5" /> How much should AI do?
             </span>
-          </label>
+
+            <label class="flex items-start gap-2">
+              <input type="radio" value="none" v-model="arranger" class="mt-1" />
+              <span class="text-sm">
+                <span class="font-medium">Built-in arranger only</span>
+                <span class="mt-0.5 block text-xs text-gray-500">
+                  No AI, no key, nothing leaves the browser.
+                </span>
+              </span>
+            </label>
+
+            <label class="flex items-start gap-2">
+              <input type="radio" value="plan" v-model="arranger" class="mt-1" />
+              <span class="text-sm">
+                <span class="font-medium">AI arranges</span>
+                <span class="mt-0.5 block text-xs text-gray-500">
+                  Claude picks the key, time signature, part roles and octaves; the
+                  notes stay exactly as detected. Uses the hosted function, no key
+                  needed. Falls back to the built-in arranger if unavailable.
+                </span>
+              </span>
+            </label>
+
+            <label class="flex items-start gap-2">
+              <input type="radio" value="notes" v-model="arranger" class="mt-1" />
+              <span class="text-sm">
+                <span class="font-medium">AI writes the notation</span>
+                <span class="mt-0.5 block text-xs text-gray-500">
+                  Claude reads the detected notes and re-writes them as clean
+                  notation, fixing the artefacts a detector leaves behind. Needs your
+                  own API key. Claude never hears the audio — the API takes no
+                  audio — so this is only as good as the detection above.
+                </span>
+              </span>
+            </label>
+
+            <div v-if="arranger === 'notes'" class="space-y-3 border-t pt-3">
+              <AiKeyPanel />
+
+              <div class="grid gap-3 sm:grid-cols-2">
+                <label class="block">
+                  <span class="mb-1 block text-sm font-medium">How much to write</span>
+                  <select v-model="fidelity" class="w-full rounded border px-2 py-1.5 text-sm">
+                    <option v-for="f in FIDELITIES" :key="f.value" :value="f.value">
+                      {{ f.label }}
+                    </option>
+                  </select>
+                </label>
+                <label class="block">
+                  <span class="mb-1 block text-sm font-medium">Length</span>
+                  <select v-model.number="aiBars" class="w-full rounded border px-2 py-1.5 text-sm">
+                    <option v-for="n in AI_BAR_COUNTS" :key="n" :value="n">{{ n }} bars</option>
+                  </select>
+                </label>
+              </div>
+              <p class="text-xs text-gray-500">
+                Long recordings are transcribed from the start up to this many bars.
+              </p>
+            </div>
+          </div>
         </div>
 
         <!-- 3. Working -->
@@ -405,10 +532,22 @@ function back() {
             </li>
           </ul>
 
-          <p v-if="arrangement?.notes" class="flex gap-2 rounded border bg-blue-50 p-3 text-xs text-blue-900">
+          <p v-if="aiSummary" class="flex gap-2 rounded border bg-blue-50 p-3 text-xs text-blue-900">
             <Sparkles class="mt-0.5 h-3.5 w-3.5 shrink-0" />
-            <span>{{ arrangement.notes }}</span>
+            <span>{{ aiSummary }}</span>
           </p>
+
+          <div
+            v-if="aiWarnings.length"
+            class="rounded border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900"
+          >
+            <p class="flex items-center gap-1.5 font-medium">
+              <AlertTriangle class="h-3.5 w-3.5" /> Corrected while reading the notation
+            </p>
+            <ul class="mt-1.5 list-disc space-y-0.5 pl-4">
+              <li v-for="warning in aiWarnings" :key="warning">{{ warning }}</li>
+            </ul>
+          </div>
 
           <p class="text-xs text-gray-500">
             {{ analysis?.noteCount }} notes<span v-if="drumCount"> and {{ drumCount }} drum
@@ -416,6 +555,15 @@ function back() {
             undo with Ctrl+Z.
           </p>
         </div>
+      </div>
+
+      <div v-if="stage === 'working' && controller" class="flex justify-end border-t px-4 py-3">
+        <button
+          @click="controller?.abort()"
+          class="rounded border px-3 py-1.5 text-sm hover:bg-gray-50"
+        >
+          Cancel
+        </button>
       </div>
 
       <div v-if="stage === 'options' || stage === 'preview'" class="flex justify-end gap-2 border-t px-4 py-3">

@@ -23,9 +23,11 @@ import {
 	Trash2,
 	Undo2,
 	Upload,
+	Wand2,
 } from "lucide-vue-next";
 import { ref } from "vue";
 import { toast } from "vue-sonner";
+import AiComposeDialog from "./AiComposeDialog.vue";
 import AudioImportDialog from "./AudioImportDialog.vue";
 import ScoreLibrary from "./ScoreLibrary.vue";
 
@@ -35,6 +37,7 @@ const fileInput = ref<HTMLInputElement>();
 const addInstrumentId = ref("guitar");
 const showLibrary = ref(false);
 const showAudioImport = ref(false);
+const showAiCompose = ref(false);
 
 const TIME_SIGS = [
 	{ label: "4/4", beats: 4, beatValue: 4 },
@@ -276,6 +279,13 @@ function onRemovePart(index: number) {
       <span class="mx-1 h-6 w-px bg-gray-300"></span>
 
       <button
+        @click="showAiCompose = true"
+        class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50"
+        title="Write a score from a description, using your own API key"
+      >
+        <Wand2 class="h-4 w-4" /> Compose with AI
+      </button>
+      <button
         @click="showAudioImport = true"
         class="flex items-center gap-1.5 rounded border bg-white px-2.5 py-1.5 text-sm hover:bg-gray-50"
         title="Transcribe an audio file into notation"
@@ -336,5 +346,6 @@ function onRemovePart(index: number) {
 
     <ScoreLibrary v-if="showLibrary" @close="showLibrary = false" />
     <AudioImportDialog v-if="showAudioImport" @close="showAudioImport = false" />
+    <AiComposeDialog v-if="showAiCompose" @close="showAiCompose = false" />
   </div>
 </template>

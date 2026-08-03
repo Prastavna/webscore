@@ -9,8 +9,9 @@ Learn more about the recommended Project Setup and IDE Support in the [Vue Docs 
 **Toolbar → Transcribe audio.** Drop an MP3/WAV/OGG/M4A/FLAC file, pick which
 instruments the score should contain, and the app writes the notation.
 
-Everything except the optional AI arranging step runs in the browser — audio is
-never uploaded, and no sign-in is required.
+The audio itself never leaves the browser — it is decoded and analysed locally,
+and no sign-in is required. The optional AI steps send a *description* of what
+was detected, never the recording.
 
 ### Pipeline
 
@@ -21,15 +22,46 @@ never uploaded, and no sign-in is required.
 | Audio → drum hits | Browser, band-wise onset detection + timbre classifier | `src/core/drums.ts` |
 | Arrangement decisions | Supabase Edge Function → Claude *(optional)* | `supabase/functions/arrange-score/` |
 | Notes + hits → `Score` | Browser, deterministic | `src/core/arrange.ts` |
+| *or* detected notes → notation | Claude, called from the page with your key *(optional)* | `src/lib/ai-transcribe.ts` |
+| Notation → `Score` | Browser, deterministic | `src/core/ai-notation.ts` |
 
 Selecting only a drum kit skips the pitch model entirely — it is the slow half of
 the pipeline, and none of its output would be used.
 
-The AI step only chooses **key, time signature, tempo, part roles, octave
-placement and title**. It never returns notes — all note math is deterministic,
-so a bad model response can shift a part by an octave but cannot invent pitches.
-If the function is not deployed, transcription falls back to the built-in
-analysis and carries on.
+### How much the AI does
+
+The dialog offers three levels, because "let AI handle it" means two quite
+different things here.
+
+| Mode | What the model decides | Needs |
+| --- | --- | --- |
+| **Built-in arranger only** | Nothing — no request is made | — |
+| **AI arranges** | Key, time signature, tempo, part roles, octave placement, title. Never notes. | Deployed `arrange-score` function |
+| **AI writes the notation** | The notes themselves, rewritten from the detected material | Your own API key |
+
+**AI arranges** is the original behaviour: all note math stays deterministic, so
+a bad response can shift a part by an octave but cannot invent pitches. If the
+function is not deployed, transcription falls back to the built-in analysis and
+carries on.
+
+**AI writes the notation** (`src/lib/ai-transcribe.ts`) targets the thing the
+deterministic arranger cannot fix: Basic Pitch output is *accurate but noisy*,
+and `arrange()` renders it literally, so doubled onsets, semitone wobble and
+overtone artefacts all end up on the staff. Handing the detected notes to the
+model lets it write what the passage actually is.
+
+A fidelity control decides how far it may go:
+
+- **Faithful** — keep the detected pitches and rhythms; change only clear errors.
+- **Cleaned up** *(default)* — same music, notated the way someone would write it.
+- **Arranged** — treat the detection as source material and re-voice it idiomatically.
+
+Two things to be clear about. **Claude never hears the audio** — the Messages API
+has no audio content block, so the model reads the *detectors' output*, never the
+recording; the result is bounded by how good the detection was. And the note math
+is still not the model's job: it emits the same notation strings as the compose
+path and `src/core/ai-notation.ts` owns every tick. Long recordings are
+transcribed from the start up to the bar count you pick.
 
 ### Notation constraints
 
@@ -92,3 +124,71 @@ bunx supabase functions deploy arrange-score --no-verify-jwt
 `--no-verify-jwt` keeps transcription usable without signing in. Without this
 function deployed, the app shows "AI arranger unavailable" and uses the built-in
 arranger.
+
+## AI composition (bring your own key)
+
+**Toolbar → Compose with AI.** Describe the music, optionally pick instruments
+and a length, and Claude writes the score.
+
+This path has **no server component**. The key is entered in the dialog, kept in
+`localStorage`, and put directly on the request to the API — it never reaches a
+WebScore backend, Supabase, or the `arrange-score` function. That is the whole
+point of the feature, and it is also its main caveat: `localStorage` is readable
+by any script running on the origin, so use a key you are willing to revoke. The
+dialog says so, and offers **Forget key**.
+
+| Stage | Where | File |
+| --- | --- | --- |
+| Key and endpoint | Browser `localStorage` | `src/stores/ai-key.ts` |
+| Prompt → notation | Anthropic API, called from the page | `src/lib/ai-compose.ts` |
+| Request, schema, response parsing | Shared with the audio path | `src/lib/ai-score.ts` |
+| Notation → `Score` | Browser, deterministic | `src/core/ai-notation.ts` |
+
+The same key and the same notation contract drive **AI writes the notation** in
+the transcription dialog — see [How much the AI does](#how-much-the-ai-does).
+
+### The model does not emit notes
+
+Same boundary as the transcription path, for the same reason. The model returns
+score metadata plus one **notation string** per part:
+
+```
+|E4/q G4/8 A4/8 B4/h | D5/q. B4/8 A4+C5+E5/h |
+```
+
+`src/core/ai-notation.ts` parses that and owns every tick: bar arithmetic, range
+folding, chord de-duplication and fret assignment. A weak response produces dull
+music; it cannot produce an unrenderable score.
+
+Nothing in the parser throws. An unreadable token is dropped, a bar that
+overflows is truncated at the barline, a short bar is padded with rests — each
+with a warning the preview lists under "Corrected while reading the notation".
+An empty warning list means the model counted every bar correctly.
+
+Grammar, in full:
+
+- `|` separates bars; leading and trailing bars are optional.
+- A token is `PITCHES/DURATION`, with an optional trailing `.` for dotted.
+- `PITCHES` is `r` for a rest, a pitch like `F#3` or `Bb5`, or several joined
+  with `+` to sound as a chord.
+- On a drum part, `PITCHES` are kit voices (`kick`, `snare`, `hihat`, …) or the
+  editor's own shortcut letters (`k`, `s`, `h`, …).
+- `DURATION` is one of `w h q 8 16 32`.
+
+### Using a custom endpoint
+
+The dialog's **Base URL** field accepts anything that speaks the Anthropic
+Messages API, so a local proxy such as
+[`subscription-to-api`](../subscription-to-api) works in place of a billed key:
+
+```
+Base URL   http://127.0.0.1:8787
+Key        sk-local-…
+```
+
+Two things to know about that path. The proxy must allow cross-origin requests
+from the page — it permits loopback origins out of the box, and `CORS_ORIGINS`
+covers a deployed front end. And it drops `output_config`, so structured outputs
+are not enforced there; the system prompt states the JSON contract as well, and
+`extractJson` tolerates a fenced or wrapped reply, which is what makes one code
+path work against both endpoints.
