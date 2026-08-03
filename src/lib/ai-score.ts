@@ -47,6 +47,12 @@ export interface ScoreRequest {
 	instrumentIds: string[];
 	/** Streaming keeps a long multi-part score under the SDK's HTTP timeout. */
 	maxTokens?: number;
+	/**
+	 * Parse the notation against this time signature regardless of what the
+	 * model returned. Segmented transcription pins one signature across every
+	 * request — a segment that "chose" 3/4 would not concatenate with the rest.
+	 */
+	forceTimeSig?: TimeSignature;
 	signal?: AbortSignal;
 }
 
@@ -226,7 +232,7 @@ export async function requestScore(
 		);
 	}
 
-	return toResult(raw, request.instrumentIds);
+	return toResult(raw, request.instrumentIds, request.forceTimeSig);
 }
 
 /**
@@ -258,7 +264,11 @@ function extractJson(text: string): unknown | null {
 }
 
 /** Validate the envelope, then hand the notation to the deterministic parser. */
-function toResult(raw: unknown, requested: string[]): ScoreResult {
+function toResult(
+	raw: unknown,
+	requested: string[],
+	forceTimeSig?: TimeSignature,
+): ScoreResult {
 	if (typeof raw !== "object" || raw === null) {
 		throw new Error("Claude's response was not in the expected shape.");
 	}
@@ -267,7 +277,7 @@ function toResult(raw: unknown, requested: string[]): ScoreResult {
 	const timeSigRaw = (value.timeSig ?? {}) as Record<string, unknown>;
 	const beats = Number(timeSigRaw.beats);
 	const beatValue = Number(timeSigRaw.beatValue);
-	const timeSig: TimeSignature = {
+	const timeSig: TimeSignature = forceTimeSig ?? {
 		beats: Number.isFinite(beats) && beats >= 2 && beats <= 12 ? beats : 4,
 		beatValue: VALID_BEAT_VALUES.includes(beatValue) ? beatValue : 4,
 	};

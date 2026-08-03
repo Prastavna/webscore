@@ -26,9 +26,9 @@ import {
 import { type Arrangement, requestArrangement } from "@/lib/ai-arrange";
 import {
 	type Fidelity,
-	MAX_AUTO_BARS,
 	aiTranscribe,
 	barsForRecording,
+	segmentCount,
 } from "@/lib/ai-transcribe";
 import { useAiKeyStore } from "@/stores/ai-key";
 import { useScoreStore } from "@/stores/score";
@@ -59,6 +59,21 @@ const arrangement = ref<Arrangement | null>(null);
 const drumCount = ref(0);
 const preview = ref<Score | null>(null);
 const errorMessage = ref("");
+
+/**
+ * Detector output from the last run, so "Adjust settings" and re-transcribe
+ * does not pay for Basic Pitch again — on a ten-minute file that pass takes
+ * minutes, and only the sensitivity setting changes its result.
+ */
+const cachedNotes = ref<{ sensitivity: Sensitivity; notes: RawNote[] } | null>(
+	null,
+);
+const cachedHits = ref<{ sensitivity: Sensitivity; hits: DrumHit[] } | null>(
+	null,
+);
+
+/** How the accepted score lines up with the recording, for play-along. */
+const syncInfo = ref<{ offsetSec: number; tempo: number } | null>(null);
 
 const progressLabel = ref("");
 const progressFraction = ref(0);
@@ -92,7 +107,7 @@ const aiSummary = ref("");
 const aiWarnings = ref<string[]>([]);
 const controller = ref<AbortController | null>(null);
 
-const AI_BAR_COUNTS = [4, 8, 16, 24, 32, 48, 64];
+const AI_BAR_COUNTS = [4, 8, 16, 24, 32, 48, 64, 96, 128];
 
 /**
  * Rough bar count for the label, before the real tempo is known — detection has
@@ -107,8 +122,11 @@ const estimatedBars = computed(() =>
 		: 0,
 );
 
-const recordingExceedsMax = computed(
-	() => estimatedBars.value >= MAX_AUTO_BARS,
+/** Requests the AI path will make for the estimated length. */
+const estimatedSegments = computed(() =>
+	aiLength.value === "auto"
+		? segmentCount(estimatedBars.value)
+		: segmentCount(aiLength.value),
 );
 
 const FIDELITIES: { value: Fidelity; label: string }[] = [
@@ -162,6 +180,8 @@ async function onFiles(files: FileList | null) {
 	fileName.value = file.name;
 	progressLabel.value = "Reading audio…";
 	stage.value = "working";
+	cachedNotes.value = null;
+	cachedHits.value = null;
 	try {
 		decoded.value = await decodeForTranscription(file);
 		stage.value = "options";
@@ -194,28 +214,39 @@ async function run() {
 
 	try {
 		// Skip the pitch model entirely for a drums-only score — it is the slow
-		// half of the pipeline and none of its output would be used.
+		// half of the pipeline and none of its output would be used. Reuse the
+		// previous run's detection when only the AI settings changed.
 		let detected: RawNote[] = [];
 		if (wantsPitched) {
-			progressLabel.value = "Loading the transcription model…";
-			detected = await transcribe(decoded.value.mono, {
-				sensitivity: sensitivity.value,
-				onProgress: (fraction) => {
-					progressLabel.value = "Listening for notes…";
-					progressFraction.value = fraction;
-				},
-			});
+			if (cachedNotes.value?.sensitivity === sensitivity.value) {
+				detected = cachedNotes.value.notes;
+			} else {
+				progressLabel.value = "Loading the transcription model…";
+				detected = await transcribe(decoded.value.mono, {
+					sensitivity: sensitivity.value,
+					onProgress: (fraction) => {
+						progressLabel.value = "Listening for notes…";
+						progressFraction.value = fraction;
+					},
+				});
+				cachedNotes.value = { sensitivity: sensitivity.value, notes: detected };
+			}
 		}
 
 		let hits: DrumHit[] = [];
 		if (wantsDrums) {
-			progressLabel.value = "Listening for drum hits…";
-			progressFraction.value = 0;
-			// Synchronous and CPU-bound; yield first so the label paints.
-			await new Promise((resolve) => setTimeout(resolve, 0));
-			hits = detectDrums(decoded.value.mono, {
-				sensitivity: sensitivity.value,
-			});
+			if (cachedHits.value?.sensitivity === sensitivity.value) {
+				hits = cachedHits.value.hits;
+			} else {
+				progressLabel.value = "Listening for drum hits…";
+				progressFraction.value = 0;
+				// Synchronous and CPU-bound; yield first so the label paints.
+				await new Promise((resolve) => setTimeout(resolve, 0));
+				hits = detectDrums(decoded.value.mono, {
+					sensitivity: sensitivity.value,
+				});
+				cachedHits.value = { sensitivity: sensitivity.value, hits };
+			}
 		}
 
 		if (detected.length === 0 && hits.length === 0) {
@@ -234,11 +265,17 @@ async function run() {
 		// model writes the notes, and `parseNotation` turns them into the score.
 		if (arranger.value === "notes") {
 			progressLabel.value = "Writing notation from what was detected…";
-			progressFraction.value = 1;
+			progressFraction.value = 0;
 			controller.value = new AbortController();
 			{
 				const tempo =
 					tempoMode.value === "manual" ? manualTempo.value : stats.tempo;
+				// The beat grid the prompt describes must be phased for the tempo
+				// actually used — the detected offset only holds at the detected tempo.
+				const beatOffsetSec =
+					tempo === stats.tempo
+						? stats.beatOffsetSec
+						: beatOffsetFor(detected, tempo, hits);
 				// Now that detection has run the tempo is real, so "auto" can size
 				// the score to the recording rather than to a guess.
 				const maxBars =
@@ -247,7 +284,7 @@ async function run() {
 						: aiLength.value;
 
 				const written = await aiTranscribe({
-					analysis: stats,
+					analysis: { ...stats, tempo, beatOffsetSec },
 					notes: detected,
 					drumHits: hits,
 					instrumentIds: selectedInstruments.value,
@@ -258,11 +295,20 @@ async function run() {
 					filename: fileName.value,
 					apiKey: keyStore.apiKey,
 					baseUrl: keyStore.baseUrl,
+					onProgress: (done, total) => {
+						progressLabel.value =
+							total > 1
+								? `Writing notation… ${done} of ${total} segments done`
+								: "Writing notation from what was detected…";
+						progressFraction.value = total > 1 ? done / total : 1;
+					},
 					signal: controller.value.signal,
 				});
 				preview.value = written.score;
 				aiSummary.value = written.notes;
 				aiWarnings.value = written.warnings;
+				// The AI score starts at the first downbeat — bar 1 is beat 0.
+				syncInfo.value = { offsetSec: beatOffsetSec, tempo };
 				stage.value = "preview";
 			}
 			return;
@@ -294,19 +340,28 @@ async function run() {
 			plan?.parts ??
 			selectedInstruments.value.map((instrumentId) => ({ instrumentId }));
 
-		preview.value = arrange(detected, {
-			parts: specs,
-			drumHits: hits,
-			tempo,
-			timeSig: plan?.timeSig ?? { beats: 4, beatValue: 4 },
-			keyFifths: plan?.keyFifths ?? stats.keyFifths,
-			grid: grid.value,
-			beatOffsetSec:
-				tempo === stats.tempo
-					? stats.beatOffsetSec
-					: beatOffsetFor(detected, tempo, hits),
-			title: plan?.title ?? fileName.value.replace(/\.[^.]+$/, ""),
-		});
+		const beatOffsetSec =
+			tempo === stats.tempo
+				? stats.beatOffsetSec
+				: beatOffsetFor(detected, tempo, hits);
+		const sync = { skippedSec: 0 };
+		preview.value = arrange(
+			detected,
+			{
+				parts: specs,
+				drumHits: hits,
+				tempo,
+				timeSig: plan?.timeSig ?? { beats: 4, beatValue: 4 },
+				keyFifths: plan?.keyFifths ?? stats.keyFifths,
+				grid: grid.value,
+				beatOffsetSec,
+				title: plan?.title ?? fileName.value.replace(/\.[^.]+$/, ""),
+			},
+			sync,
+		);
+		// arrange() drops whole bars of leading silence, so tick 0 of the score
+		// sits that far into the recording.
+		syncInfo.value = { offsetSec: beatOffsetSec + sync.skippedSec, tempo };
 		stage.value = "preview";
 	} catch (err) {
 		// Cancelling is a user action, not a failure to report back to them.
@@ -324,6 +379,15 @@ function accept() {
 	if (!preview.value) return;
 	// loadScore snapshots first, so this stays undoable.
 	store.loadScore(preview.value);
+	// Keep the recording behind the score so Play can run them together.
+	if (decoded.value && syncInfo.value) {
+		store.setSourceAudio({
+			buffer: decoded.value.mono,
+			offsetSec: syncInfo.value.offsetSec,
+			tempo: syncInfo.value.tempo,
+			name: fileName.value,
+		});
+	}
 	toast.success(`Imported "${preview.value.title}"`);
 	emit("close");
 }
@@ -524,14 +588,17 @@ function back() {
               <p v-if="aiLength === 'auto'" class="text-xs text-gray-500">
                 The score is sized to the audio once the tempo is detected, so it
                 runs the full length of the file.
-                <span v-if="recordingExceedsMax">
-                  This recording is long — it will be capped at {{ MAX_AUTO_BARS }} bars,
-                  since more notation than that gets cut off mid-bar.
+                <span v-if="estimatedSegments > 1">
+                  A recording this long is transcribed in
+                  {{ estimatedSegments }} segments, joined into one score.
                 </span>
               </p>
               <p v-else class="text-xs text-gray-500">
                 Only the opening of the recording is transcribed. Pick
                 <em>Whole recording</em> to match the file's length.
+                <span v-if="estimatedSegments > 1">
+                  This length takes {{ estimatedSegments }} requests.
+                </span>
               </p>
             </div>
           </div>
@@ -599,7 +666,8 @@ function back() {
           <p class="text-xs text-gray-500">
             {{ analysis?.noteCount }} notes<span v-if="drumCount"> and {{ drumCount }} drum
             hits</span> detected. Accepting replaces the score in the editor — you can
-            undo with Ctrl+Z.
+            undo with Ctrl+Z. The recording stays attached: the
+            <em>Recording</em> toggle next to Play runs it under the score.
           </p>
         </div>
       </div>

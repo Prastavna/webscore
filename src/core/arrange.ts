@@ -582,8 +582,17 @@ function buildDrumEvents(
 	return events;
 }
 
-/** Turn transcribed notes into a playable, renderable `Score`. */
-export function arrange(notes: RawNote[], options: ArrangeOptions): Score {
+/** Turn transcribed notes into a playable, renderable `Score`.
+ *
+ * `sync`, when given, is filled with how the score relates to the recording's
+ * clock — callers that play the original audio under the score need to know
+ * how much leading material was dropped.
+ */
+export function arrange(
+	notes: RawNote[],
+	options: ArrangeOptions,
+	sync?: { skippedSec: number },
+): Score {
 	const specs: PartSpec[] = options.parts.length
 		? options.parts
 		: [{ instrumentId: "piano" }];
@@ -623,6 +632,7 @@ export function arrange(notes: RawNote[], options: ArrangeOptions): Score {
 	];
 	const startOffset =
 		firstTicks.length > 0 ? Math.floor(Math.min(...firstTicks) / bar) * bar : 0;
+	if (sync) sync.skippedSec = startOffset / ticksPerSecond;
 
 	// Simultaneous notes have to become chords — a part cannot hold two
 	// independent voices.

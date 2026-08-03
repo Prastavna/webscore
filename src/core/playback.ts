@@ -1,11 +1,50 @@
 // Dependency-free Web Audio playback: Karplus-Strong plucked strings,
 // ADSR synth for pitched instruments, synthesized drum kit.
+//
+// Notes are scheduled just in time — a rolling lookahead window rather than the
+// whole score up front. A ten-minute transcription is thousands of events, and
+// building every node before the first note is due either delays the start or
+// (worse) schedules the opening in the past, which garbles it. The window keeps
+// the pre-roll small and constant no matter how long the score is.
 
 import { type PlaybackKind, getInstrument } from "./instruments";
 import { PPQ, type Score, eventTicks } from "./model";
 
 /** How long to wait for a blocked AudioContext before giving up on it. */
 const RESUME_TIMEOUT_MS = 1000;
+
+/** Pre-roll before the first note; enough to build the opening's nodes. */
+const START_DELAY_S = 0.15;
+
+/**
+ * How far ahead of the clock notes are scheduled. Must comfortably exceed the
+ * scheduling timer's period, including the ~1 s the browser throttles timers to
+ * in a background tab. A hidden tab can be throttled far harder than that, so
+ * `play` also flushes the whole remainder when the page is hidden.
+ */
+const LOOKAHEAD_S = 5;
+
+export type PlayStatus = "started" | "blocked" | "empty";
+
+/** The original recording, played in sync under the transcribed score. */
+export interface AudioTrack {
+	buffer: AudioBuffer;
+	/** Seconds into the buffer that score tick 0 corresponds to. */
+	offsetSec: number;
+	/** Playback rate compensating a score tempo edited after transcription. */
+	rate: number;
+}
+
+export interface PlayOptions {
+	audio?: AudioTrack;
+}
+
+interface PendingNote {
+	kind: PlaybackKind;
+	midi: number;
+	startTick: number;
+	durTicks: number;
+}
 
 function midiToFreq(midi: number): number {
 	return 440 * 2 ** ((midi - 69) / 12);
@@ -53,8 +92,25 @@ export class Player {
 		return this.ctx;
 	}
 
+	/**
+	 * Create and resume the context. Call from any user gesture (the app wires
+	 * this to the first pointer/key event) so that by the time Play is pressed
+	 * the context is already running — autoplay policy can otherwise leave it
+	 * suspended, which plays back as silence.
+	 */
+	unlock(): void {
+		const ctx = this.ensureCtx();
+		if (ctx.state === "suspended") {
+			void ctx.resume().catch(() => {
+				// A later gesture (or play() itself) retries.
+			});
+		}
+	}
+
 	/** Per-playback bus so stop() can kill everything scheduled at once. */
 	private bus: GainNode | null = null;
+	private sourceNode: AudioBufferSourceNode | null = null;
+	private onVisibility: (() => void) | null = null;
 
 	private out(): AudioNode {
 		this.ensureCtx();
@@ -207,18 +263,50 @@ export class Player {
 	/** Bumped by every play()/stop() so a slow resume cannot schedule late. */
 	private generation = 0;
 
+	/** Every part's notes flattened and sorted, ready for the JIT scheduler. */
+	private static flatten(score: Score): {
+		pending: PendingNote[];
+		totalTicks: number;
+	} {
+		const pending: PendingNote[] = [];
+		let totalTicks = 0;
+		for (const part of score.parts) {
+			const kind = getInstrument(part.instrumentId).playback;
+			let tick = 0;
+			for (const event of part.events) {
+				const ticks = eventTicks(event);
+				if (!event.rest) {
+					for (const note of event.notes) {
+						pending.push({
+							kind,
+							midi: note.midi,
+							startTick: tick,
+							durTicks: ticks,
+						});
+					}
+				}
+				tick += ticks;
+			}
+			totalTicks = Math.max(totalTicks, tick);
+		}
+		pending.sort((a, b) => a.startTick - b.startTick);
+		return { pending, totalTicks };
+	}
+
 	/**
-	 * Play the score. onTick fires with the current tick position (for the
-	 * playhead); onEnd when playback finishes or is stopped.
+	 * Play the score, optionally with the original recording underneath. onTick
+	 * fires with the current tick position (for the playhead); onEnd when
+	 * playback finishes or is stopped.
 	 *
-	 * Resolves false when the browser refused to start audio — the caller should
+	 * "blocked" means the browser refused to start audio — the caller should
 	 * surface that, since the alternative is silence with no explanation.
 	 */
 	async play(
 		score: Score,
 		onTick: (tick: number) => void,
 		onEnd: () => void,
-	): Promise<boolean> {
+		options: PlayOptions = {},
+	): Promise<PlayStatus> {
 		this.stop();
 		const generation = ++this.generation;
 		const ctx = this.ensureCtx();
@@ -236,56 +324,77 @@ export class Player {
 				new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS)),
 			]);
 			// Superseded by another play() or a stop() while we were waiting.
-			if (generation !== this.generation) return false;
+			if (generation !== this.generation) return "blocked";
 		}
 		if (ctx.state !== "running") {
 			onEnd();
-			return false;
+			return "blocked";
+		}
+
+		const { pending, totalTicks } = Player.flatten(score);
+		if (totalTicks === 0 && !options.audio) {
+			onEnd();
+			return "empty";
 		}
 
 		this.bus = ctx.createGain();
 		this.bus.connect(this.master as GainNode);
 
-		this.ticksPerSecond = (score.tempo / 60) * PPQ;
-
-		// Every note is scheduled up front, so the whole loop has to finish before
-		// the first note is due — otherwise its start time is already in the past
-		// and Web Audio fires it (and everything else behind schedule) at once,
-		// which reads as a garbled or missing opening. Building ~1300 nodes for a
-		// 1000-note score measured ~60 ms, so scale the lead with the work.
-		const eventCount = score.parts.reduce(
-			(total, part) => total + part.events.length,
-			0,
-		);
-		const t0 = ctx.currentTime + Math.min(0.6, 0.12 + eventCount * 0.0004);
+		const tps = (score.tempo / 60) * PPQ;
+		this.ticksPerSecond = tps;
+		const t0 = ctx.currentTime + START_DELAY_S;
 		this.startTime = t0;
-		let totalTicks = 0;
 
-		for (const part of score.parts) {
-			const instr = getInstrument(part.instrumentId);
-			let tick = 0;
-			for (const event of part.events) {
-				const ticks = eventTicks(event);
-				if (!event.rest) {
-					const time = t0 + tick / this.ticksPerSecond;
-					const seconds = ticks / this.ticksPerSecond;
-					for (const note of event.notes) {
-						this.scheduleNote(instr.playback, note.midi, time, seconds);
-					}
-				}
-				tick += ticks;
+		// The recording runs on the same bus, so stop() fades it with the notes.
+		let endTick = totalTicks;
+		if (options.audio) {
+			const { buffer, offsetSec, rate } = options.audio;
+			const src = ctx.createBufferSource();
+			src.buffer = buffer;
+			src.playbackRate.value = rate;
+			const gain = ctx.createGain();
+			gain.gain.value = 0.9;
+			src.connect(gain).connect(this.bus);
+			// Score tick 0 is `offsetSec` into the recording; anything before it
+			// (a lead-in breath, a count-off) is skipped rather than shifting the
+			// score. Played at `rate`, the remainder covers this many ticks:
+			src.start(t0, Math.max(0, Math.min(offsetSec, buffer.duration)));
+			this.sourceNode = src;
+			const remainingSec = Math.max(0, buffer.duration - offsetSec) / rate;
+			endTick = Math.max(endTick, remainingSec * tps);
+		}
+
+		// JIT scheduling: keep a rolling window of nodes built ahead of the clock.
+		let next = 0;
+		const scheduleUntil = (untilSec: number) => {
+			while (
+				next < pending.length &&
+				pending[next].startTick / tps <= untilSec
+			) {
+				const note = pending[next++];
+				this.scheduleNote(
+					note.kind,
+					note.midi,
+					t0 + note.startTick / tps,
+					note.durTicks / tps,
+				);
 			}
-			totalTicks = Math.max(totalTicks, tick);
-		}
+		};
+		scheduleUntil(LOOKAHEAD_S);
 
-		if (totalTicks === 0) {
-			onEnd();
-			return false;
-		}
+		// Hidden tabs throttle timers hard enough to starve the window, so hand
+		// the rest to Web Audio in one go — it schedules fine, just eagerly.
+		this.onVisibility = () => {
+			if (document.hidden) scheduleUntil(Number.POSITIVE_INFINITY);
+		};
+		document.addEventListener("visibilitychange", this.onVisibility);
+		if (document.hidden) scheduleUntil(Number.POSITIVE_INFINITY);
 
 		this.timer = window.setInterval(() => {
-			const tick = (ctx.currentTime - this.startTime) * this.ticksPerSecond;
-			if (tick >= totalTicks) {
+			const elapsed = ctx.currentTime - this.startTime;
+			scheduleUntil(elapsed + LOOKAHEAD_S);
+			const tick = elapsed * tps;
+			if (tick >= endTick) {
 				this.stop();
 				onEnd();
 			} else {
@@ -293,7 +402,7 @@ export class Player {
 			}
 		}, 30);
 
-		return true;
+		return "started";
 	}
 
 	stop() {
@@ -301,6 +410,23 @@ export class Player {
 		if (this.timer !== null) {
 			window.clearInterval(this.timer);
 			this.timer = null;
+		}
+		if (this.onVisibility) {
+			document.removeEventListener("visibilitychange", this.onVisibility);
+			this.onVisibility = null;
+		}
+		if (this.sourceNode) {
+			// Stopping the source frees the decoded recording promptly; the bus
+			// fade below covers the audible edge.
+			const src = this.sourceNode;
+			this.sourceNode = null;
+			window.setTimeout(() => {
+				try {
+					src.stop();
+				} catch {
+					// Already stopped or never started; nothing to release.
+				}
+			}, 200);
 		}
 		if (this.ctx && this.bus) {
 			// Fade the playback bus out fast, then disconnect everything on it.

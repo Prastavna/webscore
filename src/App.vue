@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { player } from "@/core/playback";
 import { Keyboard, X } from "lucide-vue-next";
 import { onMounted, ref } from "vue";
 import { Toaster } from "vue-sonner";
@@ -17,6 +18,14 @@ useEditorKeys();
 
 onMounted(() => {
 	void authStore.initAuth();
+	// Warm the AudioContext inside the first user gesture. Autoplay policy can
+	// otherwise leave it suspended, and a suspended context plays as silence.
+	// Left attached: unlock() is a no-op once running, and re-resumes a context
+	// the browser suspended later (e.g. after an output-device change).
+	window.addEventListener("pointerdown", () => player.unlock(), {
+		capture: true,
+	});
+	window.addEventListener("keydown", () => player.unlock(), { capture: true });
 });
 
 const SHORTCUTS = [

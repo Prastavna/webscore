@@ -199,6 +199,22 @@ function onRemovePart(index: number) {
         <component :is="store.isPlaying ? Pause : Play" class="h-4 w-4" />
         {{ store.isPlaying ? 'Stop' : 'Play' }}
       </button>
+      <button
+        v-if="store.sourceAudio"
+        @click="store.playAlong = !store.playAlong"
+        :class="[
+          'flex items-center gap-1.5 rounded border px-2.5 py-1.5 text-sm',
+          store.playAlong
+            ? 'border-emerald-600 bg-emerald-50 text-emerald-700'
+            : 'bg-white text-gray-500 hover:bg-gray-50',
+        ]"
+        :title="store.playAlong
+          ? `Playing “${store.sourceAudio.name}” under the score — click to mute it`
+          : `Muted — click to play “${store.sourceAudio.name}” under the score`"
+      >
+        <AudioLines class="h-4 w-4" />
+        Recording {{ store.playAlong ? 'on' : 'off' }}
+      </button>
 
       <span class="mx-1 h-6 w-px bg-gray-300"></span>
 

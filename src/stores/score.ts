@@ -18,7 +18,22 @@ import { player } from "@/core/playback";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
 import { useAuthStore } from "@/stores/auth";
 import { defineStore } from "pinia";
+import { markRaw } from "vue";
 import { toast } from "vue-sonner";
+
+/**
+ * The recording a transcription came from, kept so it can be played under the
+ * score. Session-only: an AudioBuffer cannot be serialized, so this never
+ * reaches the cloud, undo history, or localStorage.
+ */
+export interface SourceAudio {
+	buffer: AudioBuffer;
+	/** Seconds into the recording that score tick 0 corresponds to. */
+	offsetSec: number;
+	/** Tempo the alignment was computed at — playback rate-compensates edits. */
+	tempo: number;
+	name: string;
+}
 
 export interface Cursor {
 	partIndex: number;
@@ -41,6 +56,10 @@ interface ScoreState {
 	/** Supabase row id when the score came from / was saved to the cloud. */
 	cloudId: string | null;
 	saving: boolean;
+	/** Recording behind the current score, when it came from Transcribe audio. */
+	sourceAudio: SourceAudio | null;
+	/** Whether Play also runs the recording underneath the score. */
+	playAlong: boolean;
 }
 
 function makeDefaultScore(): Score {
@@ -78,6 +97,8 @@ export const useScoreStore = defineStore("score", {
 		fretBufferAt: 0,
 		cloudId: null,
 		saving: false,
+		sourceAudio: null,
+		playAlong: false,
 	}),
 
 	getters: {
@@ -118,12 +139,24 @@ export const useScoreStore = defineStore("score", {
 			this.score = score;
 			this.cursor = { partIndex: 0, eventIndex: 0 };
 			this.cloudId = cloudId;
+			// A different score no longer matches the recording. The transcription
+			// dialog re-attaches it right after loading the score it produced.
+			this.setSourceAudio(null);
 		},
 		newScore() {
 			this.snapshot();
 			this.score = makeDefaultScore();
 			this.cursor = { partIndex: 0, eventIndex: 0 };
 			this.cloudId = null;
+			this.setSourceAudio(null);
+		},
+
+		/** Attach (or drop) the recording the current score was transcribed from. */
+		setSourceAudio(audio: SourceAudio | null) {
+			// markRaw: an AudioBuffer wrapped in a reactive proxy cannot be handed
+			// back to Web Audio, and there is nothing to react to inside it anyway.
+			this.sourceAudio = audio ? markRaw(audio) : null;
+			this.playAlong = audio !== null;
 		},
 
 		/** Save to Supabase: update the existing row or create a new one. */
@@ -408,7 +441,8 @@ export const useScoreStore = defineStore("score", {
 				return;
 			}
 			this.isPlaying = true;
-			const started = await player.play(
+			const source = this.playAlong ? this.sourceAudio : null;
+			const status = await player.play(
 				JSON.parse(JSON.stringify(this.score)),
 				(tick) => {
 					this.playbackTick = tick;
@@ -417,13 +451,28 @@ export const useScoreStore = defineStore("score", {
 					this.isPlaying = false;
 					this.playbackTick = -1;
 				},
+				source
+					? {
+							audio: {
+								buffer: source.buffer,
+								offsetSec: source.offsetSec,
+								// The alignment holds at the tempo it was computed for; if
+								// the tempo was edited since, speed the recording to match.
+								rate: this.score.tempo / source.tempo,
+							},
+						}
+					: {},
 			);
-			if (!started) {
+			if (status !== "started") {
 				this.isPlaying = false;
 				this.playbackTick = -1;
-				toast.error(
-					"Your browser blocked audio playback. Click anywhere on the page, then press Play again.",
-				);
+				if (status === "blocked") {
+					toast.error(
+						"Your browser blocked audio playback. Click anywhere on the page, then press Play again.",
+					);
+				} else {
+					toast.info("Nothing to play yet — the score is empty.");
+				}
 			}
 		},
 
