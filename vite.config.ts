@@ -1,19 +1,38 @@
-import vue from "@vitejs/plugin-vue";
-import { defineConfig } from "vite";
 import tailwindcss from "@tailwindcss/vite";
+import vue from "@vitejs/plugin-vue";
 import vueDevTools from "vite-plugin-vue-devtools";
+import { defineConfig, lazyPlugins } from "vite-plus";
 
 // https://vite.dev/config/
 export default defineConfig({
-	plugins: [
-		vue(),
-		vueDevTools(),
-		tailwindcss()
-	],
+	fmt: {
+		// Match the style Biome enforced: tabs, double quotes, 80 cols.
+		useTabs: true,
+		printWidth: 80,
+		sortImports: true,
+		ignorePatterns: [
+			"dist/**",
+			"supabase/**",
+			// Vendored model weights - reformatting explodes the minified JSON.
+			"public/**",
+			// Hand-written prose; leave the wrapping alone.
+			"**/*.md",
+		],
+	},
+	lint: {
+		// supabase/functions is Deno, not part of the browser tsconfig.
+		ignorePatterns: ["dist/**", "supabase/**"],
+		jsPlugins: [{ name: "vite-plus", specifier: "vite-plus/oxlint-plugin" }],
+		rules: { "vite-plus/prefer-vite-plus-imports": "error" },
+		options: { typeAware: true, typeCheck: true },
+	},
+	plugins: lazyPlugins(() => [vue(), vueDevTools(), tailwindcss()]),
 	resolve: {
-		alias: [{ 
-			find: "@",
-			replacement: "/src"
-		}]
-	}
+		alias: [
+			{
+				find: "@",
+				replacement: "/src",
+			},
+		],
+	},
 });
