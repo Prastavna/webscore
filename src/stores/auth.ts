@@ -1,3 +1,7 @@
+import type { Session, User } from "@supabase/supabase-js";
+import { defineStore } from "pinia";
+import { ref } from "vue";
+
 import {
 	getCurrentUser,
 	getSession,
@@ -5,9 +9,6 @@ import {
 	supabase,
 	signOut as supabaseSignOut,
 } from "@/lib/supabase";
-import type { Session, User } from "@supabase/supabase-js";
-import { defineStore } from "pinia";
-import { ref } from "vue";
 
 export const useAuthStore = defineStore("auth", () => {
 	const user = ref<User | null>(null);

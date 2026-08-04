@@ -1,13 +1,4 @@
 <script setup lang="ts">
-import { getDrum, getInstrument } from "@/core/instruments";
-import {
-	type ScoreEvent,
-	eventStartTicks,
-	measureTicks,
-	sliceMeasures,
-} from "@/core/model";
-import { midiToVexKey, vexKeySignature } from "@/core/pitch";
-import { useScoreStore } from "@/stores/score";
 import {
 	Accidental,
 	Beam,
@@ -28,6 +19,16 @@ import {
 // fretted instruments. Maintains hit boxes for click-to-select and a
 // tick -> x map for the playhead overlay.
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+
+import { getDrum, getInstrument } from "@/core/instruments";
+import {
+	type ScoreEvent,
+	eventStartTicks,
+	measureTicks,
+	sliceMeasures,
+} from "@/core/model";
+import { midiToVexKey, vexKeySignature } from "@/core/pitch";
+import { useScoreStore } from "@/stores/score";
 
 const store = useScoreStore();
 const container = ref<HTMLDivElement>();
@@ -466,16 +467,16 @@ watch(() => store.playbackTick, updatePlayhead);
 </script>
 
 <template>
-  <div class="relative">
-    <div
-      ref="container"
-      class="score-canvas min-h-64 w-full cursor-text overflow-x-hidden rounded-lg border bg-white shadow-sm"
-      @click="onClick"
-    ></div>
-    <div
-      v-if="playheadStyle"
-      class="pointer-events-none absolute w-0.5 bg-emerald-500/80"
-      :style="playheadStyle"
-    ></div>
-  </div>
+	<div class="relative">
+		<div
+			ref="container"
+			class="score-canvas min-h-64 w-full cursor-text overflow-x-hidden rounded-lg border bg-white shadow-sm"
+			@click="onClick"
+		></div>
+		<div
+			v-if="playheadStyle"
+			class="pointer-events-none absolute w-0.5 bg-emerald-500/80"
+			:style="playheadStyle"
+		></div>
+	</div>
 </template>

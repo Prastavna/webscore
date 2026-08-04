@@ -1,3 +1,7 @@
+import { defineStore } from "pinia";
+import { markRaw } from "vue";
+import { toast } from "vue-sonner";
+
 import {
 	DRUMS,
 	type DrumDef,
@@ -17,9 +21,6 @@ import { findStringFret, nearestMidiForLetter } from "@/core/pitch";
 import { player } from "@/core/playback";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
 import { useAuthStore } from "@/stores/auth";
-import { defineStore } from "pinia";
-import { markRaw } from "vue";
-import { toast } from "vue-sonner";
 
 /**
  * The recording a transcription came from, kept so it can be played under the

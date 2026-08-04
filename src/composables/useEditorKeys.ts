@@ -1,8 +1,9 @@
+// MuseScore-style keyboard entry, active whenever focus is not in a form field.
+import { onBeforeUnmount, onMounted } from "vue";
+
 import { getInstrument } from "@/core/instruments";
 import type { Duration } from "@/core/model";
 import { useScoreStore } from "@/stores/score";
-// MuseScore-style keyboard entry, active whenever focus is not in a form field.
-import { onBeforeUnmount, onMounted } from "vue";
 
 const DIGIT_DURATION: Record<string, Duration> = {
 	"7": "w",

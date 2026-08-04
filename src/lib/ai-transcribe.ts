@@ -375,7 +375,7 @@ function buildUserPrompt(
 			? `Drum hits, as beat:voice:\n${timeline(drums, (d) => `${d.beat.toFixed(2)}:${d.drum}`)}`
 			: request.instrumentIds.some(
 						(id) => getInstrument(id).playback === "drums",
-					)
+				  )
 				? "No drum hits were detected in this span."
 				: null,
 	];

@@ -6,11 +6,12 @@
 // Requests go straight from the page to Anthropic, or to a configured base URL.
 // There is no WebScore server in this path; see `src/stores/ai-key.ts`.
 
+import type Anthropic from "@anthropic-ai/sdk";
+
 import { type NotationPart, parseNotation } from "@/core/ai-notation";
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import type { Score, TimeSignature } from "@/core/model";
 import { midiToName } from "@/core/pitch";
-import type Anthropic from "@anthropic-ai/sdk";
 
 type Sdk = typeof import("@anthropic-ai/sdk");
 

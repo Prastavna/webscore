@@ -38,9 +38,7 @@ function parseSpec(spec: Spec): ScoreEvent {
 	if (names === "r") {
 		return { id: newId(), duration, dotted, rest: true, notes: [] };
 	}
-	const notes: NotePitch[] = names
-		.split("+")
-		.map((n) => ({ midi: midi(n) }));
+	const notes: NotePitch[] = names.split("+").map((n) => ({ midi: midi(n) }));
 	return { id: newId(), duration, dotted, rest: false, notes };
 }
 
@@ -90,14 +88,36 @@ export interface ExampleDef {
 
 function odeToJoy(): Score {
 	const melody = [
-		"E4:q", "E4:q", "F4:q", "G4:q",
-		"G4:q", "F4:q", "E4:q", "D4:q",
-		"C4:q", "C4:q", "D4:q", "E4:q",
-		"E4:q.", "D4:8", "D4:h",
-		"E4:q", "E4:q", "F4:q", "G4:q",
-		"G4:q", "F4:q", "E4:q", "D4:q",
-		"C4:q", "C4:q", "D4:q", "E4:q",
-		"D4:q.", "C4:8", "C4:h",
+		"E4:q",
+		"E4:q",
+		"F4:q",
+		"G4:q",
+		"G4:q",
+		"F4:q",
+		"E4:q",
+		"D4:q",
+		"C4:q",
+		"C4:q",
+		"D4:q",
+		"E4:q",
+		"E4:q.",
+		"D4:8",
+		"D4:h",
+		"E4:q",
+		"E4:q",
+		"F4:q",
+		"G4:q",
+		"G4:q",
+		"F4:q",
+		"E4:q",
+		"D4:q",
+		"C4:q",
+		"C4:q",
+		"D4:q",
+		"E4:q",
+		"D4:q.",
+		"C4:8",
+		"C4:h",
 	];
 	return {
 		title: "Ode to Joy",
@@ -111,19 +131,34 @@ function odeToJoy(): Score {
 
 function amazingGrace(): Score {
 	const melody = [
-		"r:h", "D4:q",
-		"G4:h", "B4:8", "G4:8",
-		"B4:h", "A4:q",
-		"G4:h", "E4:q",
-		"D4:h", "D4:q",
-		"G4:h", "B4:8", "G4:8",
-		"B4:h", "A4:q",
+		"r:h",
+		"D4:q",
+		"G4:h",
+		"B4:8",
+		"G4:8",
+		"B4:h",
+		"A4:q",
+		"G4:h",
+		"E4:q",
+		"D4:h",
+		"D4:q",
+		"G4:h",
+		"B4:8",
+		"G4:8",
+		"B4:h",
+		"A4:q",
 		"D5:h.",
-		"B4:h", "G4:q",
-		"E4:h", "G4:8", "E4:8",
+		"B4:h",
+		"G4:q",
+		"E4:h",
+		"G4:8",
+		"E4:8",
 		"D4:h.",
-		"G4:h", "B4:8", "G4:8",
-		"B4:h", "A4:q",
+		"G4:h",
+		"B4:8",
+		"G4:8",
+		"B4:h",
+		"A4:q",
 		"G4:h.",
 	];
 	return {
@@ -138,32 +173,66 @@ function amazingGrace(): Score {
 
 function twelveBarBlues(): Score {
 	// One bar of boogie per chord root, 12-bar form in E.
-	const boogie = (root: string, third: string, fifth: string, sixth: string) => [
-		`${root}:q`, `${third}:q`, `${fifth}:q`, `${sixth}:q`,
-	];
+	const boogie = (
+		root: string,
+		third: string,
+		fifth: string,
+		sixth: string,
+	) => [`${root}:q`, `${third}:q`, `${fifth}:q`, `${sixth}:q`];
 	const E = boogie("E2", "G#2", "B2", "C#3");
 	const A = boogie("A2", "C#3", "E3", "F#3");
 	const B = boogie("B2", "D#3", "F#3", "G#3");
 	const bass = [
-		...E, ...E, ...E, ...E,
-		...A, ...A, ...E, ...E,
-		...B, ...A, ...E, ...B,
+		...E,
+		...E,
+		...E,
+		...E,
+		...A,
+		...A,
+		...E,
+		...E,
+		...B,
+		...A,
+		...E,
+		...B,
 	];
 
 	const strum = (chord: string) => [
-		`${chord}:q`, `${chord}:q`, `${chord}:q`, `${chord}:q`,
+		`${chord}:q`,
+		`${chord}:q`,
+		`${chord}:q`,
+		`${chord}:q`,
 	];
 	const E5 = strum("E3+B3");
 	const A5 = strum("A3+E4");
 	const B5 = strum("B3+F#4");
 	const guitar = [
-		...E5, ...E5, ...E5, ...E5,
-		...A5, ...A5, ...E5, ...E5,
-		...B5, ...A5, ...E5, ...B5,
+		...E5,
+		...E5,
+		...E5,
+		...E5,
+		...A5,
+		...A5,
+		...E5,
+		...E5,
+		...B5,
+		...A5,
+		...E5,
+		...B5,
 	];
 
-	const beat = ["kick+hihat:q", "snare+hihat:q", "kick+hihat:q", "snare+hihat:q"];
-	const lastBar = ["crash+kick:q", "snare+hihat:q", "kick+hihat:q", "snare+hihat:q"];
+	const beat = [
+		"kick+hihat:q",
+		"snare+hihat:q",
+		"kick+hihat:q",
+		"snare+hihat:q",
+	];
+	const lastBar = [
+		"crash+kick:q",
+		"snare+hihat:q",
+		"kick+hihat:q",
+		"snare+hihat:q",
+	];
 	const drums = [...Array.from({ length: 11 }, () => beat).flat(), ...lastBar];
 
 	return {
@@ -182,16 +251,26 @@ function twelveBarBlues(): Score {
 
 function rockBeat(): Score {
 	const bar = [
-		"kick+hihat:8", "hihat:8", "snare+hihat:8", "hihat:8",
-		"kick+hihat:8", "kick+hihat:8", "snare+hihat:8", "hihat:8",
+		"kick+hihat:8",
+		"hihat:8",
+		"snare+hihat:8",
+		"hihat:8",
+		"kick+hihat:8",
+		"kick+hihat:8",
+		"snare+hihat:8",
+		"hihat:8",
 	];
 	const fillBar = [
-		"kick+hihat:8", "hihat:8", "snare+hihat:8", "hihat:8",
-		"snare:8", "tom1:8", "tom2:8", "floortom:8",
+		"kick+hihat:8",
+		"hihat:8",
+		"snare+hihat:8",
+		"hihat:8",
+		"snare:8",
+		"tom1:8",
+		"tom2:8",
+		"floortom:8",
 	];
-	const endBar = [
-		"crash+kick:q", "r:q", "snare:q", "r:q",
-	];
+	const endBar = ["crash+kick:q", "r:q", "snare:q", "r:q"];
 	return {
 		title: "Basic Rock Beat",
 		composer: "",
@@ -216,8 +295,13 @@ function begginStyleJam(): Score {
 
 	// Guitar: off-beat chord stabs, one chord per bar.
 	const stab = (chord: string) => [
-		`r:8`, `${chord}:8`, `r:8`, `${chord}:8`,
-		`r:8`, `${chord}:8`, `${chord}:q`,
+		`r:8`,
+		`${chord}:8`,
+		`r:8`,
+		`${chord}:8`,
+		`r:8`,
+		`${chord}:8`,
+		`${chord}:q`,
 	];
 	const Bm = stab("B3+D4+F#4");
 	const D = stab("A3+D4+F#4");
@@ -227,8 +311,14 @@ function begginStyleJam(): Score {
 
 	// Bass: root/octave/fifth eighth-note groove, one bar per chord.
 	const groove = (r: string, o: string, f: string) => [
-		`${r}:8`, `${r}:8`, `${o}:8`, `${r}:8`,
-		`${f}:8`, `${r}:8`, `${o}:8`, `${f}:8`,
+		`${r}:8`,
+		`${r}:8`,
+		`${o}:8`,
+		`${r}:8`,
+		`${f}:8`,
+		`${r}:8`,
+		`${o}:8`,
+		`${f}:8`,
 	];
 	const bass = [
 		...groove("B1", "B2", "F#2"),
@@ -243,28 +333,75 @@ function begginStyleJam(): Score {
 
 	// Original hook in B minor pentatonic (not the Beggin' melody).
 	const hook = [
-		"B4:8", "D5:8", "B4:q", "F#4:8", "A4:8", "F#4:q",
-		"D5:q", "D5:8", "C#5:8", "A4:h",
-		"A4:8", "C#5:8", "A4:q", "E4:8", "A4:8", "E4:q",
-		"E5:q", "D5:8", "B4:8", "B4:h",
-		"B4:8", "D5:8", "B4:q", "F#4:8", "A4:8", "F#4:q",
-		"D5:q", "D5:8", "C#5:8", "A4:h",
-		"A4:8", "C#5:8", "E5:q", "E5:8", "D5:8", "C#5:q",
+		"B4:8",
+		"D5:8",
+		"B4:q",
+		"F#4:8",
+		"A4:8",
+		"F#4:q",
+		"D5:q",
+		"D5:8",
+		"C#5:8",
+		"A4:h",
+		"A4:8",
+		"C#5:8",
+		"A4:q",
+		"E4:8",
+		"A4:8",
+		"E4:q",
+		"E5:q",
+		"D5:8",
+		"B4:8",
+		"B4:h",
+		"B4:8",
+		"D5:8",
+		"B4:q",
+		"F#4:8",
+		"A4:8",
+		"F#4:q",
+		"D5:q",
+		"D5:8",
+		"C#5:8",
+		"A4:h",
+		"A4:8",
+		"C#5:8",
+		"E5:q",
+		"E5:8",
+		"D5:8",
+		"C#5:q",
 		"B4:w",
 	];
 
 	// Stomping beat: kick on every quarter, snare on 2 and 4, eighth hats.
 	const stomp = [
-		"kick+hihat:8", "hihat:8", "snare+kick+hihat:8", "hihat:8",
-		"kick+hihat:8", "hihat:8", "snare+kick+hihat:8", "hihat:8",
+		"kick+hihat:8",
+		"hihat:8",
+		"snare+kick+hihat:8",
+		"hihat:8",
+		"kick+hihat:8",
+		"hihat:8",
+		"snare+kick+hihat:8",
+		"hihat:8",
 	];
 	const stompCrash = [
-		"crash+kick:8", "hihat:8", "snare+kick+hihat:8", "hihat:8",
-		"kick+hihat:8", "hihat:8", "snare+kick+hihat:8", "hihat:8",
+		"crash+kick:8",
+		"hihat:8",
+		"snare+kick+hihat:8",
+		"hihat:8",
+		"kick+hihat:8",
+		"hihat:8",
+		"snare+kick+hihat:8",
+		"hihat:8",
 	];
 	const drums = [
-		...stompCrash, ...stomp, ...stomp, ...stomp,
-		...stompCrash, ...stomp, ...stomp, ...stomp,
+		...stompCrash,
+		...stomp,
+		...stomp,
+		...stomp,
+		...stompCrash,
+		...stomp,
+		...stomp,
+		...stomp,
 	];
 
 	return {
@@ -290,6 +427,10 @@ export const EXAMPLES: ExampleDef[] = [
 	},
 	{ id: "ode-to-joy", name: "Ode to Joy (piano)", build: odeToJoy },
 	{ id: "amazing-grace", name: "Amazing Grace (guitar)", build: amazingGrace },
-	{ id: "twelve-bar-blues", name: "12-Bar Blues (band)", build: twelveBarBlues },
+	{
+		id: "twelve-bar-blues",
+		name: "12-Bar Blues (band)",
+		build: twelveBarBlues,
+	},
 	{ id: "rock-beat", name: "Basic Rock Beat (drums)", build: rockBeat },
 ];
