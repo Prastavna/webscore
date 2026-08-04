@@ -5,6 +5,8 @@ import { defineConfig, lazyPlugins } from "vite-plus";
 
 // https://vite.dev/config/
 export default defineConfig({
+	// GitHub Pages serves a project site under /<repo>/; CI passes that in.
+	base: process.env.BASE_PATH || "/",
 	fmt: {
 		// Match the style Biome enforced: tabs, double quotes, 80 cols.
 		useTabs: true,
