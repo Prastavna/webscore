@@ -1,0 +1,482 @@
+// Every action in WebScore, in one list.
+//
+// The palette, the keyboard map and the shell all read from here, so a command
+// gets its name, its shortcut and its availability in exactly one place. Titles
+// are written in active voice and name what happens, not how it is built.
+import { type ComputedRef, computed } from "vue";
+
+import { EXAMPLES } from "@/core/examples";
+import { DRUMS, INSTRUMENTS, getInstrument } from "@/core/instruments";
+import { type Duration, eventTicks, measureTicks } from "@/core/model";
+import { KEY_SIGNATURES } from "@/core/pitch";
+import { useScoreStore } from "@/stores/score";
+import { useUiStore } from "@/stores/ui";
+
+import { useScoreActions } from "./useScoreActions";
+
+export type CommandSection =
+	| "Transport"
+	| "Write"
+	| "Move"
+	| "Parts"
+	| "Score"
+	| "File"
+	| "AI"
+	| "Help";
+
+export interface Command {
+	id: string;
+	/** What happens, in active voice. */
+	title: string;
+	/** One line of explanation. Never repeats the title. */
+	hint?: string;
+	section: CommandSection;
+	/** Display tokens, e.g. ["Ctrl", "S"]. */
+	keys?: string[];
+	/** Shown in the palette before you type anything. */
+	primary?: boolean;
+	/** Extra search terms that are not in the title. */
+	keywords?: string;
+	disabled?: boolean;
+	run: () => void;
+}
+
+export const IS_MAC =
+	typeof navigator !== "undefined" &&
+	/Mac|iP(hone|ad)/.test(navigator.platform);
+
+/** The modifier this platform actually uses, for display. */
+export const MOD = IS_MAC ? "⌘" : "Ctrl";
+
+export const TIME_SIGS = [
+	{ label: "4/4", beats: 4, beatValue: 4 },
+	{ label: "3/4", beats: 3, beatValue: 4 },
+	{ label: "2/4", beats: 2, beatValue: 4 },
+	{ label: "6/8", beats: 6, beatValue: 8 },
+	{ label: "12/8", beats: 12, beatValue: 8 },
+];
+
+export const DURATION_NAMES: {
+	value: Duration;
+	name: string;
+	/** The fraction of a bar, for tight spaces. */
+	short: string;
+	key: string;
+}[] = [
+	{ value: "w", name: "Whole note", short: "1", key: "7" },
+	{ value: "h", name: "Half note", short: "1/2", key: "6" },
+	{ value: "q", name: "Quarter note", short: "1/4", key: "5" },
+	{ value: "8", name: "Eighth note", short: "1/8", key: "4" },
+	{ value: "16", name: "Sixteenth note", short: "1/16", key: "3" },
+	{ value: "32", name: "Thirty-second note", short: "1/32", key: "2" },
+];
+
+export function useCommands(): ComputedRef<Command[]> {
+	const store = useScoreStore();
+	const ui = useUiStore();
+	const actions = useScoreActions();
+
+	/** Index of the first event in the bar the cursor is sitting in. */
+	function barBoundaries(): number[] {
+		const part = store.currentPart;
+		if (!part) return [0];
+		const mTicks = measureTicks(store.score.timeSig);
+		const starts: number[] = [0];
+		let filled = 0;
+		part.events.forEach((event, i) => {
+			if (filled >= mTicks) {
+				starts.push(i);
+				filled = 0;
+			}
+			filled += eventTicks(event);
+		});
+		return starts;
+	}
+
+	function jumpBar(direction: 1 | -1) {
+		const part = store.currentPart;
+		if (!part) return;
+		const starts = barBoundaries();
+		const here = store.cursor.eventIndex;
+		const target =
+			direction === 1
+				? (starts.find((s) => s > here) ?? part.events.length)
+				: ([...starts].reverse().find((s) => s < here) ?? 0);
+		store.setCursor(store.cursor.partIndex, target);
+	}
+
+	function stepPart(direction: 1 | -1) {
+		const count = store.score.parts.length;
+		if (count < 2) return;
+		const next = (store.cursor.partIndex + direction + count) % count;
+		const part = store.score.parts[next];
+		store.setCursor(
+			next,
+			Math.min(store.cursor.eventIndex, part.events.length),
+		);
+		ui.announce(`${part.name} selected.`);
+	}
+
+	return computed<Command[]>(() => {
+		const part = store.currentPart;
+		const instrument = part ? getInstrument(part.instrumentId) : null;
+		const onDrums = instrument?.playback === "drums";
+		const list: Command[] = [];
+
+		// ---- Transport ----
+		list.push({
+			id: "play",
+			title: store.isPlaying ? "Stop" : "Play the score",
+			hint: store.isPlaying ? "Stop playback" : "From the top",
+			section: "Transport",
+			keys: ["Space"],
+			primary: true,
+			keywords: "playback listen audition",
+			run: () => void store.togglePlay(),
+		});
+		if (store.sourceAudio) {
+			list.push({
+				id: "play-along",
+				title: store.playAlong
+					? "Mute the recording"
+					: "Play the recording under the score",
+				hint: store.sourceAudio.name,
+				section: "Transport",
+				primary: true,
+				keywords: "audio source along backing",
+				run: () => {
+					store.playAlong = !store.playAlong;
+				},
+			});
+		}
+
+		// ---- Write ----
+		for (const d of DURATION_NAMES) {
+			list.push({
+				id: `duration-${d.value}`,
+				title: `Write ${d.name.toLowerCase()}s`,
+				hint:
+					store.selectedDuration === d.value ? "Currently selected" : undefined,
+				section: "Write",
+				keys: instrument?.strings ? ["Shift", d.key] : [d.key],
+				keywords: "duration length note value rhythm",
+				run: () => store.setDuration(d.value),
+			});
+		}
+		list.push(
+			{
+				id: "dot",
+				title: store.dotted
+					? "Stop writing dotted notes"
+					: "Write dotted notes",
+				hint: "Adds half the note's length again",
+				section: "Write",
+				keys: ["."],
+				keywords: "dot dotted augment",
+				run: () => store.toggleDot(),
+			},
+			{
+				id: "rest",
+				title: "Write a rest",
+				section: "Write",
+				keys: ["R"],
+				keywords: "silence pause gap",
+				run: () => store.insertRest(),
+			},
+			{
+				id: "delete",
+				title: "Delete the selected note",
+				section: "Write",
+				keys: ["Del"],
+				keywords: "remove erase backspace",
+				run: () => store.deleteAtCursor(),
+			},
+			{
+				id: "undo",
+				title: "Undo",
+				section: "Write",
+				keys: [MOD, "Z"],
+				primary: true,
+				disabled: store.undoStack.length === 0,
+				run: () => store.undo(),
+			},
+			{
+				id: "redo",
+				title: "Redo",
+				section: "Write",
+				keys: [MOD, "Y"],
+				disabled: store.redoStack.length === 0,
+				run: () => store.redo(),
+			},
+			{
+				id: "transpose-up",
+				title: onDrums ? "Change to the next kit voice" : "Raise by a semitone",
+				section: "Write",
+				keys: ["↑"],
+				keywords: "transpose pitch higher sharp",
+				run: () => store.transposeSelection(1),
+			},
+			{
+				id: "transpose-down",
+				title: onDrums
+					? "Change to the previous kit voice"
+					: "Lower by a semitone",
+				section: "Write",
+				keys: ["↓"],
+				keywords: "transpose pitch lower flat",
+				run: () => store.transposeSelection(-1),
+			},
+		);
+		if (instrument?.strings) {
+			list.push(
+				{
+					id: "string-up",
+					title: "Move the note to the string above",
+					hint: "Keeps the pitch, changes the fret",
+					section: "Write",
+					keys: [MOD, "↑"],
+					keywords: "tab string fret",
+					run: () => store.changeString(-1),
+				},
+				{
+					id: "string-down",
+					title: "Move the note to the string below",
+					hint: "Keeps the pitch, changes the fret",
+					section: "Write",
+					keys: [MOD, "↓"],
+					keywords: "tab string fret",
+					run: () => store.changeString(1),
+				},
+			);
+		}
+		if (onDrums) {
+			for (const drum of DRUMS) {
+				list.push({
+					id: `drum-${drum.key}`,
+					title: `Write a ${drum.name.toLowerCase()}`,
+					section: "Write",
+					keys: [drum.shortcut.toUpperCase()],
+					keywords: "drum kit percussion hit",
+					run: () => store.inputDrum(drum.key),
+				});
+			}
+		}
+
+		// ---- Move ----
+		list.push(
+			{
+				id: "cursor-left",
+				title: "Select the previous note",
+				section: "Move",
+				keys: ["←"],
+				run: () => store.moveCursor(-1),
+			},
+			{
+				id: "cursor-right",
+				title: "Select the next note",
+				section: "Move",
+				keys: ["→"],
+				run: () => store.moveCursor(1),
+			},
+			{
+				id: "bar-back",
+				title: "Jump to the previous bar",
+				section: "Move",
+				keys: ["Page ↑"],
+				keywords: "measure",
+				run: () => jumpBar(-1),
+			},
+			{
+				id: "bar-forward",
+				title: "Jump to the next bar",
+				section: "Move",
+				keys: ["Page ↓"],
+				keywords: "measure",
+				run: () => jumpBar(1),
+			},
+			{
+				id: "go-start",
+				title: "Jump to the start of the part",
+				section: "Move",
+				keys: ["Home"],
+				run: () => store.setCursor(store.cursor.partIndex, 0),
+			},
+			{
+				id: "go-end",
+				title: "Jump to the end of the part",
+				section: "Move",
+				keys: ["End"],
+				run: () =>
+					store.setCursor(
+						store.cursor.partIndex,
+						store.currentPart?.events.length ?? 0,
+					),
+			},
+			{
+				id: "part-prev",
+				title: "Select the part above",
+				section: "Move",
+				keys: ["["],
+				primary: store.score.parts.length > 1,
+				disabled: store.score.parts.length < 2,
+				keywords: "instrument staff switch",
+				run: () => stepPart(-1),
+			},
+			{
+				id: "part-next",
+				title: "Select the part below",
+				section: "Move",
+				keys: ["]"],
+				primary: store.score.parts.length > 1,
+				disabled: store.score.parts.length < 2,
+				keywords: "instrument staff switch",
+				run: () => stepPart(1),
+			},
+		);
+
+		// ---- Parts ----
+		for (const instr of INSTRUMENTS) {
+			list.push({
+				id: `add-${instr.id}`,
+				title: `Add ${instr.name}`,
+				hint: "New empty part at the bottom of the score",
+				section: "Parts",
+				keywords: "instrument staff new part",
+				run: () => {
+					store.addPart(instr.id);
+					ui.announce(`${instr.name} added.`);
+				},
+			});
+		}
+		list.push({
+			id: "remove-part",
+			title: part ? `Remove ${part.name}` : "Remove the selected part",
+			section: "Parts",
+			disabled: store.score.parts.length < 2,
+			keywords: "delete instrument staff",
+			run: () => actions.removePart(store.cursor.partIndex),
+		});
+
+		// ---- Score ----
+		for (const ts of TIME_SIGS) {
+			list.push({
+				id: `time-${ts.label}`,
+				title: `Set the time signature to ${ts.label}`,
+				section: "Score",
+				keywords: "meter bar length beats",
+				run: () => store.setTimeSig(ts.beats, ts.beatValue),
+			});
+		}
+		for (const k of KEY_SIGNATURES) {
+			list.push({
+				id: `key-${k.fifths}`,
+				title: `Set the key to ${k.name}`,
+				section: "Score",
+				keywords: "key signature sharps flats",
+				run: () => store.setKeyFifths(k.fifths),
+			});
+		}
+		for (const example of EXAMPLES) {
+			list.push({
+				id: `example-${example.id}`,
+				title: `Load the example "${example.name}"`,
+				hint: "Replaces the current score",
+				section: "Score",
+				keywords: "example demo sample template",
+				run: () => actions.loadExample(example.id),
+			});
+		}
+
+		// ---- File ----
+		list.push(
+			{
+				id: "new",
+				title: "Start a new score",
+				section: "File",
+				primary: true,
+				keywords: "blank empty reset",
+				run: actions.newScore,
+			},
+			{
+				id: "save",
+				title: "Save to your account",
+				hint: "Needs a Google sign-in",
+				section: "File",
+				keys: [MOD, "S"],
+				primary: true,
+				keywords: "cloud store upload",
+				run: () => void store.saveToCloud(),
+			},
+			{
+				id: "library",
+				title: "Open a saved score",
+				section: "File",
+				primary: true,
+				keywords: "library my scores cloud list",
+				run: actions.openLibrary,
+			},
+			{
+				id: "export",
+				title: "Export MusicXML",
+				hint: "Opens in Sibelius, Dorico, MuseScore",
+				section: "File",
+				primary: true,
+				keywords: "download xml save file",
+				run: actions.exportXml,
+			},
+			{
+				id: "import",
+				title: "Import MusicXML",
+				section: "File",
+				primary: true,
+				keywords: "upload open xml file",
+				run: actions.importXml,
+			},
+			{
+				id: "print",
+				title: "Print or save as PDF",
+				section: "File",
+				keys: [MOD, "P"],
+				primary: true,
+				keywords: "pdf paper sheet",
+				run: actions.print,
+			},
+		);
+
+		// ---- AI ----
+		list.push(
+			{
+				id: "compose",
+				title: "Write a score with AI",
+				hint: "Describe the music; uses your own API key",
+				section: "AI",
+				primary: true,
+				keywords: "claude generate compose prompt",
+				run: () => ui.openOverlay("compose"),
+			},
+			{
+				id: "transcribe",
+				title: "Transcribe a recording",
+				hint: "Audio is analysed in this browser and never uploaded",
+				section: "AI",
+				primary: true,
+				keywords: "audio mp3 wav import listen notate",
+				run: () => ui.openOverlay("audio"),
+			},
+		);
+
+		// ---- Help ----
+		list.push({
+			id: "keymap",
+			title: ui.keyMapOpen ? "Hide the keyboard map" : "Show the keyboard map",
+			hint: "Every key, labelled for the selected part",
+			section: "Help",
+			keys: ["?"],
+			primary: true,
+			keywords: "help shortcuts keys legend",
+			run: () => ui.toggleKeyMap(),
+		});
+
+		return list;
+	});
+}

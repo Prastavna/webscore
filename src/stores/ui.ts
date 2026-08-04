@@ -1,0 +1,83 @@
+// Shell state: which overlay owns the screen, whether the keyboard map is
+// showing, and which keys are down right now.
+//
+// The overlay field is what stops editor shortcuts from firing underneath a
+// dialog — without it, Space plays the score while you are reading a preview.
+import { defineStore } from "pinia";
+
+export type OverlayId =
+	| "palette"
+	| "library"
+	| "audio"
+	| "compose"
+	| "shortcuts";
+
+interface UiState {
+	overlay: OverlayId | null;
+	/** The keyboard map along the bottom edge. Toggled with `?`. */
+	keyMapOpen: boolean;
+	/** Physical keys currently held, lower-cased, for the keyboard map. */
+	pressed: string[];
+	/** Last message for the polite live region. */
+	announcement: string;
+	/** Bumped to ask the score region to take focus back. */
+	focusScoreRequest: number;
+}
+
+export const useUiStore = defineStore("ui", {
+	state: (): UiState => ({
+		overlay: null,
+		keyMapOpen: false,
+		pressed: [],
+		announcement: "",
+		focusScoreRequest: 0,
+	}),
+
+	getters: {
+		/** True while anything modal is on screen. */
+		overlayOpen(state): boolean {
+			return state.overlay !== null;
+		},
+	},
+
+	actions: {
+		openOverlay(id: OverlayId) {
+			this.overlay = id;
+		},
+		closeOverlay() {
+			this.overlay = null;
+		},
+		toggleOverlay(id: OverlayId) {
+			this.overlay = this.overlay === id ? null : id;
+		},
+		toggleKeyMap() {
+			this.keyMapOpen = !this.keyMapOpen;
+		},
+
+		/** Hand the keyboard back to the score after a dialog or a text field. */
+		focusScore() {
+			this.focusScoreRequest += 1;
+		},
+
+		keyDown(key: string) {
+			const k = key.toLowerCase();
+			if (!this.pressed.includes(k)) this.pressed.push(k);
+		},
+		keyUp(key: string) {
+			const k = key.toLowerCase();
+			this.pressed = this.pressed.filter((p) => p !== k);
+		},
+		clearKeys() {
+			this.pressed = [];
+		},
+
+		/**
+		 * Send a sentence to the live region. Repeating the same string would be
+		 * dropped by screen readers, so a hair space is appended to force it out.
+		 */
+		announce(message: string) {
+			this.announcement =
+				this.announcement === message ? `${message} ` : message;
+		},
+	},
+});

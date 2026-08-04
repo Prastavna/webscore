@@ -42,80 +42,70 @@ function forget() {
 </script>
 
 <template>
-	<div class="rounded border bg-gray-50 p-3">
+	<div class="rounded-[3px] border border-rule bg-plate-2 p-3">
 		<div class="flex items-center justify-between gap-2">
-			<span class="flex items-center gap-1.5 text-sm font-medium">
-				<KeyRound class="h-3.5 w-3.5" />
+			<span class="flex items-center gap-1.5 font-medium">
+				<KeyRound class="h-3.5 w-3.5 text-ink-3" />
 				{{ keyStore.hasKey ? "Your API key" : "Add your API key" }}
 			</span>
 			<button
 				v-if="keyStore.hasKey && !expanded"
+				class="btn btn-quiet h-6 px-1.5 text-[11.5px]"
 				@click="expanded = true"
-				class="text-xs text-blue-600 hover:underline"
 			>
 				Change
 			</button>
 		</div>
 
-		<p v-if="keyStore.hasKey && !expanded" class="mt-1 text-xs text-gray-500">
+		<p
+			v-if="keyStore.hasKey && !expanded"
+			class="mt-1 text-[11.5px] text-ink-3"
+		>
 			Stored in this browser only. Sending to
 			<span class="font-mono">{{ keyStore.effectiveBaseUrl }}</span
 			>.
 		</p>
 
 		<div v-if="expanded" class="mt-2 space-y-2">
-			<div class="flex gap-2">
+			<div class="flex gap-1.5">
 				<input
-					:type="showKey ? 'text' : 'password'"
 					v-model="keyDraft"
+					:type="showKey ? 'text' : 'password'"
 					placeholder="sk-ant-…"
+					aria-label="API key"
 					autocomplete="off"
 					spellcheck="false"
-					class="min-w-0 flex-1 rounded border px-2 py-1.5 font-mono text-sm"
+					class="field min-w-0 flex-1 font-mono"
 				/>
 				<button
+					class="btn btn-icon"
+					:aria-label="showKey ? 'Hide the key' : 'Show the key'"
 					@click="showKey = !showKey"
-					class="rounded border bg-white px-2 hover:bg-gray-50"
-					:title="showKey ? 'Hide key' : 'Show key'"
 				>
-					<component
-						:is="showKey ? EyeOff : Eye"
-						class="h-4 w-4 text-gray-500"
-					/>
+					<component :is="showKey ? EyeOff : Eye" class="h-4 w-4 text-ink-3" />
 				</button>
 			</div>
 
 			<label class="block">
-				<span class="text-xs text-gray-600"
-					>Base URL — leave blank for Anthropic</span
-				>
+				<span class="field-label">Base URL — leave blank for Anthropic</span>
 				<input
 					v-model="baseUrlDraft"
 					:placeholder="ANTHROPIC_BASE_URL"
 					autocomplete="off"
 					spellcheck="false"
-					class="mt-1 w-full rounded border px-2 py-1.5 font-mono text-xs"
+					class="field w-full font-mono text-[11.5px]"
 				/>
 			</label>
 
-			<p class="text-xs text-gray-500">
+			<p class="text-[11.5px] text-ink-3">
 				The key is kept in this browser's localStorage and sent straight to the
 				API — it never reaches a WebScore server. Anything else running on this
 				page can read localStorage, so use a key you can revoke.
 			</p>
 
 			<div class="flex gap-2">
-				<button
-					@click="save"
-					class="rounded bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700"
-				>
-					Save key
-				</button>
-				<button
-					v-if="keyStore.hasKey"
-					@click="forget"
-					class="rounded border bg-white px-3 py-1.5 text-sm hover:bg-gray-50"
-				>
+				<button class="btn btn-ink" @click="save">Save key</button>
+				<button v-if="keyStore.hasKey" class="btn" @click="forget">
 					Forget key
 				</button>
 			</div>

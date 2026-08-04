@@ -25,7 +25,11 @@ Use the playwright-cached headless shell directly via CDP with node 24's native 
 ## Flows worth driving
 
 - Note entry: dispatch `keydown` for letters a–g on `window`; check `svg .vf-notehead` count grows.
-- Toolbar buttons: find by trimmed `textContent` (`New`, `Save`, `My scores`, `Play`).
+- Commands: press `Ctrl+K` for the palette, type a few letters, `Enter`. Options are
+  `[role=option]`; the search field is `[aria-label="Search commands"]`. This reaches
+  every action — there is no toolbar of buttons any more.
+- Rail controls: parts are `aside button[aria-current]`, note lengths are `[role=radio]`.
+- Keyboard map: `?` toggles `[aria-label="Keyboard map"]`; it relabels per instrument.
 - Toasts: `[data-sonner-toast]` elements, read `textContent`.
 - Confirm dialogs: override `window.confirm = () => true` before clicking New / examples / remove-part.
 

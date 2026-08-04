@@ -1,77 +1,88 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+/*
+ * "Plate & Rubric" — the visual system.
+ *
+ * Music was engraved by punching notation into pewter plates, and medieval
+ * scribes ruled the F line in red ink and the C line in yellow so a singer
+ * could find their place at a glance. The palette follows from that, and each
+ * accent carries exactly one meaning:
+ *
+ *   rubric red  = where you are   (cursor, caret, selected part, focus)
+ *   saffron     = what is sounding (playhead, transport, recording)
+ *   ink         = every action
+ *
+ * Nothing else is allowed to be coloured, which is what lets the two accents
+ * stay readable as status rather than decoration.
+ */
 
-:root {
-	--background: oklch(1 0 0);
-	--foreground: oklch(0.145 0 0);
-	--card: oklch(1 0 0);
-	--card-foreground: oklch(0.145 0 0);
-	--popover: oklch(1 0 0);
-	--popover-foreground: oklch(0.145 0 0);
-	--primary: oklch(0.205 0 0);
-	--primary-foreground: oklch(0.985 0 0);
-	--secondary: oklch(0.97 0 0);
-	--secondary-foreground: oklch(0.205 0 0);
-	--muted: oklch(0.97 0 0);
-	--muted-foreground: oklch(0.556 0 0);
-	--accent: oklch(0.97 0 0);
-	--accent-foreground: oklch(0.205 0 0);
-	--destructive: oklch(0.577 0.245 27.325);
-	--destructive-foreground: oklch(0.577 0.245 27.325);
-	--border: oklch(0.922 0 0);
-	--input: oklch(0.922 0 0);
-	--ring: oklch(0.708 0 0);
-	--chart-1: oklch(0.646 0.222 41.116);
-	--chart-2: oklch(0.6 0.118 184.704);
-	--chart-3: oklch(0.398 0.07 227.392);
-	--chart-4: oklch(0.828 0.189 84.429);
-	--chart-5: oklch(0.769 0.188 70.08);
-	--radius: 0.625rem;
-	--sidebar: oklch(0.985 0 0);
-	--sidebar-foreground: oklch(0.145 0 0);
-	--sidebar-primary: oklch(0.205 0 0);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.97 0 0);
-	--sidebar-accent-foreground: oklch(0.205 0 0);
-	--sidebar-border: oklch(0.922 0 0);
-	--sidebar-ring: oklch(0.708 0 0);
+@theme {
+	--font-sans:
+		"IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+	--font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+	--font-display: "Bodoni Moda", "IBM Plex Serif", Georgia, serif;
+
+	/* Ink — printing black, faintly blue. */
+	--color-ink: #16181d;
+	--color-ink-2: #474d57;
+	--color-ink-3: #6a717c;
+
+	/* Shell — the dark bars that frame the plate. */
+	--color-shell: #1b1f26;
+	--color-shell-2: #2b313a;
+	--color-shell-3: #3d4550;
+	--color-shell-ink: #c8cdd4;
+
+	/* Plate & paper. */
+	--color-paper: #ffffff;
+	--color-plate: #eaecee;
+	--color-plate-2: #f4f5f6;
+	--color-rule: #d3d7db;
+	--color-rule-2: #b4bac1;
+
+	/* Rubric — position. */
+	--color-rubric: #c1272d;
+	--color-rubric-2: #9c1f24;
+	--color-rubric-soft: #fbecec;
+	--color-rubric-ring: #f0a8a5;
+
+	/* Saffron — sound. */
+	--color-saffron: #c08d12;
+	--color-saffron-2: #8a6410;
+	--color-saffron-soft: #fcf3df;
+
+	--radius-sm: 2px;
+	--radius: 3px;
+	--radius-md: 4px;
+	--radius-lg: 6px;
 }
 
-.dark {
-	--background: oklch(0.145 0 0);
-	--foreground: oklch(0.985 0 0);
-	--card: oklch(0.145 0 0);
-	--card-foreground: oklch(0.985 0 0);
-	--popover: oklch(0.145 0 0);
-	--popover-foreground: oklch(0.985 0 0);
-	--primary: oklch(0.985 0 0);
-	--primary-foreground: oklch(0.205 0 0);
-	--secondary: oklch(0.269 0 0);
-	--secondary-foreground: oklch(0.985 0 0);
-	--muted: oklch(0.269 0 0);
-	--muted-foreground: oklch(0.708 0 0);
-	--accent: oklch(0.269 0 0);
-	--accent-foreground: oklch(0.985 0 0);
-	--destructive: oklch(0.396 0.141 25.723);
-	--destructive-foreground: oklch(0.637 0.237 25.331);
-	--border: oklch(0.269 0 0);
-	--input: oklch(0.269 0 0);
-	--ring: oklch(0.439 0 0);
-	--chart-1: oklch(0.488 0.243 264.376);
-	--chart-2: oklch(0.696 0.17 162.48);
-	--chart-3: oklch(0.769 0.188 70.08);
-	--chart-4: oklch(0.627 0.265 303.9);
-	--chart-5: oklch(0.645 0.246 16.439);
-	--sidebar: oklch(0.205 0 0);
-	--sidebar-foreground: oklch(0.985 0 0);
-	--sidebar-primary: oklch(0.488 0.243 264.376);
-	--sidebar-primary-foreground: oklch(0.985 0 0);
-	--sidebar-accent: oklch(0.269 0 0);
-	--sidebar-accent-foreground: oklch(0.985 0 0);
-	--sidebar-border: oklch(0.269 0 0);
-	--sidebar-ring: oklch(0.439 0 0);
+/*
+ * shadcn/reka compatibility. These names are baked into the component library
+ * and vue-sonner; re-pointing them keeps borrowed components on-palette.
+ */
+:root {
+	--background: var(--color-plate-2);
+	--foreground: var(--color-ink);
+	--card: var(--color-paper);
+	--card-foreground: var(--color-ink);
+	--popover: var(--color-paper);
+	--popover-foreground: var(--color-ink);
+	--primary: var(--color-ink);
+	--primary-foreground: var(--color-paper);
+	--secondary: var(--color-plate);
+	--secondary-foreground: var(--color-ink);
+	--muted: var(--color-plate);
+	--muted-foreground: var(--color-ink-3);
+	--accent: var(--color-rubric-soft);
+	--accent-foreground: var(--color-rubric-2);
+	--destructive: var(--color-rubric);
+	--destructive-foreground: var(--color-paper);
+	--border: var(--color-rule);
+	--input: var(--color-rule);
+	--ring: var(--color-rubric);
+	--radius: 3px;
 }
 
 @theme inline {
@@ -94,70 +105,347 @@
 	--color-border: var(--border);
 	--color-input: var(--input);
 	--color-ring: var(--ring);
-	--color-chart-1: var(--chart-1);
-	--color-chart-2: var(--chart-2);
-	--color-chart-3: var(--chart-3);
-	--color-chart-4: var(--chart-4);
-	--color-chart-5: var(--chart-5);
-	--radius-sm: calc(var(--radius) - 4px);
-	--radius-md: calc(var(--radius) - 2px);
-	--radius-lg: var(--radius);
-	--radius-xl: calc(var(--radius) + 4px);
-	--color-sidebar: var(--sidebar);
-	--color-sidebar-foreground: var(--sidebar-foreground);
-	--color-sidebar-primary: var(--sidebar-primary);
-	--color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-	--color-sidebar-accent: var(--sidebar-accent);
-	--color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-	--color-sidebar-border: var(--sidebar-border);
-	--color-sidebar-ring: var(--sidebar-ring);
-
-	--animate-accordion-down: accordion-down 0.2s ease-out;
-	--animate-accordion-up: accordion-up 0.2s ease-out;
-
-	@keyframes accordion-down {
-		from {
-			height: 0;
-		}
-		to {
-			height: var(--reka-accordion-content-height);
-		}
-	}
-
-	@keyframes accordion-up {
-		from {
-			height: var(--reka-accordion-content-height);
-		}
-		to {
-			height: 0;
-		}
-	}
 }
 
 @layer base {
 	* {
-		@apply border-border outline-ring/50;
+		border-color: var(--color-rule);
 	}
+
+	html,
+	body,
+	#app {
+		height: 100%;
+	}
+
 	body {
-		@apply bg-background text-foreground;
+		background: var(--color-plate-2);
+		color: var(--color-ink);
+		font-family: var(--font-sans);
+		font-size: 13px;
+		line-height: 1.45;
+		-webkit-font-smoothing: antialiased;
+	}
+
+	/*
+	 * One ring, everywhere. Keyboard control is the point of this interface, so
+	 * the focus indicator is never allowed to be subtle or suppressed.
+	 */
+	:focus-visible {
+		outline: 2px solid var(--color-rubric);
+		outline-offset: 2px;
+		border-radius: 2px;
+	}
+
+	/*
+	 * On the score the ring hugs the sheet edge, so it reads as "this paper is
+	 * listening" rather than as a warning box drawn around the page.
+	 */
+	#score:focus-visible {
+		outline-offset: 0;
+	}
+
+	/* The dark bars need a light ring to clear the same contrast bar. */
+	.on-shell :focus-visible,
+	.on-shell:focus-visible {
+		outline-color: var(--color-rubric-ring);
+	}
+
+	::selection {
+		background: var(--color-rubric-soft);
+		color: var(--color-rubric-2);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		*,
+		*::before,
+		*::after {
+			animation-duration: 0.01ms !important;
+			animation-iteration-count: 1 !important;
+			transition-duration: 0.01ms !important;
+		}
 	}
 }
-/* Print: show only the score */
+
+@layer components {
+	/* ---- type roles ---- */
+
+	.wordmark {
+		font-family: var(--font-display);
+		font-weight: 700;
+		letter-spacing: 0.02em;
+		font-feature-settings: "case" 1;
+	}
+
+	.display-title {
+		font-family: var(--font-display);
+		font-weight: 500;
+		letter-spacing: -0.01em;
+	}
+
+	/* Section headers in the rail: small, mono, wide. Reads as a plate stamp. */
+	.stamp {
+		font-family: var(--font-mono);
+		font-size: 10px;
+		font-weight: 500;
+		letter-spacing: 0.16em;
+		text-transform: uppercase;
+		color: var(--color-ink-3);
+	}
+
+	.numeral {
+		font-family: var(--font-mono);
+		font-variant-numeric: tabular-nums;
+	}
+
+	/* ---- keycaps ---- */
+
+	/*
+	 * A key you can press, drawn as a key. Used in the palette, the status bar
+	 * and the keyboard map so one visual means one thing throughout.
+	 */
+	.keycap {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 1.55rem;
+		height: 1.35rem;
+		padding: 0 0.3rem;
+		border: 1px solid var(--color-rule-2);
+		border-bottom-width: 2px;
+		border-radius: 3px;
+		background: var(--color-paper);
+		font-family: var(--font-mono);
+		font-size: 10px;
+		font-weight: 500;
+		line-height: 1;
+		color: var(--color-ink-2);
+		white-space: nowrap;
+	}
+
+	.on-shell .keycap {
+		background: var(--color-shell-2);
+		border-color: var(--color-shell-3);
+		color: var(--color-shell-ink);
+	}
+
+	/* ---- controls ---- */
+
+	.btn {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		gap: 0.4rem;
+		height: 1.85rem;
+		padding: 0 0.6rem;
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius);
+		background: var(--color-paper);
+		font-size: 12.5px;
+		font-weight: 500;
+		color: var(--color-ink);
+		white-space: nowrap;
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease,
+			color 120ms ease;
+	}
+
+	.btn:hover:not(:disabled) {
+		background: var(--color-plate);
+		border-color: var(--color-ink-3);
+	}
+
+	.btn:disabled {
+		opacity: 0.45;
+	}
+
+	.btn-ink {
+		background: var(--color-ink);
+		border-color: var(--color-ink);
+		color: var(--color-paper);
+	}
+
+	.btn-ink:hover:not(:disabled) {
+		background: var(--color-shell-2);
+		border-color: var(--color-shell-2);
+		color: var(--color-paper);
+	}
+
+	.btn-quiet {
+		border-color: transparent;
+		background: transparent;
+		color: var(--color-ink-2);
+	}
+
+	.btn-quiet:hover:not(:disabled) {
+		background: var(--color-plate);
+		border-color: transparent;
+		color: var(--color-ink);
+	}
+
+	.on-shell .btn-quiet {
+		color: var(--color-shell-ink);
+	}
+
+	.on-shell .btn-quiet:hover:not(:disabled) {
+		background: var(--color-shell-2);
+		color: var(--color-paper);
+	}
+
+	.btn-danger:hover:not(:disabled) {
+		background: var(--color-rubric-soft);
+		border-color: var(--color-rubric);
+		color: var(--color-rubric-2);
+	}
+
+	.btn-icon {
+		width: 1.85rem;
+		padding: 0;
+	}
+
+	.btn-lg {
+		height: 2.1rem;
+		padding: 0 0.85rem;
+		font-size: 13px;
+	}
+
+	/* ---- fields ---- */
+
+	.field {
+		height: 1.85rem;
+		padding: 0 0.5rem;
+		border: 1px solid var(--color-rule-2);
+		border-radius: var(--radius);
+		background: var(--color-paper);
+		font-size: 12.5px;
+		color: var(--color-ink);
+	}
+
+	.field:hover:not(:disabled) {
+		border-color: var(--color-ink-3);
+	}
+
+	textarea.field {
+		height: auto;
+		padding: 0.4rem 0.5rem;
+		line-height: 1.5;
+	}
+
+	select.field {
+		padding-right: 0.35rem;
+	}
+
+	.field-label {
+		display: block;
+		font-size: 11.5px;
+		font-weight: 500;
+		color: var(--color-ink-2);
+		margin-bottom: 0.25rem;
+	}
+
+	/* ---- surfaces ---- */
+
+	.panel {
+		background: var(--color-paper);
+		border: 1px solid var(--color-rule);
+		border-radius: var(--radius);
+	}
+
+	/* The score sheet — the one place with a lift, so it reads as paper. */
+	.sheet {
+		background: var(--color-paper);
+		border: 1px solid var(--color-rule-2);
+		box-shadow:
+			0 1px 2px rgb(22 24 29 / 0.06),
+			0 8px 24px -12px rgb(22 24 29 / 0.18);
+	}
+
+	.note-hint {
+		background: var(--color-rubric-soft);
+		border: 1px solid var(--color-rubric-ring);
+		border-radius: var(--radius);
+		color: var(--color-rubric-2);
+	}
+
+	.note-warn {
+		background: var(--color-saffron-soft);
+		border: 1px solid #e8cd8a;
+		border-radius: var(--radius);
+		color: var(--color-saffron-2);
+	}
+
+	/* ---- selectable chips (instruments, parts, ideas) ---- */
+
+	.chip {
+		display: inline-flex;
+		align-items: center;
+		gap: 0.35rem;
+		padding: 0.2rem 0.6rem;
+		border: 1px solid var(--color-rule-2);
+		border-radius: 999px;
+		background: var(--color-paper);
+		font-size: 12px;
+		color: var(--color-ink-2);
+		transition:
+			background-color 120ms ease,
+			border-color 120ms ease,
+			color 120ms ease;
+	}
+
+	.chip:hover {
+		border-color: var(--color-ink-3);
+		color: var(--color-ink);
+	}
+
+	.chip[aria-pressed="true"],
+	.chip.chip-on {
+		background: var(--color-ink);
+		border-color: var(--color-ink);
+		color: var(--color-paper);
+	}
+}
+
+@layer utilities {
+	.scrollbar-thin {
+		scrollbar-width: thin;
+		scrollbar-color: var(--color-rule-2) transparent;
+	}
+}
+
+/* Print: the score, and only the score. */
 @media print {
 	body * {
 		visibility: hidden;
 	}
+
 	.print-area,
 	.print-area * {
 		visibility: visible;
 	}
+
 	.print-area {
 		position: absolute;
 		inset: 0;
 		width: 100%;
 	}
-	.score-canvas {
+
+	.score-canvas,
+	.sheet {
 		border: none !important;
 		box-shadow: none !important;
+		outline: none !important;
+	}
+
+	/*
+	 * Rubric marks the selection on screen. On paper there is no selection, and
+	 * an engraved score is black — so the ink goes back to black for printing.
+	 */
+	.score-canvas [fill="#c1272d"] {
+		fill: #16181d !important;
+	}
+
+	.score-canvas [stroke="#c1272d"] {
+		stroke: #16181d !important;
 	}
 }

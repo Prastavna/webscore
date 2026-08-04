@@ -18,8 +18,16 @@ import {
 // container width. Notation stave per part, plus a linked tab stave for
 // fretted instruments. Maintains hit boxes for click-to-select and a
 // tick -> x map for the playhead overlay.
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import {
+	computed,
+	nextTick,
+	onBeforeUnmount,
+	onMounted,
+	ref,
+	watch,
+} from "vue";
 
+import { MOD } from "@/composables/useCommands";
 import { getDrum, getInstrument } from "@/core/instruments";
 import {
 	type ScoreEvent,
@@ -29,10 +37,18 @@ import {
 } from "@/core/model";
 import { midiToVexKey, vexKeySignature } from "@/core/pitch";
 import { useScoreStore } from "@/stores/score";
+import { useUiStore } from "@/stores/ui";
 
 const store = useScoreStore();
+const ui = useUiStore();
 const container = ref<HTMLDivElement>();
+const sheet = ref<HTMLDivElement>();
 const playheadStyle = ref<Record<string, string> | null>(null);
+const caretStyle = ref<Record<string, string> | null>(null);
+
+const isEmpty = computed(() =>
+	store.score.parts.every((part) => part.events.length === 0),
+);
 
 const MARGIN_X = 16;
 const NOTATION_H = 110;
@@ -68,7 +84,11 @@ let eventBoxes: EventBox[] = [];
 let measureBoxes: MeasureBox[] = [];
 let tickSpans: TickSpan[] = [];
 
-const SELECTED_STYLE = { fillStyle: "#2563eb", strokeStyle: "#2563eb" };
+// Rubric red: the colour reserved for "where you are". Ink for everything the
+// engraver would have punched, grey for the parts you are not editing.
+const RUBRIC = "#c1272d";
+const INK_MUTED = "#6a717c";
+const SELECTED_STYLE = { fillStyle: RUBRIC, strokeStyle: RUBRIC };
 
 function restKey(clef: string): string {
 	return clef === "bass" ? "d/3" : "b/4";
@@ -184,9 +204,9 @@ function render() {
 
 			if (sys === 0) {
 				ctx.save();
-				ctx.setFont("system-ui", 11, "normal");
+				ctx.setFont("IBM Plex Sans, system-ui", 11, "normal");
 				ctx.setFillStyle(
-					partIndex === store.cursor.partIndex ? "#2563eb" : "#6b7280",
+					partIndex === store.cursor.partIndex ? RUBRIC : INK_MUTED,
 				);
 				ctx.fillText(part.name, MARGIN_X, partY + 14);
 				ctx.restore();
@@ -352,11 +372,16 @@ function render() {
 		}
 	}
 
-	drawCaret(ctx);
+	updateCaret();
 }
 
-/** Blue insertion caret when the cursor sits at the append position. */
-function drawCaret(ctx: ReturnType<Renderer["getContext"]>) {
+/**
+ * The insertion caret, drawn as an overlay rather than into the SVG. It marks
+ * where you are, which is a fact about the editor and not about the music — so
+ * it must not end up on the printed page.
+ */
+function updateCaret() {
+	caretStyle.value = null;
 	const part = store.currentPart;
 	if (!part) return;
 	if (store.cursor.eventIndex < part.events.length) return;
@@ -381,10 +406,11 @@ function drawCaret(ctx: ReturnType<Renderer["getContext"]>) {
 		y0 = box.y0 + 24;
 		y1 = box.y1 - 12;
 	}
-	ctx.save();
-	ctx.setFillStyle("#2563eb");
-	ctx.fillRect(x, y0, 2.5, y1 - y0);
-	ctx.restore();
+	caretStyle.value = {
+		left: `${x}px`,
+		top: `${y0}px`,
+		height: `${y1 - y0}px`,
+	};
 }
 
 function onClick(e: MouseEvent) {
@@ -464,18 +490,47 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
 watch(() => store.score, queueRender, { deep: true });
 watch(() => store.cursor, queueRender, { deep: true });
 watch(() => store.playbackTick, updatePlayhead);
+// Escape from a dialog or a text field hands the keyboard back here.
+watch(
+	() => ui.focusScoreRequest,
+	() => sheet.value?.focus(),
+);
 </script>
 
 <template>
-	<div class="relative">
+	<div class="relative flex min-h-0 flex-1 flex-col">
 		<div
-			ref="container"
-			class="score-canvas min-h-64 w-full cursor-text overflow-x-hidden rounded-lg border bg-white shadow-sm"
+			id="score"
+			ref="sheet"
+			tabindex="0"
+			role="group"
+			aria-label="Score. Press A to G to write notes, arrow keys to move."
+			class="sheet score-canvas relative flex-1 rounded-[3px] pb-6"
 			@click="onClick"
+		>
+			<div ref="container" class="w-full cursor-text overflow-x-hidden"></div>
+
+			<!-- The first thing a new score should tell you is what to press. -->
+			<p
+				v-if="isEmpty"
+				class="pointer-events-none px-4 text-center text-[12px] text-ink-3 print:hidden"
+			>
+				Press
+				<kbd class="keycap">A</kbd>–<kbd class="keycap">G</kbd>
+				to write your first note, or
+				<kbd class="keycap">{{ MOD }}</kbd
+				><kbd class="keycap">K</kbd>
+				to see everything WebScore can do.
+			</p>
+		</div>
+		<div
+			v-if="caretStyle"
+			class="pointer-events-none absolute w-[2.5px] bg-rubric print:hidden"
+			:style="caretStyle"
 		></div>
 		<div
 			v-if="playheadStyle"
-			class="pointer-events-none absolute w-0.5 bg-emerald-500/80"
+			class="pointer-events-none absolute w-0.5 bg-saffron print:hidden"
 			:style="playheadStyle"
 		></div>
 	</div>

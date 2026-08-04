@@ -1,16 +1,23 @@
+<script setup lang="ts">
+import { useAuthStore } from "@/stores/auth";
+
+const authStore = useAuthStore();
+
+const handleGoogleSignIn = async () => {
+	await authStore.loginWithGoogle();
+};
+</script>
+
 <template>
 	<button
-		class="flex items-center justify-center gap-2 rounded-md border border-gray-300 bg-white px-4 py-2 text-sm font-medium text-gray-700 shadow-sm hover:bg-gray-50 focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-offset-2"
-		@click="handleGoogleSignIn"
+		class="btn btn-quiet h-7 shrink-0 px-2"
+		aria-label="Sign in with Google"
 		:disabled="authStore.loading"
+		@click="handleGoogleSignIn"
 	>
-		<span v-if="authStore.loading">Signing in...</span>
-		<span v-else>
-			<svg
-				class="h-5 w-5"
-				viewBox="0 0 24 24"
-				xmlns="http://www.w3.org/2000/svg"
-			>
+		<template v-if="authStore.loading">Signing in…</template>
+		<template v-else>
+			<svg class="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
 				<g transform="matrix(1, 0, 0, 1, 27.009001, -39.238998)">
 					<path
 						fill="#4285F4"
@@ -30,17 +37,7 @@
 					/>
 				</g>
 			</svg>
-			Continue with Google
-		</span>
+			<span class="hidden sm:inline">Sign in</span>
+		</template>
 	</button>
 </template>
-
-<script setup lang="ts">
-import { useAuthStore } from "@/stores/auth";
-
-const authStore = useAuthStore();
-
-const handleGoogleSignIn = async () => {
-	await authStore.loginWithGoogle();
-};
-</script>

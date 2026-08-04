@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Loader2, Trash2, X } from "lucide-vue-next";
+import { Loader2, Trash2 } from "lucide-vue-next";
 import { onMounted, ref } from "vue";
 import { toast } from "vue-sonner";
 
@@ -10,6 +10,8 @@ import {
 	listCloudScores,
 } from "@/lib/scores";
 import { useScoreStore } from "@/stores/score";
+
+import DialogShell from "../ui/DialogShell.vue";
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -68,72 +70,61 @@ onMounted(refresh);
 </script>
 
 <template>
-	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-black/30 p-4 pt-24 print:hidden"
-		@click.self="emit('close')"
+	<DialogShell
+		title="Your saved scores"
+		subtitle="Opening a score replaces the one in the editor. Ctrl+Z brings it back."
+		width="max-w-lg"
+		@close="emit('close')"
 	>
-		<div class="w-full max-w-lg rounded-lg border bg-white p-4 shadow-xl">
-			<div class="mb-3 flex items-center justify-between">
-				<h2 class="font-semibold">My scores</h2>
-				<button
-					@click="emit('close')"
-					class="text-gray-400 hover:text-gray-700"
-				>
-					<X class="h-4 w-4" />
-				</button>
-			</div>
-
-			<div
-				v-if="loading"
-				class="flex items-center justify-center gap-2 py-8 text-sm text-gray-500"
-			>
-				<Loader2 class="h-4 w-4 animate-spin" /> Loading…
-			</div>
-
-			<p
-				v-else-if="scores.length === 0"
-				class="py-8 text-center text-sm text-gray-500"
-			>
-				No saved scores yet. Use <span class="font-medium">Save</span> to store
-				the current score in the cloud.
-			</p>
-
-			<ul v-else class="max-h-96 divide-y overflow-y-auto">
-				<li
-					v-for="meta in scores"
-					:key="meta.id"
-					class="group flex items-center gap-2 py-2"
-				>
-					<button
-						@click="onOpen(meta)"
-						class="flex min-w-0 flex-1 flex-col items-start rounded px-2 py-1 text-left hover:bg-gray-50"
-						:disabled="openingId !== null"
-					>
-						<span class="w-full truncate text-sm font-medium">
-							{{ meta.title }}
-							<span
-								v-if="meta.id === store.cloudId"
-								class="ml-1 text-xs font-normal text-blue-600"
-								>(current)</span
-							>
-						</span>
-						<span class="text-xs text-gray-500"
-							>Updated {{ formatDate(meta.updatedAt) }}</span
-						>
-					</button>
-					<Loader2
-						v-if="openingId === meta.id"
-						class="h-4 w-4 animate-spin text-gray-400"
-					/>
-					<button
-						@click="onDelete(meta)"
-						class="rounded p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600"
-						title="Delete score"
-					>
-						<Trash2 class="h-4 w-4" />
-					</button>
-				</li>
-			</ul>
+		<div
+			v-if="loading"
+			class="flex items-center justify-center gap-2 py-10 text-ink-3"
+		>
+			<Loader2 class="h-4 w-4 animate-spin" /> Loading…
 		</div>
-	</div>
+
+		<p v-else-if="scores.length === 0" class="py-10 text-center text-ink-3">
+			Nothing saved yet. Press
+			<kbd class="keycap">Ctrl</kbd><kbd class="keycap">S</kbd>
+			to keep the current score here.
+		</p>
+
+		<ul v-else class="divide-y divide-rule">
+			<li
+				v-for="meta in scores"
+				:key="meta.id"
+				class="group flex items-center gap-2 py-1"
+			>
+				<button
+					class="flex min-w-0 flex-1 flex-col items-start rounded-[3px] px-2 py-1.5 text-left hover:bg-plate"
+					:disabled="openingId !== null"
+					@click="onOpen(meta)"
+				>
+					<span class="w-full truncate font-medium">
+						{{ meta.title }}
+						<span
+							v-if="meta.id === store.cloudId"
+							class="ml-1 text-[11px] font-normal text-rubric"
+						>
+							open now
+						</span>
+					</span>
+					<span class="text-[11px] text-ink-3">
+						Updated {{ formatDate(meta.updatedAt) }}
+					</span>
+				</button>
+				<Loader2
+					v-if="openingId === meta.id"
+					class="h-4 w-4 animate-spin text-ink-3"
+				/>
+				<button
+					class="btn btn-quiet btn-danger btn-icon opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+					:aria-label="`Delete ${meta.title}`"
+					@click="onDelete(meta)"
+				>
+					<Trash2 class="h-3.5 w-3.5" />
+				</button>
+			</li>
+		</ul>
+	</DialogShell>
 </template>

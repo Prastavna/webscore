@@ -6,8 +6,8 @@ Learn more about the recommended Project Setup and IDE Support in the [Vue Docs 
 
 ## Audio transcription
 
-**Toolbar → Transcribe audio.** Drop an MP3/WAV/OGG/M4A/FLAC file, pick which
-instruments the score should contain, and the app writes the notation.
+**Ctrl+K → "Transcribe a recording".** Drop an MP3/WAV/OGG/M4A/FLAC file, pick
+which instruments the score should contain, and the app writes the notation.
 
 The audio itself never leaves the browser — it is decoded and analysed locally,
 and no sign-in is required. The optional AI steps send a *description* of what
@@ -143,7 +143,7 @@ arranger.
 
 ## AI composition (bring your own key)
 
-**Toolbar → Compose with AI.** Describe the music, optionally pick instruments
+**Ctrl+K → "Write a score with AI".** Describe the music, optionally pick instruments
 and a length, and Claude writes the score.
 
 This path has **no server component**. The key is entered in the dialog, kept in

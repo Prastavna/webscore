@@ -1,9 +1,21 @@
-// MuseScore-style keyboard entry, active whenever focus is not in a form field.
+// The global keyboard layer. MuseScore-style note entry, plus navigation and
+// command shortcuts, active whenever focus is not in a form field.
+//
+// Two rules keep it predictable:
+//
+//   1. While a dialog is open the dialog owns the keyboard. Nothing here fires,
+//      so Space cannot start playback while you are reading a preview.
+//   2. Anything that also appears in the command palette is executed by running
+//      the registry entry, not by re-implementing it — the palette and the key
+//      can never drift apart.
 import { onBeforeUnmount, onMounted } from "vue";
 
 import { getInstrument } from "@/core/instruments";
 import type { Duration } from "@/core/model";
 import { useScoreStore } from "@/stores/score";
+import { useUiStore } from "@/stores/ui";
+
+import { useCommands } from "./useCommands";
 
 const DIGIT_DURATION: Record<string, Duration> = {
 	"7": "w",
@@ -26,34 +38,99 @@ function inFormField(target: EventTarget | null): boolean {
 
 export function useEditorKeys() {
 	const store = useScoreStore();
+	const ui = useUiStore();
+	const commands = useCommands();
+
+	function run(id: string) {
+		const command = commands.value.find((c) => c.id === id);
+		if (command && !command.disabled) command.run();
+	}
 
 	function onKeyDown(e: KeyboardEvent) {
+		const mod = e.ctrlKey || e.metaKey;
+
+		// A dialog on screen owns the keyboard; it handles its own Escape.
+		if (ui.overlayOpen) return;
+
+		if (mod && e.key.toLowerCase() === "k") {
+			e.preventDefault();
+			ui.openOverlay("palette");
+			return;
+		}
+
 		// Save works everywhere, including while editing the title field.
-		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+		if (mod && e.key.toLowerCase() === "s") {
 			e.preventDefault();
-			void store.saveToCloud();
+			run("save");
 			return;
 		}
 
-		if (inFormField(e.target)) return;
-
-		// Undo / redo
-		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
-			e.preventDefault();
-			if (e.shiftKey) store.redo();
-			else store.undo();
+		if (inFormField(e.target)) {
+			// Escape leaves a text field and hands the keyboard back to the score.
+			if (e.key === "Escape") {
+				(e.target as HTMLElement).blur();
+				ui.focusScore();
+			}
 			return;
 		}
-		if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y") {
+
+		ui.keyDown(e.key);
+
+		if (e.key === "Escape") {
 			e.preventDefault();
-			store.redo();
+			ui.focusScore();
 			return;
+		}
+
+		if (mod) {
+			switch (e.key.toLowerCase()) {
+				case "z":
+					e.preventDefault();
+					run(e.shiftKey ? "redo" : "undo");
+					return;
+				case "y":
+					e.preventDefault();
+					run("redo");
+					return;
+				case "p":
+					e.preventDefault();
+					run("print");
+					return;
+			}
 		}
 
 		switch (e.key) {
 			case " ":
 				e.preventDefault();
-				store.togglePlay();
+				run("play");
+				return;
+			case "?":
+				e.preventDefault();
+				run("keymap");
+				return;
+			case "[":
+				e.preventDefault();
+				run("part-prev");
+				return;
+			case "]":
+				e.preventDefault();
+				run("part-next");
+				return;
+			case "Home":
+				e.preventDefault();
+				run("go-start");
+				return;
+			case "End":
+				e.preventDefault();
+				run("go-end");
+				return;
+			case "PageUp":
+				e.preventDefault();
+				run("bar-back");
+				return;
+			case "PageDown":
+				e.preventDefault();
+				run("bar-forward");
 				return;
 			case "ArrowLeft":
 				e.preventDefault();
@@ -65,12 +142,12 @@ export function useEditorKeys() {
 				return;
 			case "ArrowUp":
 				e.preventDefault();
-				if (e.ctrlKey || e.metaKey) store.changeString(-1);
+				if (mod) store.changeString(-1);
 				else store.transposeSelection(1);
 				return;
 			case "ArrowDown":
 				e.preventDefault();
-				if (e.ctrlKey || e.metaKey) store.changeString(1);
+				if (mod) store.changeString(1);
 				else store.transposeSelection(-1);
 				return;
 			case "Delete":
@@ -84,7 +161,7 @@ export function useEditorKeys() {
 				return;
 		}
 
-		if (e.ctrlKey || e.metaKey || e.altKey) return;
+		if (mod || e.altKey) return;
 
 		const key = e.key.toLowerCase();
 		const part = store.currentPart;
@@ -118,6 +195,23 @@ export function useEditorKeys() {
 		}
 	}
 
-	onMounted(() => window.addEventListener("keydown", onKeyDown));
-	onBeforeUnmount(() => window.removeEventListener("keydown", onKeyDown));
+	function onKeyUp(e: KeyboardEvent) {
+		ui.keyUp(e.key);
+	}
+
+	// A key held while the tab loses focus never sends its keyup.
+	function onBlur() {
+		ui.clearKeys();
+	}
+
+	onMounted(() => {
+		window.addEventListener("keydown", onKeyDown);
+		window.addEventListener("keyup", onKeyUp);
+		window.addEventListener("blur", onBlur);
+	});
+	onBeforeUnmount(() => {
+		window.removeEventListener("keydown", onKeyDown);
+		window.removeEventListener("keyup", onKeyUp);
+		window.removeEventListener("blur", onBlur);
+	});
 }

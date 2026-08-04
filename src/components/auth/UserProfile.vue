@@ -1,38 +1,42 @@
-<template>
-	<div v-if="authStore.user" class="flex items-center gap-4">
-		<div class="flex flex-col">
-			<span class="text-sm font-medium">{{ authStore.user.email }}</span>
-			<span class="text-xs text-gray-500">{{
-				authStore.user.user_metadata?.full_name || "User"
-			}}</span>
-		</div>
-		<img
-			v-if="authStore.user.user_metadata?.avatar_url"
-			:src="authStore.user.user_metadata.avatar_url"
-			alt="User avatar"
-			class="h-10 w-10 rounded-full"
-		/>
-		<button
-			@click="handleSignOut"
-			class="rounded-md bg-red-50 px-3 py-1 text-xs font-medium text-red-700 hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500 focus:ring-offset-2"
-			:disabled="authStore.loading"
-		>
-			{{ authStore.loading ? "Signing out..." : "Sign out" }}
-		</button>
-	</div>
-	<div v-else>
-		<GoogleSignIn />
-	</div>
-</template>
-
 <script setup lang="ts">
+import { computed } from "vue";
+
 import { useAuthStore } from "@/stores/auth";
 
 import GoogleSignIn from "./GoogleSignIn.vue";
 
 const authStore = useAuthStore();
 
+const name = computed(
+	() =>
+		authStore.user?.user_metadata?.full_name ||
+		authStore.user?.email ||
+		"Signed in",
+);
+
 const handleSignOut = async () => {
 	await authStore.logout();
 };
 </script>
+
+<template>
+	<div v-if="authStore.user" class="flex shrink-0 items-center gap-2">
+		<img
+			v-if="authStore.user.user_metadata?.avatar_url"
+			:src="authStore.user.user_metadata.avatar_url"
+			alt=""
+			class="h-6 w-6 rounded-full"
+		/>
+		<span class="hidden max-w-[10rem] truncate text-[12px] lg:block">
+			{{ name }}
+		</span>
+		<button
+			class="btn btn-quiet h-7 px-2"
+			:disabled="authStore.loading"
+			@click="handleSignOut"
+		>
+			{{ authStore.loading ? "Signing out…" : "Sign out" }}
+		</button>
+	</div>
+	<GoogleSignIn v-else />
+</template>
