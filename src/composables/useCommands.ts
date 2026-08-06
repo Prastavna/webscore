@@ -9,6 +9,7 @@ import { EXAMPLES } from "@/core/examples";
 import { DRUMS, INSTRUMENTS, getInstrument } from "@/core/instruments";
 import { type Duration, eventTicks, measureTicks } from "@/core/model";
 import { KEY_SIGNATURES } from "@/core/pitch";
+import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -16,6 +17,7 @@ import { useScoreActions } from "./useScoreActions";
 
 export type CommandSection =
 	| "Transport"
+	| "Input"
 	| "Write"
 	| "Move"
 	| "Parts"
@@ -74,6 +76,7 @@ export const DURATION_NAMES: {
 export function useCommands(): ComputedRef<Command[]> {
 	const store = useScoreStore();
 	const ui = useUiStore();
+	const midi = useMidiStore();
 	const actions = useScoreActions();
 
 	/** Index of the first event in the bar the cursor is sitting in. */
@@ -147,6 +150,51 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => {
 					store.playAlong = !store.playAlong;
 				},
+			});
+		}
+
+		// ---- Input ----
+		if (midi.status !== "unsupported") {
+			list.push({
+				id: "midi-connect",
+				title: midi.listening
+					? "Stop listening to MIDI devices"
+					: "Connect a MIDI keyboard",
+				hint: midi.listening
+					? midi.connectedDevices.map((d) => d.name).join(", ") ||
+						"No device plugged in"
+					: "Detect keyboards attached to this computer",
+				section: "Input",
+				keywords: "midi keyboard controller device usb hardware",
+				run: () => {
+					if (midi.listening) midi.disconnect();
+					else void midi.connect();
+				},
+			});
+		}
+		if (midi.listening) {
+			list.push({
+				id: "midi-record",
+				title: midi.recording
+					? "Stop recording and write the take"
+					: "Record a MIDI take",
+				hint: midi.recording
+					? `${midi.takeCount} notes so far`
+					: "Play in time; the rhythm is quantized to the score's tempo",
+				section: "Input",
+				primary: true,
+				keywords: "midi record take perform capture rhythm quantize",
+				run: () => midi.toggleRecording(),
+			});
+			list.push({
+				id: "midi-step-entry",
+				title: midi.stepEntry
+					? "Stop writing MIDI hits into the score"
+					: "Write MIDI hits into the score",
+				hint: "What you play on the device becomes notes at the cursor",
+				section: "Input",
+				keywords: "midi record step entry write notes",
+				run: () => midi.toggleStepEntry(),
 			});
 		}
 

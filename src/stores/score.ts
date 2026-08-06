@@ -5,6 +5,7 @@ import { toast } from "vue-sonner";
 import {
 	DRUMS,
 	type DrumDef,
+	drumForDeviceNote,
 	getDrum,
 	getInstrument,
 } from "@/core/instruments";
@@ -325,6 +326,49 @@ export const useScoreStore = defineStore("score", {
 				return;
 			}
 			const midi = nearestMidiForLetter(letter, this.refMidi());
+			const note: NotePitch = { midi };
+			if (instr.strings) {
+				const pos = findStringFret(midi, instr.strings);
+				if (pos) {
+					note.string = pos.string;
+					note.fret = pos.fret;
+				}
+			}
+			this.placeEvent(this.makeEvent([note]), chord);
+		},
+
+		/**
+		 * Drop a whole passage in at the cursor, as one undoable step.
+		 *
+		 * A recorded take is one action to the person who played it, so it takes
+		 * one snapshot — undoing it should not mean pressing Ctrl+Z once per note.
+		 */
+		insertEvents(events: ScoreEvent[]) {
+			const part = this.currentPart;
+			if (!part || events.length === 0) return;
+			this.snapshot();
+			const idx = Math.min(this.cursor.eventIndex, part.events.length);
+			part.events.splice(idx, 0, ...events);
+			this.cursor.eventIndex = idx + events.length;
+		},
+
+		/**
+		 * Note entry from a MIDI instrument, where the pitch arrives exact rather
+		 * than being inferred from a letter and the note before it.
+		 *
+		 * A pad with no place on the staff is dropped, not approximated: a kit
+		 * sends cowbells and zone edges the nine drum voices cannot show, and
+		 * writing a wrong voice is worse than writing nothing.
+		 */
+		inputMidiNote(midi: number, chord = false) {
+			const part = this.currentPart;
+			if (!part) return;
+			const instr = getInstrument(part.instrumentId);
+			if (instr.playback === "drums") {
+				const drum = drumForDeviceNote(midi);
+				if (drum) this.inputDrum(drum.key, chord);
+				return;
+			}
 			const note: NotePitch = { midi };
 			if (instr.strings) {
 				const pos = findStringFret(midi, instr.strings);

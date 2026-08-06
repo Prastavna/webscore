@@ -3,20 +3,31 @@
 // what the score is in, and what the next note will be. Everything transient
 // or occasional lives on the keyboard and in the command palette instead, which
 // is what keeps this to three short sections.
-import { Plus, Trash2, X } from "lucide-vue-next";
+import { Circle, Piano, Plus, Trash2, X } from "lucide-vue-next";
 import { computed, ref } from "vue";
 
 import { DURATION_NAMES, TIME_SIGS } from "@/composables/useCommands";
 import { useScoreActions } from "@/composables/useScoreActions";
+import type { Grid } from "@/core/arrange";
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import type { Duration } from "@/core/model";
-import { KEY_SIGNATURES } from "@/core/pitch";
+import { KEY_SIGNATURES, midiToName } from "@/core/pitch";
+import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
 const store = useScoreStore();
 const ui = useUiStore();
+const midi = useMidiStore();
 const actions = useScoreActions();
+
+/** Notes under the fingers right now, named the way the status bar names them. */
+const heldNames = computed(() =>
+	[...midi.held]
+		.sort((a, b) => a - b)
+		.map(midiToName)
+		.join(" "),
+);
 
 const addInstrumentId = ref("guitar");
 
@@ -287,6 +298,122 @@ function onTimeSigChange(e: Event) {
 					<Trash2 class="h-3.5 w-3.5" />
 				</button>
 			</div>
+		</section>
+
+		<!-- MIDI keyboards -->
+		<section class="min-w-[13rem] lg:min-w-0">
+			<div class="mb-1.5 flex items-baseline justify-between">
+				<h2 class="stamp">MIDI in</h2>
+				<span v-if="midi.listening" class="text-[10px] text-ink-3">
+					listening
+				</span>
+			</div>
+
+			<p v-if="midi.status === 'unsupported'" class="text-[11.5px] text-ink-3">
+				This browser has no MIDI support. Chrome or Edge over https can see your
+				keyboard.
+			</p>
+
+			<template v-else-if="!midi.listening">
+				<button
+					class="btn w-full"
+					:disabled="midi.status === 'asking'"
+					@click="midi.connect()"
+				>
+					<Piano class="h-3.5 w-3.5" />
+					{{ midi.status === "asking" ? "Asking…" : "Connect a MIDI keyboard" }}
+				</button>
+				<p
+					v-if="midi.status === 'blocked'"
+					class="mt-1.5 text-[11.5px] text-ink-3"
+				>
+					The browser refused MIDI access. Allow it for this site, then try
+					again.
+				</p>
+			</template>
+
+			<template v-else>
+				<p
+					v-if="midi.connectedDevices.length === 0"
+					class="text-[11.5px] text-ink-3"
+				>
+					Nothing plugged in yet. Connect a keyboard and it appears here.
+				</p>
+				<ul v-else class="space-y-0.5">
+					<li
+						v-for="device in midi.connectedDevices"
+						:key="device.id"
+						class="flex items-center gap-2 rounded-[3px] border border-rule-2 bg-paper px-2 py-1"
+					>
+						<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-saffron" />
+						<span class="min-w-0 flex-1">
+							<span class="block truncate text-[12.5px] font-medium">
+								{{ device.name }}
+							</span>
+							<span
+								v-if="device.manufacturer"
+								class="block truncate text-[10.5px] text-ink-3"
+							>
+								{{ device.manufacturer }}
+							</span>
+						</span>
+					</li>
+				</ul>
+
+				<p class="mt-1.5 flex items-baseline gap-2 text-[11.5px]">
+					<span class="text-ink-3">Playing</span>
+					<span class="numeral min-w-0 flex-1 truncate font-medium">
+						{{ heldNames || midi.lastNote || "—" }}
+					</span>
+				</p>
+
+				<button
+					class="btn mt-1.5 w-full"
+					:aria-pressed="midi.recording"
+					:class="midi.recording ? 'btn-danger btn-ink' : ''"
+					@click="midi.toggleRecording()"
+				>
+					<Circle
+						class="h-3 w-3"
+						:class="midi.recording ? 'animate-pulse fill-current' : ''"
+					/>
+					{{
+						midi.recording
+							? `Stop — ${midi.takeCount} ${midi.takeCount === 1 ? "note" : "notes"}`
+							: "Record a take"
+					}}
+				</button>
+
+				<label class="mt-1.5 block">
+					<span class="field-label">Quantize to</span>
+					<select
+						:value="midi.grid"
+						class="field w-full"
+						@change="
+							midi.setGrid(
+								Number(($event.target as HTMLSelectElement).value) as Grid,
+							)
+						"
+					>
+						<option :value="8">Eighth notes</option>
+						<option :value="16">Sixteenth notes</option>
+						<option :value="32">Thirty-second notes</option>
+					</select>
+				</label>
+
+				<button
+					class="btn mt-1.5 w-full"
+					:aria-pressed="midi.stepEntry"
+					:class="midi.stepEntry ? 'btn-ink' : ''"
+					:disabled="midi.recording"
+					@click="midi.toggleStepEntry()"
+				>
+					{{ midi.stepEntry ? "Writing hits" : "Listening only" }}
+				</button>
+				<button class="btn btn-quiet mt-1 w-full" @click="midi.disconnect()">
+					Stop listening
+				</button>
+			</template>
 		</section>
 	</aside>
 </template>

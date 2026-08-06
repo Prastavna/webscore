@@ -152,3 +152,43 @@ export function getDrum(key: DrumKey): DrumDef {
 export function drumByMidi(gmMidi: number): DrumDef | undefined {
 	return DRUMS.find((d) => d.gmMidi === gmMidi);
 }
+
+/**
+ * Pads an electronic kit sends that `DRUMS` has no entry for, folded onto the
+ * voice they are notated as.
+ *
+ * The staff has nine drum voices; a kit has more pads than that, and picks its
+ * own note number for each. General MIDI names both 41 and 43 "floor tom", and
+ * a kit that chose the other one would otherwise drop every floor tom hit on
+ * the floor. Aliasing on the way in keeps `DRUMS` canonical, so playback and
+ * MusicXML export still emit the GM numbers a reader expects.
+ *
+ * Measured on an Alesis Nitro Max: 40, 43 and 44. The rest are the standard GM
+ * percussion names for voices the staff collapses, and are unverified against
+ * hardware.
+ */
+const DEVICE_NOTE_ALIASES: Record<number, DrumKey> = {
+	37: "snare", // Side Stick
+	40: "snare", // Electric Snare — the rim zone on most kits
+	43: "floortom", // High Floor Tom — DRUMS carries 41, the low one
+	44: "hihat", // Pedal Hi-Hat, notated as a closed hat
+	47: "tom2", // Low-Mid Tom
+	50: "tom1", // High Tom
+	52: "crash", // Chinese Cymbal
+	53: "ride", // Ride Bell
+	55: "crash", // Splash Cymbal
+	57: "crash", // Crash Cymbal 2
+	59: "ride", // Ride Cymbal 2
+};
+
+/**
+ * The drum voice a note off a MIDI device writes. Exact GM matches win; the
+ * alias table catches the rest. Undefined means the pad has no place on the
+ * staff and the hit should be ignored rather than guessed at.
+ */
+export function drumForDeviceNote(midi: number): DrumDef | undefined {
+	const exact = drumByMidi(midi);
+	if (exact) return exact;
+	const key = DEVICE_NOTE_ALIASES[midi];
+	return key ? getDrum(key) : undefined;
+}

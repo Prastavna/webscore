@@ -5,6 +5,7 @@ import { Toaster } from "vue-sonner";
 import { useEditorKeys } from "@/composables/useEditorKeys";
 import { player } from "@/core/playback";
 import { useAuthStore } from "@/stores/auth";
+import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -20,6 +21,7 @@ import StatusBar from "./components/editor/StatusBar.vue";
 
 const authStore = useAuthStore();
 const scoreStore = useScoreStore();
+const midiStore = useMidiStore();
 const ui = useUiStore();
 
 useEditorKeys();
@@ -37,6 +39,9 @@ function closeOverlay() {
 
 onMounted(() => {
 	void authStore.initAuth();
+	// Silent: this only reconnects when MIDI was already allowed for this site,
+	// so nobody gets a permission prompt they did not ask for.
+	void midiStore.restore();
 	// Warm the AudioContext inside the first user gesture. Autoplay policy can
 	// otherwise leave it suspended, and a suspended context plays as silence.
 	// Left attached: unlock() is a no-op once running, and re-resumes a context

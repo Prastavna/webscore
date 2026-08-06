@@ -1,0 +1,185 @@
+// Web MIDI input, kept behind one small surface.
+//
+// This layer only knows about hardware: which ports exist, whether they are
+// still plugged in, and what bytes arrive on them. It deliberately says nothing
+// about the score, so note entry can be built on top of `onNote` later without
+// this file learning about parts, durations or the cursor.
+//
+// Two things make the browser API awkward enough to wrap. Access is asynchronous
+// and permission-gated, so every caller would otherwise repeat the same
+// try/catch; and ports come and go while the page is open, so a snapshot taken
+// at connect time is stale by the time someone unplugs a keyboard. Both are
+// handled once, here.
+
+export type MidiStatus =
+	/** No Web MIDI in this browser, or the page is not on a secure origin. */
+	| "unsupported"
+	/** Supported, not asked for yet. */
+	| "idle"
+	/** Waiting on the permission prompt. */
+	| "asking"
+	/** Listening. Devices may still be an empty list. */
+	| "ready"
+	/** The user or a policy said no. */
+	| "blocked";
+
+export interface MidiDevice {
+	id: string;
+	name: string;
+	manufacturer: string;
+	/** False once the port is unplugged; the entry lingers so it can be shown. */
+	connected: boolean;
+}
+
+export interface MidiNote {
+	deviceId: string;
+	deviceName: string;
+	/** False for note-off, and for the note-on-with-zero-velocity that many
+	 * keyboards send instead of one. */
+	on: boolean;
+	midi: number;
+	/** 0–127 as sent; note-off velocity is rarely meaningful. */
+	velocity: number;
+	/** 1-based, the way device manuals number channels. */
+	channel: number;
+	/**
+	 * When the message arrived, on `performance.now()`'s clock.
+	 *
+	 * Taken from the event rather than read at handling time: the browser stamps
+	 * it when the message is received, so it survives a busy main thread that
+	 * would otherwise smear a fast fill into whatever the renderer left free.
+	 */
+	time: number;
+}
+
+const NOTE_OFF = 0x80;
+const NOTE_ON = 0x90;
+
+class MidiInput {
+	private access: MIDIAccess | null = null;
+	private noteHandlers = new Set<(note: MidiNote) => void>();
+	private deviceHandlers = new Set<(devices: MidiDevice[]) => void>();
+	/** Ports we have already attached a listener to, so replugs don't double up. */
+	private bound = new Set<string>();
+
+	/** Whether asking is even worth it. Secure-context-gated, so http:// fails. */
+	get supported(): boolean {
+		return (
+			typeof navigator !== "undefined" &&
+			typeof navigator.requestMIDIAccess === "function"
+		);
+	}
+
+	/**
+	 * Ask the browser for MIDI access, prompting the user the first time.
+	 *
+	 * Safe to call again once connected: it returns the same access object
+	 * rather than re-prompting.
+	 */
+	async connect(): Promise<MidiStatus> {
+		if (!this.supported) return "unsupported";
+		if (this.access) return "ready";
+		try {
+			// No sysex: it raises the permission bar and buys nothing for notes.
+			const access = await navigator.requestMIDIAccess();
+			this.access = access;
+			access.onstatechange = () => {
+				this.bindPorts();
+				this.emitDevices();
+			};
+			this.bindPorts();
+			this.emitDevices();
+			return "ready";
+		} catch {
+			return "blocked";
+		}
+	}
+
+	/**
+	 * True when access was granted earlier in this browser, which lets the app
+	 * reconnect on load without throwing a prompt at someone who has no keyboard
+	 * plugged in. Unknown outside Chromium, where it answers false.
+	 */
+	async alreadyPermitted(): Promise<boolean> {
+		if (!this.supported || !navigator.permissions) return false;
+		try {
+			const status = await navigator.permissions.query({
+				name: "midi" as PermissionName,
+			});
+			return status.state === "granted";
+		} catch {
+			return false;
+		}
+	}
+
+	devices(): MidiDevice[] {
+		const list: MidiDevice[] = [];
+		this.access?.inputs.forEach((port) => {
+			list.push({
+				id: port.id,
+				name: port.name || "Unnamed MIDI device",
+				manufacturer: port.manufacturer || "",
+				connected: port.state === "connected",
+			});
+		});
+		return list;
+	}
+
+	/** Subscribe to note-on/note-off. Returns the unsubscribe. */
+	onNote(handler: (note: MidiNote) => void): () => void {
+		this.noteHandlers.add(handler);
+		return () => this.noteHandlers.delete(handler);
+	}
+
+	/** Subscribe to the device list, which changes on every plug and unplug. */
+	onDevices(handler: (devices: MidiDevice[]) => void): () => void {
+		this.deviceHandlers.add(handler);
+		return () => this.deviceHandlers.delete(handler);
+	}
+
+	/** Stop listening. The permission stands, so `connect` re-attaches cheaply. */
+	disconnect() {
+		if (!this.access) return;
+		this.access.onstatechange = null;
+		this.access.inputs.forEach((port) => {
+			port.onmidimessage = null;
+		});
+		this.bound.clear();
+		this.access = null;
+		this.emitDevices();
+	}
+
+	private bindPorts() {
+		this.access?.inputs.forEach((port) => {
+			if (this.bound.has(port.id)) return;
+			this.bound.add(port.id);
+			port.onmidimessage = (event) => this.handleMessage(port, event);
+		});
+	}
+
+	private handleMessage(port: MIDIInput, event: MIDIMessageEvent) {
+		const data = event.data;
+		if (!data || data.length < 3) return;
+		const kind = data[0] & 0xf0;
+		if (kind !== NOTE_ON && kind !== NOTE_OFF) return;
+		const velocity = data[2];
+		const note: MidiNote = {
+			deviceId: port.id,
+			deviceName: port.name || "MIDI device",
+			// A note-on at velocity 0 is a note-off; most keyboards send it that way.
+			on: kind === NOTE_ON && velocity > 0,
+			midi: data[1],
+			velocity,
+			channel: (data[0] & 0x0f) + 1,
+			time: event.timeStamp,
+		};
+		for (const handler of this.noteHandlers) handler(note);
+	}
+
+	private emitDevices() {
+		const devices = this.devices();
+		for (const handler of this.deviceHandlers) handler(devices);
+	}
+}
+
+export const midiIn = new MidiInput();

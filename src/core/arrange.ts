@@ -374,6 +374,28 @@ function resolvedRange(spec: PartSpec): [number, number] {
 	return spec.range ?? getInstrument(spec.instrumentId).range;
 }
 
+/**
+ * Collapse notes that land on the same tick into chords, high note first.
+ * A part cannot hold two independent voices, so simultaneity has to become one
+ * event or be dropped.
+ */
+function groupIntoChords(
+	quantized: QuantizedNote[],
+): { startTick: number; notes: QuantizedNote[] }[] {
+	const chordMap = new Map<number, QuantizedNote[]>();
+	for (const note of quantized) {
+		const existing = chordMap.get(note.startTick);
+		if (existing) existing.push(note);
+		else chordMap.set(note.startTick, [note]);
+	}
+	return [...chordMap.entries()]
+		.sort((a, b) => a[0] - b[0])
+		.map(([startTick, group]) => ({
+			startTick,
+			notes: group.sort((a, b) => b.midi - a.midi),
+		}));
+}
+
 /** Shift by octaves until the pitch sits inside `[low, high]`. */
 export function foldIntoRange(
 	midi: number,
@@ -523,6 +545,8 @@ function buildDrumEvents(
 	beatOffsetSec: number,
 	grid: Grid,
 	startOffset: number,
+	/** Written length of the final hit, which has no next onset to measure. */
+	tailTicks?: number,
 ): ScoreEvent[] {
 	const step = gridTicks(grid);
 	const ticksPerSecond = (tempo / 60) * PPQ;
@@ -557,7 +581,9 @@ function buildDrumEvents(
 		if (start > cursor) rest(start - cursor);
 
 		const nextStart =
-			i + 1 < ordered.length ? ordered[i + 1][0] - startOffset : start + step;
+			i + 1 < ordered.length
+				? ordered[i + 1][0] - startOffset
+				: start + (tailTicks ?? step);
 		// Cap at one beat: drum parts read as rhythm, and a held whole-note kick
 		// before a long gap is misleading. Any leftover becomes rests next pass.
 		const span = Math.max(step, Math.min(nextStart - start, PPQ));
@@ -580,6 +606,73 @@ function buildDrumEvents(
 	}
 
 	return events;
+}
+
+/**
+ * How long to write the last hit of a take.
+ *
+ * A drum part has no sustain, so the builder normally lets each hit run to the
+ * next one — but the final hit has no next one, and defaulting it to a single
+ * grid unit notates four even kicks as three quarters and a sixteenth. The gap
+ * the player just established is the best available guess, capped at a beat for
+ * the same reason the builder caps every other hit.
+ *
+ * Measured on snapped, deduplicated positions rather than raw times: playing a
+ * hair late would otherwise yield an unwritable gap, and the two strokes of a
+ * closing kick-and-crash would read as a gap of nothing.
+ */
+function drumTailTicks(hits: DrumHit[], tempo: number, grid: Grid): number {
+	const step = gridTicks(grid);
+	const ticksPerSecond = (tempo / 60) * PPQ;
+	const positions = [
+		...new Set(
+			hits.map((hit) =>
+				Math.max(0, Math.round((hit.timeSec * ticksPerSecond) / step) * step),
+			),
+		),
+	].sort((a, b) => a - b);
+
+	if (positions.length < 2) return PPQ;
+	const gap = positions[positions.length - 1] - positions[positions.length - 2];
+	return Math.max(step, Math.min(gap, PPQ));
+}
+
+export interface PerformanceOptions {
+	instrumentId: string;
+	/** The score's tempo. A player follows it; it is not estimated from them. */
+	tempo: number;
+	grid: Grid;
+}
+
+/**
+ * A live performance -> one part's events.
+ *
+ * This shares everything downstream of the clock with `arrange`: the same
+ * quantizer, the same tieless duration decomposition, the same chord
+ * collapsing. What it drops is the estimation. A recording arrives with an
+ * unknown tempo and an unknown downbeat, both of which have to be guessed at;
+ * a player is already following the score's tempo, and time zero is simply
+ * their first note. So there is no beat offset to detect and no leading bars to
+ * trim — the first thing they played lands on beat one.
+ */
+export function eventsFromPerformance(
+	notes: RawNote[],
+	drumHits: DrumHit[],
+	options: PerformanceOptions,
+): ScoreEvent[] {
+	const { instrumentId, tempo, grid } = options;
+	if (getInstrument(instrumentId).playback === "drums") {
+		return buildDrumEvents(
+			drumHits,
+			tempo,
+			0,
+			grid,
+			0,
+			drumTailTicks(drumHits, tempo, grid),
+		);
+	}
+	const chords = groupIntoChords(quantize(notes, tempo, 0, grid));
+	return buildEvents(chords, { instrumentId }, grid, 0);
 }
 
 /** Turn transcribed notes into a playable, renderable `Score`.
@@ -634,20 +727,7 @@ export function arrange(
 		firstTicks.length > 0 ? Math.floor(Math.min(...firstTicks) / bar) * bar : 0;
 	if (sync) sync.skippedSec = startOffset / ticksPerSecond;
 
-	// Simultaneous notes have to become chords — a part cannot hold two
-	// independent voices.
-	const chordMap = new Map<number, QuantizedNote[]>();
-	for (const note of quantized) {
-		const existing = chordMap.get(note.startTick);
-		if (existing) existing.push(note);
-		else chordMap.set(note.startTick, [note]);
-	}
-	const chords = [...chordMap.entries()]
-		.sort((a, b) => a[0] - b[0])
-		.map(([startTick, group]) => ({
-			startTick,
-			notes: group.sort((a, b) => b.midi - a.midi),
-		}));
+	const chords = groupIntoChords(quantized);
 
 	// Percussion parts are driven by `drumHits`, so they take no pitched notes.
 	const pitchedIndices = specs
