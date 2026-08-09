@@ -7,11 +7,12 @@ import { toast } from "vue-sonner";
 
 import { EXAMPLES } from "@/core/examples";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
+import { exportMidi, importMidi } from "@/core/smf";
 import { useAuthStore } from "@/stores/auth";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
-function download(filename: string, content: string, type: string) {
+function download(filename: string, content: BlobPart, type: string) {
 	const blob = new Blob([content], { type });
 	const url = URL.createObjectURL(blob);
 	const a = document.createElement("a");
@@ -60,9 +61,44 @@ export function useScoreActions() {
 
 	function exportXml() {
 		const xml = exportMusicXml(store.score);
-		const name = `${store.score.title.replace(/[^\w\- ]+/g, "") || "score"}.musicxml`;
-		download(name, xml, "application/vnd.recordare.musicxml+xml");
+		download(
+			`${fileStem()}.musicxml`,
+			xml,
+			"application/vnd.recordare.musicxml+xml",
+		);
 		toast.success("MusicXML exported");
+	}
+
+	/** A safe stem for a downloaded file, from whatever the score is called. */
+	function fileStem(): string {
+		return store.score.title.replace(/[^\w\- ]+/g, "") || "score";
+	}
+
+	function exportMidiFile() {
+		try {
+			download(`${fileStem()}.mid`, exportMidi(store.score), "audio/midi");
+			toast.success("MIDI file exported");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Export failed");
+		}
+	}
+
+	function importMidiFile() {
+		const input = document.createElement("input");
+		input.type = "file";
+		input.accept = ".mid,.midi,audio/midi";
+		input.addEventListener("change", async () => {
+			const file = input.files?.[0];
+			if (!file) return;
+			try {
+				const bytes = new Uint8Array(await file.arrayBuffer());
+				store.loadScore(importMidi(bytes));
+				toast.success(`Imported "${store.score.title}"`);
+			} catch (err) {
+				toast.error(err instanceof Error ? err.message : "Import failed");
+			}
+		});
+		input.click();
 	}
 
 	/** Opens the OS file picker without needing an <input> in the markup. */
@@ -111,6 +147,8 @@ export function useScoreActions() {
 		loadExample,
 		exportXml,
 		importXml,
+		exportMidiFile,
+		importMidiFile,
 		print,
 		openLibrary,
 		removePart,
