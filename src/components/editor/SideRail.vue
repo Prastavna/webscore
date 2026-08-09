@@ -536,7 +536,7 @@ function onTimeSigChange(e: Event) {
 				</label>
 
 				<label class="mt-1.5 block">
-					<span class="field-label">Latency offset</span>
+					<span class="field-label">Input latency</span>
 					<span class="flex items-center gap-2">
 						<input
 							type="range"
@@ -545,7 +545,7 @@ function onTimeSigChange(e: Event) {
 							step="5"
 							:value="midi.latencyMs"
 							class="min-w-0 flex-1 accent-ink"
-							aria-label="Latency offset in milliseconds"
+							aria-label="Input latency in milliseconds"
 							@input="
 								midi.setLatencyMs(
 									Number(($event.target as HTMLInputElement).value),
@@ -636,6 +636,35 @@ function onTimeSigChange(e: Event) {
 										: "The built-in sounds stay quiet."
 								}}
 							</span>
+
+							<label class="mt-1.5 block">
+								<span class="field-label">Output latency</span>
+								<span class="flex items-center gap-2">
+									<input
+										type="range"
+										min="0"
+										max="250"
+										step="5"
+										:value="midi.outputLatencyMs"
+										class="min-w-0 flex-1 accent-ink"
+										aria-label="Output latency in milliseconds"
+										@input="
+											midi.setOutputLatency(
+												Number(($event.target as HTMLInputElement).value),
+											)
+										"
+									/>
+									<span
+										class="numeral w-[3.4rem] shrink-0 text-right text-[11px] text-ink-3"
+									>
+										{{ midi.outputLatencyMs }} ms
+									</span>
+								</span>
+								<span class="mt-1 block text-[10.5px] leading-snug text-ink-3">
+									How long this module takes to answer. The score is sent that
+									much earlier so it lands on the beat.
+								</span>
+							</label>
 						</div>
 
 						<div>

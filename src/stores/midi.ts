@@ -63,18 +63,25 @@ const SUSTAIN_CC = 64;
  * be dropped mid-piece, and by then which channels were sounding is exactly
  * what we no longer know.
  */
-function outputFor(deviceId: string): MidiOut {
+function outputFor(
+	deviceId: string,
+	latencyMs: () => number = () => 0,
+): MidiOut {
+	// Read at send time, not captured: the figure is something you adjust by ear
+	// while the piece is playing, and a route can outlive several attempts.
+	const at = (time: number) => time - latencyMs();
 	return {
+		leadSec: () => latencyMs() / 1000,
 		program: (channel, program, time) =>
-			midiPorts.send(deviceId, [0xc0 | channel, program & 0x7f], time),
+			midiPorts.send(deviceId, [0xc0 | channel, program & 0x7f], at(time)),
 		noteOn: (channel, midi, velocity, time) =>
 			midiPorts.send(
 				deviceId,
 				[0x90 | channel, midi & 0x7f, velocity & 0x7f],
-				time,
+				at(time),
 			),
 		noteOff: (channel, midi, time) =>
-			midiPorts.send(deviceId, [0x80 | channel, midi & 0x7f, 0], time),
+			midiPorts.send(deviceId, [0x80 | channel, midi & 0x7f, 0], at(time)),
 		panic: () => {
 			// Drop what is queued first, or the notes still to come would arrive
 			// after the silence and start the piece up again.
@@ -112,6 +119,14 @@ interface MidiState {
 	outputId: string | null;
 	/** Whether the built-in sounds play as well while an output is chosen. */
 	alsoLocal: boolean;
+	/**
+	 * How long each output takes to make a sound, in milliseconds, by port id.
+	 *
+	 * Kept per port because it is a fact about the hardware, not about the
+	 * session: a USB module and a soft synth on the same machine are different
+	 * numbers, and swapping between them should not mean dialling it in again.
+	 */
+	outputLatency: Record<string, number>;
 	/**
 	 * Which inputs are listened to, by port id. Absent means yes: a device
 	 * plugged in later should play, not be silently ignored.
@@ -185,6 +200,7 @@ export const useMidiStore = defineStore("midi", {
 		outputs: [],
 		outputId: null,
 		alsoLocal: false,
+		outputLatency: {},
 		deviceEnabled: {},
 		channelFilter: 0,
 		ccBindings: {},
@@ -218,6 +234,18 @@ export const useMidiStore = defineStore("midi", {
 		takeCount: (state) =>
 			state.takeNotes.length + state.takeDrums.length + state.takeHeld.length,
 		connectedOutputs: (state) => state.outputs.filter((d) => d.connected),
+		/** The current output's figure, or zero when nothing is routed. */
+		outputLatencyMs: (state) =>
+			state.outputId ? (state.outputLatency[state.outputId] ?? 0) : 0,
+		/**
+		 * How long to hold a monitored note back so it lands with the module's.
+		 *
+		 * Only when both are sounding: on its own the built-in synth has nothing
+		 * to line up with, and delaying it would just make the keyboard feel slow.
+		 */
+		localDelaySec(): number {
+			return this.outputId && this.alsoLocal ? this.outputLatencyMs / 1000 : 0;
+		},
 		/** Inputs currently being listened to, which is not all that are plugged in. */
 		activeDevices: (state) =>
 			state.devices.filter(
@@ -461,10 +489,24 @@ export const useMidiStore = defineStore("midi", {
 				// A pad with no voice on the staff writes nothing, so it makes no
 				// sound either; hearing a hit that will not appear is a lie.
 				const drum = drumForDeviceNote(midi);
-				if (drum) player.preview("drums", drum.gmMidi, velocity);
+				if (drum) {
+					player.preview(
+						"drums",
+						drum.gmMidi,
+						velocity,
+						undefined,
+						this.localDelaySec,
+					);
+				}
 				return;
 			}
-			player.preview(instr.playback, this.writtenMidi(midi), velocity);
+			player.preview(
+				instr.playback,
+				this.writtenMidi(midi),
+				velocity,
+				undefined,
+				this.localDelaySec,
+			);
 		},
 
 		/** A device note as it will be written. Drum pads never come through here. */
@@ -515,13 +557,24 @@ export const useMidiStore = defineStore("midi", {
 				outputFor(this.outputId).panic();
 			}
 			this.outputId = deviceId;
-			player.setMidiOut(deviceId ? outputFor(deviceId) : null);
+			player.setMidiOut(
+				deviceId ? outputFor(deviceId, () => this.outputLatencyMs) : null,
+			);
 			player.setLocalSound(this.alsoLocal);
 			const name = this.outputs.find((d) => d.id === deviceId)?.name;
 			useUiStore().announce(
 				name
 					? `The score and your playing go to ${name}.`
 					: "Playing through this computer.",
+			);
+		},
+
+		/** How long the chosen module takes to answer, measured by ear. */
+		setOutputLatency(ms: number) {
+			if (!this.outputId) return;
+			this.outputLatency[this.outputId] = Math.min(
+				250,
+				Math.max(0, Math.round(ms)),
 			);
 		},
 

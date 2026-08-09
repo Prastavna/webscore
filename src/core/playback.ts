@@ -40,6 +40,16 @@ const OUT_VELOCITY = 80;
  * Every `time` here is on `performance.now()`'s clock, not the audio clock.
  */
 export interface MidiOut {
+	/**
+	 * How far ahead of when it should sound this destination wants a message,
+	 * in seconds.
+	 *
+	 * A destination that compensates for its own hardware delay sends earlier
+	 * than the note is due, and the transport has to start far enough ahead of
+	 * the clock for "earlier" to still be in the future — otherwise the opening
+	 * bar is handed over already late and arrives in a heap.
+	 */
+	leadSec(): number;
 	/** Choose the sound a channel plays before anything is sent to it. */
 	program(channel: number, program: number, time: number): void;
 	noteOn(channel: number, midi: number, velocity: number, time: number): void;
@@ -425,8 +435,19 @@ export class Player {
 	 * has a release, drums are one-shots — so a held key sounds like the
 	 * instrument rather than like a stuck note, and no release plumbing is
 	 * needed for the common case of playing at speed.
+	 *
+	 * `delaySec` holds the note back, which is how this stays in step with a
+	 * module playing the same key: an outgoing message cannot be sent before
+	 * the key is pressed, so where playback compensates by sending early,
+	 * monitoring can only compensate by sounding late.
 	 */
-	preview(kind: PlaybackKind, midi: number, velocity = 100, seconds = 0.9) {
+	preview(
+		kind: PlaybackKind,
+		midi: number,
+		velocity = 100,
+		seconds = 0.9,
+		delaySec = 0,
+	) {
 		const ctx = this.ensureCtx();
 		// A suspended context has a frozen clock, so scheduling against it is
 		// silence. Nudge it and drop this note; the gesture that follows will have
@@ -445,13 +466,13 @@ export class Player {
 
 		this.previewDest = gain;
 		try {
-			this.scheduleNote(kind, midi, ctx.currentTime, seconds);
+			this.scheduleNote(kind, midi, ctx.currentTime + delaySec, seconds);
 		} finally {
 			this.previewDest = null;
 		}
 
 		// Long enough to outlast the longest tail here (a 1.2 s crash).
-		setTimeout(() => gain.disconnect(), (seconds + 2) * 1000);
+		setTimeout(() => gain.disconnect(), (delaySec + seconds + 2) * 1000);
 	}
 
 	/** Bumped by every play()/stop() so a slow resume cannot schedule late. */
@@ -572,7 +593,13 @@ export class Player {
 
 		const tps = (score.tempo / 60) * PPQ;
 		this.ticksPerSecond = tps;
-		const t0 = ctx.currentTime + START_DELAY_S;
+		// Enough pre-roll to build the opening, and enough for a destination that
+		// wants its messages early to still get them in the future.
+		const preRoll = Math.max(
+			START_DELAY_S,
+			this.midiOut ? this.midiOut.leadSec() + START_DELAY_S : 0,
+		);
+		const t0 = ctx.currentTime + preRoll;
 		this.startTime = t0;
 
 		// The recording runs on the same bus, so stop() fades it with the notes.
