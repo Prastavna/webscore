@@ -597,7 +597,7 @@ function onTimeSigChange(e: Event) {
 									)
 								"
 							>
-								<option value="">This computer only</option>
+								<option value="">This computer</option>
 								<option
 									v-for="device in midi.connectedOutputs"
 									:key="device.id"
@@ -606,6 +606,19 @@ function onTimeSigChange(e: Event) {
 									{{ device.name }}
 								</option>
 							</select>
+							<span
+								v-if="midi.outputId"
+								class="mt-1 block text-[10.5px] leading-snug text-ink-3"
+							>
+								Both the score and the notes you play go here. The built-in
+								sounds stay quiet.
+							</span>
+							<span
+								v-else-if="midi.connectedOutputs.length === 0"
+								class="mt-1 block text-[10.5px] leading-snug text-ink-3"
+							>
+								No MIDI output is plugged in.
+							</span>
 						</label>
 
 						<div>

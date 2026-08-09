@@ -88,6 +88,27 @@ export function getInstrument(id: string): InstrumentDef {
 	return INSTRUMENTS.find((i) => i.id === id) ?? INSTRUMENTS[0];
 }
 
+/** General MIDI listens for percussion on channel 10, counting from zero. */
+export const GM_DRUM_CHANNEL = 9;
+
+/**
+ * A MIDI channel for each part, in order.
+ *
+ * Percussion is pinned to channel 10 because that is where a General MIDI
+ * device expects it — send a kick anywhere else and it plays as a pitch.
+ * Everything else takes the next free channel around it. Parts past the
+ * sixteenth share the last channel rather than being dropped: a wrong voice is
+ * recoverable, a missing part is not.
+ */
+export function gmChannels(instrumentIds: string[]): number[] {
+	let next = 0;
+	return instrumentIds.map((id) => {
+		if (getInstrument(id).playback === "drums") return GM_DRUM_CHANNEL;
+		if (next === GM_DRUM_CHANNEL) next++;
+		return Math.min(15, next++);
+	});
+}
+
 export interface DrumDef {
 	key: DrumKey;
 	name: string;

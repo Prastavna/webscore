@@ -12,7 +12,7 @@ import type { DrumHit } from "@/core/drums";
 import { drumForDeviceNote, getInstrument } from "@/core/instruments";
 import { type MidiDevice, type MidiStatus, midiPorts } from "@/core/midi";
 import { midiToName } from "@/core/pitch";
-import { player } from "@/core/playback";
+import { type MidiOut, player } from "@/core/playback";
 import type { RawNote } from "@/core/transcribe";
 
 import { useScoreStore } from "./score";
@@ -55,6 +55,36 @@ export const CC_ACTIONS: { id: CcAction; label: string }[] = [
 
 /** The sustain pedal, which keeps its meaning unless deliberately rebound. */
 const SUSTAIN_CC = 64;
+
+/**
+ * A destination the player can send a whole score to.
+ *
+ * All-notes-off goes to every channel rather than the ones in use: a route can
+ * be dropped mid-piece, and by then which channels were sounding is exactly
+ * what we no longer know.
+ */
+function outputFor(deviceId: string): MidiOut {
+	return {
+		program: (channel, program, time) =>
+			midiPorts.send(deviceId, [0xc0 | channel, program & 0x7f], time),
+		noteOn: (channel, midi, velocity, time) =>
+			midiPorts.send(
+				deviceId,
+				[0x90 | channel, midi & 0x7f, velocity & 0x7f],
+				time,
+			),
+		noteOff: (channel, midi, time) =>
+			midiPorts.send(deviceId, [0x80 | channel, midi & 0x7f, 0], time),
+		panic: () => {
+			// Drop what is queued first, or the notes still to come would arrive
+			// after the silence and start the piece up again.
+			midiPorts.clear(deviceId);
+			for (let channel = 0; channel < 16; channel++) {
+				midiPorts.send(deviceId, [0xb0 | channel, 123, 0]);
+			}
+		},
+	};
+}
 
 /** Keep a transposed note inside the range MIDI can express. */
 function clampMidi(midi: number): number {
@@ -418,6 +448,9 @@ export const useMidiStore = defineStore("midi", {
 		 * sounds plucked while you enter it.
 		 */
 		sound(midi: number, velocity: number) {
+			// Routed to a module, the note is already on its way there; sounding it
+			// here as well would double it, a few milliseconds out of phase.
+			if (this.outputId) return;
 			const part = useScoreStore().currentPart;
 			const instr = getInstrument(part?.instrumentId ?? "");
 			if (instr.playback === "drums") {
@@ -464,18 +497,26 @@ export const useMidiStore = defineStore("midi", {
 			);
 		},
 
-		/** Route incoming notes to a sound module as well as into the score. */
+		/**
+		 * Send everything that would have made a sound to a module instead.
+		 *
+		 * One setting covers both directions, because they are one question to
+		 * the person asking it: the notes you play and the score you press Play
+		 * on either come out of the computer or out of the rack, and having them
+		 * disagree is a rig nobody asked for.
+		 */
 		setOutput(deviceId: string | null) {
 			// Whatever the old port was holding down is not ours to leave ringing.
 			if (this.outputId && this.outputId !== deviceId) {
-				midiPorts.send(this.outputId, [0xb0, 123, 0]);
+				outputFor(this.outputId).panic();
 			}
 			this.outputId = deviceId;
+			player.setMidiOut(deviceId ? outputFor(deviceId) : null);
 			const name = this.outputs.find((d) => d.id === deviceId)?.name;
 			useUiStore().announce(
 				name
-					? `Playing through ${name}.`
-					: "Not playing through a MIDI output.",
+					? `The score and your playing go to ${name}.`
+					: "Playing through this computer.",
 			);
 		},
 
@@ -569,7 +610,8 @@ export const useMidiStore = defineStore("midi", {
 			// Write out whatever was played before the ports go away.
 			if (this.recording) this.stopRecording();
 			// Anything the module is still holding is ours to release.
-			if (this.outputId) midiPorts.send(this.outputId, [0xb0, 123, 0]);
+			if (this.outputId) outputFor(this.outputId).panic();
+			player.setMidiOut(null);
 			midiPorts.disconnect();
 			this.status = midiPorts.supported ? "idle" : "unsupported";
 			this.devices = [];
@@ -642,6 +684,8 @@ export const useMidiStore = defineStore("midi", {
 					!ports.outputs.some((d) => d.id === this.outputId && d.connected)
 				) {
 					this.outputId = null;
+					player.setMidiOut(null);
+					ui.announce("The MIDI output went away. Playing here instead.");
 				}
 				for (const device of devices) {
 					if (device.connected && !before.has(device.id)) {
@@ -692,13 +736,17 @@ export const useMidiStore = defineStore("midi", {
 				if (!this.accepts(note.deviceId, note.channel)) return;
 				// The thru carries the note as it will be written, so an external
 				// module agrees with the app's own monitoring rather than sounding
-				// an octave away from it.
-				this.echo(
-					note.on,
-					this.writtenMidi(note.midi),
-					note.velocity,
-					note.channel,
-				);
+				// an octave away from it. A note-off goes out even with monitoring
+				// switched off mid-note, which is the difference between a silent
+				// keyboard and a stuck one.
+				if (!note.on || this.monitor) {
+					this.echo(
+						note.on,
+						this.writtenMidi(note.midi),
+						note.velocity,
+						note.channel,
+					);
+				}
 
 				if (!note.on) {
 					this.held = this.held.filter((m) => m !== note.midi);

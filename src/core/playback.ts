@@ -7,7 +7,7 @@
 // (worse) schedules the opening in the past, which garbles it. The window keeps
 // the pre-roll small and constant no matter how long the score is.
 
-import { type PlaybackKind, getInstrument } from "./instruments";
+import { type PlaybackKind, getInstrument, gmChannels } from "./instruments";
 import { PPQ, type Score, eventTicks } from "./model";
 
 /** How long to wait for a blocked AudioContext before giving up on it. */
@@ -25,6 +25,28 @@ const START_DELAY_S = 0.15;
 const LOOKAHEAD_S = 5;
 
 export type PlayStatus = "started" | "blocked" | "empty";
+
+/** The level notes are played out at, the model having no dynamics. */
+const OUT_VELOCITY = 80;
+
+/**
+ * Somewhere other than this browser to play notes.
+ *
+ * The player knows nothing about Web MIDI — ports, permission and device ids
+ * all belong to `core/midi.ts`. It knows only that something can be asked to
+ * start and stop notes at given moments, which keeps the transport testable
+ * and lets the same interface stand in for anything else later.
+ *
+ * Every `time` here is on `performance.now()`'s clock, not the audio clock.
+ */
+export interface MidiOut {
+	/** Choose the sound a channel plays before anything is sent to it. */
+	program(channel: number, program: number, time: number): void;
+	noteOn(channel: number, midi: number, velocity: number, time: number): void;
+	noteOff(channel: number, midi: number, time: number): void;
+	/** Everything off and nothing pending: the transport stopped. */
+	panic(): void;
+}
 
 /** The original recording, played in sync under the transcribed score. */
 export interface AudioTrack {
@@ -44,6 +66,8 @@ interface PendingNote {
 	midi: number;
 	startTick: number;
 	durTicks: number;
+	/** Which MIDI channel this note belongs to when played out. */
+	channel: number;
 }
 
 function midiToFreq(midi: number): number {
@@ -437,30 +461,52 @@ export class Player {
 	private static flatten(score: Score): {
 		pending: PendingNote[];
 		totalTicks: number;
+		voices: { channel: number; program: number }[];
 	} {
 		const pending: PendingNote[] = [];
+		const channels = gmChannels(score.parts.map((p) => p.instrumentId));
+		const voices: { channel: number; program: number }[] = [];
 		let totalTicks = 0;
-		for (const part of score.parts) {
-			const kind = getInstrument(part.instrumentId).playback;
+		score.parts.forEach((part, index) => {
+			const instrument = getInstrument(part.instrumentId);
+			const channel = channels[index];
+			// Programs are numbered from one in the table and from zero on the wire.
+			voices.push({ channel, program: instrument.midiProgram - 1 });
 			let tick = 0;
 			for (const event of part.events) {
 				const ticks = eventTicks(event);
 				if (!event.rest) {
 					for (const note of event.notes) {
 						pending.push({
-							kind,
+							kind: instrument.playback,
 							midi: note.midi,
 							startTick: tick,
 							durTicks: ticks,
+							channel,
 						});
 					}
 				}
 				tick += ticks;
 			}
 			totalTicks = Math.max(totalTicks, tick);
-		}
+		});
 		pending.sort((a, b) => a.startTick - b.startTick);
-		return { pending, totalTicks };
+		return { pending, totalTicks, voices };
+	}
+
+	/** Where the score is played, or null for this browser's own synth. */
+	private midiOut: MidiOut | null = null;
+
+	/**
+	 * Route playback to a MIDI destination, or back to the built-in synth.
+	 *
+	 * Switching away from a destination silences it first: its notes were
+	 * scheduled by us, so leaving them ringing on someone's rack when the route
+	 * changes is our doing to undo.
+	 */
+	setMidiOut(out: MidiOut | null) {
+		if (this.midiOut && this.midiOut !== out) this.midiOut.panic();
+		this.midiOut = out;
 	}
 
 	/**
@@ -501,7 +547,7 @@ export class Player {
 			return "blocked";
 		}
 
-		const { pending, totalTicks } = Player.flatten(score);
+		const { pending, totalTicks, voices } = Player.flatten(score);
 		if (totalTicks === 0 && !options.audio) {
 			onEnd();
 			return "empty";
@@ -534,20 +580,49 @@ export class Player {
 			endTick = Math.max(endTick, remainingSec * tps);
 		}
 
+		// A destination captured for this playback, so changing the route mid-piece
+		// cannot leave half the notes going to a port nothing will turn off.
+		const out = this.midiOut;
+		if (out) {
+			const startedAt = this.toPerformanceTime(t0);
+			for (const voice of voices) {
+				out.program(voice.channel, voice.program, startedAt);
+			}
+		}
+
 		// JIT scheduling: keep a rolling window of nodes built ahead of the clock.
 		let next = 0;
 		const scheduleUntil = (untilSec: number) => {
+			// Audio time and `performance.now()` run on different hardware clocks
+			// and drift apart over a long piece, so the mapping between them is
+			// taken again on every pump rather than once at the start.
+			const anchor = out ? this.toPerformanceTime(t0) : 0;
 			while (
 				next < pending.length &&
 				pending[next].startTick / tps <= untilSec
 			) {
 				const note = pending[next++];
-				this.scheduleNote(
-					note.kind,
-					note.midi,
-					t0 + note.startTick / tps,
-					note.durTicks / tps,
-				);
+				const startSec = note.startTick / tps;
+				const seconds = note.durTicks / tps;
+				if (out) {
+					// Percussion ignores note length, and holding a kick for a whole
+					// note on a module that does not is a stuck drum; give every hit
+					// a short gate instead.
+					const gate = note.kind === "drums" ? Math.min(seconds, 0.1) : seconds;
+					out.noteOn(
+						note.channel,
+						note.midi,
+						OUT_VELOCITY,
+						anchor + startSec * 1000,
+					);
+					out.noteOff(
+						note.channel,
+						note.midi,
+						anchor + (startSec + gate) * 1000,
+					);
+				} else {
+					this.scheduleNote(note.kind, note.midi, t0 + startSec, seconds);
+				}
 			}
 		};
 		scheduleUntil(LOOKAHEAD_S);
@@ -577,6 +652,9 @@ export class Player {
 
 	stop() {
 		this.generation++;
+		// A destination holds the rest of the piece already queued, so silencing
+		// it is not optional — otherwise the module plays on after the app stops.
+		this.midiOut?.panic();
 		if (this.timer !== null) {
 			window.clearInterval(this.timer);
 			this.timer = null;

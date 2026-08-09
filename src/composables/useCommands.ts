@@ -196,6 +196,27 @@ export function useCommands(): ComputedRef<Command[]> {
 				keywords: "midi record step entry write notes",
 				run: () => midi.toggleStepEntry(),
 			});
+			for (const device of midi.connectedOutputs) {
+				if (device.id === midi.outputId) continue;
+				list.push({
+					id: `midi-out-${device.id}`,
+					title: `Play through ${device.name}`,
+					hint: "The score and the notes you play both go to it",
+					section: "Input",
+					keywords: "midi output out module synth hardware route play through",
+					run: () => midi.setOutput(device.id),
+				});
+			}
+			if (midi.outputId) {
+				list.push({
+					id: "midi-out-none",
+					title: "Play through this computer again",
+					hint: "Back to the built-in sounds",
+					section: "Input",
+					keywords: "midi output local internal builtin route stop through",
+					run: () => midi.setOutput(null),
+				});
+			}
 			list.push({
 				id: "midi-click",
 				title: midi.click ? "Record without a click" : "Record to a click",

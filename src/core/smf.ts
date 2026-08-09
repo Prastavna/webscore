@@ -21,7 +21,13 @@
 
 import { type Grid, decompose, eventsFromPerformance } from "./arrange";
 import type { DrumHit } from "./drums";
-import { INSTRUMENTS, drumForDeviceNote, getInstrument } from "./instruments";
+import {
+	GM_DRUM_CHANNEL,
+	INSTRUMENTS,
+	drumForDeviceNote,
+	getInstrument,
+	gmChannels,
+} from "./instruments";
 import {
 	DURATION_TICKS,
 	PPQ,
@@ -35,9 +41,6 @@ import {
 	totalTicks,
 } from "./model";
 import type { RawNote } from "./transcribe";
-
-/** GM reserves channel 10 (9, counting from zero) for percussion. */
-const DRUM_CHANNEL = 9;
 
 /** The model has no dynamics, so every note is written at one sensible level. */
 const DEFAULT_VELOCITY = 80;
@@ -192,18 +195,10 @@ export function exportMidi(score: Score): Uint8Array<ArrayBuffer> {
 		...conductorTrack(score),
 	];
 
-	let next = 0;
-	for (const part of score.parts) {
-		const drums = getInstrument(part.instrumentId).playback === "drums";
-		let channel: number;
-		if (drums) {
-			channel = DRUM_CHANNEL;
-		} else {
-			if (next === DRUM_CHANNEL) next++;
-			channel = Math.min(15, next++);
-		}
-		bytes.push(...partTrack(part, channel));
-	}
+	const channels = gmChannels(score.parts.map((p) => p.instrumentId));
+	score.parts.forEach((part, index) => {
+		bytes.push(...partTrack(part, channels[index]));
+	});
 	return new Uint8Array(bytes);
 }
 
@@ -460,7 +455,7 @@ function padToTrackEnd(
 
 /** The instrument a channel's program number is closest to. */
 function instrumentFor(channel: number, program: number | undefined): string {
-	if (channel === DRUM_CHANNEL) return "drums";
+	if (channel === GM_DRUM_CHANNEL) return "drums";
 	if (program === undefined) return "piano";
 	// Programs are written from zero and the table counts from one.
 	const gm = program + 1;

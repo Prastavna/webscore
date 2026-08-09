@@ -167,20 +167,41 @@ class MidiPorts {
 	}
 
 	/**
-	 * Send raw bytes to an output port.
+	 * Send raw bytes to an output port, optionally at a future moment.
+	 *
+	 * `time` is on `performance.now()`'s clock, and the browser holds the
+	 * message until then. That is what makes playing a score out over MIDI
+	 * viable at all: the notes of a phrase can be handed over early and still
+	 * arrive in time, rather than depending on a timer firing punctually.
 	 *
 	 * Silently does nothing when the port has gone away, which is the common
 	 * case rather than an error: someone unplugs a module mid-phrase and the
 	 * notes still in flight have nowhere to go.
 	 */
-	send(deviceId: string, bytes: number[]) {
+	send(deviceId: string, bytes: number[], time?: number) {
 		const port = this.access?.outputs.get(deviceId);
 		if (!port || port.state !== "connected") return;
 		try {
-			port.send(bytes);
+			port.send(bytes, time);
 		} catch {
 			// A port can close between the check and the send.
 		}
+	}
+
+	/**
+	 * Drop whatever is queued for a port but not yet sent.
+	 *
+	 * Stopping playback has to un-schedule the rest of the piece, or the module
+	 * keeps playing a score the app has already stopped. Not every browser
+	 * implements it, so a caller must still send its own all-notes-off.
+	 */
+	clear(deviceId: string) {
+		// `clear()` is in the Web MIDI spec but not in this TypeScript DOM lib,
+		// and not in every browser either, hence both the cast and the guard.
+		const port = this.access?.outputs.get(deviceId) as
+			| (MIDIOutput & { clear?: () => void })
+			| undefined;
+		port?.clear?.();
 	}
 
 	/** Subscribe to note-on/note-off. Returns the unsubscribe. */
