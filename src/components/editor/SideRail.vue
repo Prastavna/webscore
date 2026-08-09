@@ -607,19 +607,36 @@ function onTimeSigChange(e: Event) {
 								</option>
 							</select>
 							<span
-								v-if="midi.outputId"
-								class="mt-1 block text-[10.5px] leading-snug text-ink-3"
-							>
-								Both the score and the notes you play go here. The built-in
-								sounds stay quiet.
-							</span>
-							<span
-								v-else-if="midi.connectedOutputs.length === 0"
+								v-if="!midi.outputId && midi.connectedOutputs.length === 0"
 								class="mt-1 block text-[10.5px] leading-snug text-ink-3"
 							>
 								No MIDI output is plugged in.
 							</span>
 						</label>
+
+						<!-- Outside the label above: a button inside one would also
+						     activate the select it labels. -->
+						<div v-if="midi.outputId">
+							<button
+								class="chip w-full justify-center"
+								:aria-pressed="midi.alsoLocal"
+								@click="midi.toggleAlsoLocal()"
+							>
+								<component
+									:is="midi.alsoLocal ? Volume2 : VolumeX"
+									class="h-3 w-3"
+								/>
+								{{ midi.alsoLocal ? "Sounding here too" : "Module only" }}
+							</button>
+							<span class="mt-1 block text-[10.5px] leading-snug text-ink-3">
+								Both the score and the notes you play go to the module.
+								{{
+									midi.alsoLocal
+										? "The built-in sounds play along with it."
+										: "The built-in sounds stay quiet."
+								}}
+							</span>
+						</div>
 
 						<div>
 							<span class="field-label">Pedal or knob</span>

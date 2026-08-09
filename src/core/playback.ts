@@ -498,6 +498,16 @@ export class Player {
 	private midiOut: MidiOut | null = null;
 
 	/**
+	 * Whether the built-in synth plays as well while a destination is set.
+	 *
+	 * Off by default, because two copies of a note a few milliseconds apart is
+	 * usually a fault rather than a feature. On, for the rigs where it is the
+	 * point: checking a module against the reference sound, or filling out a
+	 * part the hardware has no voice for.
+	 */
+	private localWithMidi = false;
+
+	/**
 	 * Route playback to a MIDI destination, or back to the built-in synth.
 	 *
 	 * Switching away from a destination silences it first: its notes were
@@ -507,6 +517,10 @@ export class Player {
 	setMidiOut(out: MidiOut | null) {
 		if (this.midiOut && this.midiOut !== out) this.midiOut.panic();
 		this.midiOut = out;
+	}
+
+	setLocalSound(on: boolean) {
+		this.localWithMidi = on;
 	}
 
 	/**
@@ -580,9 +594,11 @@ export class Player {
 			endTick = Math.max(endTick, remainingSec * tps);
 		}
 
-		// A destination captured for this playback, so changing the route mid-piece
-		// cannot leave half the notes going to a port nothing will turn off.
+		// Both captured for this playback, so changing the route or the local
+		// setting mid-piece cannot leave half the notes going somewhere nothing
+		// will turn off, or half a phrase doubled and half not.
 		const out = this.midiOut;
+		const alsoLocal = !out || this.localWithMidi;
 		if (out) {
 			const startedAt = this.toPerformanceTime(t0);
 			for (const voice of voices) {
@@ -620,7 +636,8 @@ export class Player {
 						note.midi,
 						anchor + (startSec + gate) * 1000,
 					);
-				} else {
+				}
+				if (alsoLocal) {
 					this.scheduleNote(note.kind, note.midi, t0 + startSec, seconds);
 				}
 			}

@@ -209,6 +209,18 @@ export function useCommands(): ComputedRef<Command[]> {
 			}
 			if (midi.outputId) {
 				list.push({
+					id: "midi-out-also-local",
+					title: midi.alsoLocal
+						? "Let only the MIDI output sound"
+						: "Hear the built-in sounds alongside the MIDI output",
+					hint: midi.alsoLocal
+						? "Stops the built-in sounds doubling the module"
+						: "Plays both at once, a few milliseconds apart",
+					section: "Input",
+					keywords: "midi output local both double alongside monitor sound",
+					run: () => midi.toggleAlsoLocal(),
+				});
+				list.push({
 					id: "midi-out-none",
 					title: "Play through this computer again",
 					hint: "Back to the built-in sounds",

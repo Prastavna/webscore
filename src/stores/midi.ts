@@ -110,6 +110,8 @@ interface MidiState {
 	outputs: MidiDevice[];
 	/** Where incoming notes are echoed, or null to keep them in the browser. */
 	outputId: string | null;
+	/** Whether the built-in sounds play as well while an output is chosen. */
+	alsoLocal: boolean;
 	/**
 	 * Which inputs are listened to, by port id. Absent means yes: a device
 	 * plugged in later should play, not be silently ignored.
@@ -182,6 +184,7 @@ export const useMidiStore = defineStore("midi", {
 		devices: [],
 		outputs: [],
 		outputId: null,
+		alsoLocal: false,
 		deviceEnabled: {},
 		channelFilter: 0,
 		ccBindings: {},
@@ -449,8 +452,9 @@ export const useMidiStore = defineStore("midi", {
 		 */
 		sound(midi: number, velocity: number) {
 			// Routed to a module, the note is already on its way there; sounding it
-			// here as well would double it, a few milliseconds out of phase.
-			if (this.outputId) return;
+			// here as well doubles it a few milliseconds out of phase, which is
+			// wanted only when it is asked for.
+			if (this.outputId && !this.alsoLocal) return;
 			const part = useScoreStore().currentPart;
 			const instr = getInstrument(part?.instrumentId ?? "");
 			if (instr.playback === "drums") {
@@ -512,11 +516,23 @@ export const useMidiStore = defineStore("midi", {
 			}
 			this.outputId = deviceId;
 			player.setMidiOut(deviceId ? outputFor(deviceId) : null);
+			player.setLocalSound(this.alsoLocal);
 			const name = this.outputs.find((d) => d.id === deviceId)?.name;
 			useUiStore().announce(
 				name
 					? `The score and your playing go to ${name}.`
 					: "Playing through this computer.",
+			);
+		},
+
+		/** Hear the built-in sounds alongside the module rather than instead of it. */
+		toggleAlsoLocal() {
+			this.alsoLocal = !this.alsoLocal;
+			player.setLocalSound(this.alsoLocal);
+			useUiStore().announce(
+				this.alsoLocal
+					? "The built-in sounds play alongside the MIDI output."
+					: "Only the MIDI output sounds.",
 			);
 		},
 
