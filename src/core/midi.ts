@@ -1,9 +1,14 @@
-// Web MIDI input, kept behind one small surface.
+// Web MIDI ports, kept behind one small surface.
 //
 // This layer only knows about hardware: which ports exist, whether they are
-// still plugged in, and what bytes arrive on them. It deliberately says nothing
-// about the score, so note entry can be built on top of `onNote` later without
-// this file learning about parts, durations or the cursor.
+// still plugged in, what bytes arrive on them, and what can be sent back. It
+// deliberately says nothing about the score, so note entry, recording and
+// routing all sit on top of `onNote` without this file learning about parts,
+// durations or the cursor.
+//
+// It also decides nothing about which traffic counts. Filtering by device and
+// channel is a preference — two people with the same rig want it set
+// differently — so ports report everything and the store decides what to keep.
 //
 // Two things make the browser API awkward enough to wrap. Access is asynchronous
 // and permission-gated, so every caller would otherwise repeat the same
@@ -29,6 +34,12 @@ export interface MidiDevice {
 	manufacturer: string;
 	/** False once the port is unplugged; the entry lingers so it can be shown. */
 	connected: boolean;
+}
+
+/** Both directions, as one snapshot, since a state change can alter either. */
+export interface MidiPortList {
+	inputs: MidiDevice[];
+	outputs: MidiDevice[];
 }
 
 /**
@@ -75,11 +86,11 @@ const NOTE_OFF = 0x80;
 const NOTE_ON = 0x90;
 const CONTROL_CHANGE = 0xb0;
 
-class MidiInput {
+class MidiPorts {
 	private access: MIDIAccess | null = null;
 	private noteHandlers = new Set<(note: MidiNote) => void>();
 	private controlHandlers = new Set<(control: MidiControl) => void>();
-	private deviceHandlers = new Set<(devices: MidiDevice[]) => void>();
+	private deviceHandlers = new Set<(ports: MidiPortList) => void>();
 	/** Ports we have already attached a listener to, so replugs don't double up. */
 	private bound = new Set<string>();
 
@@ -133,17 +144,43 @@ class MidiInput {
 		}
 	}
 
+	private static describe(port: MIDIPort): MidiDevice {
+		return {
+			id: port.id,
+			name: port.name || "Unnamed MIDI device",
+			manufacturer: port.manufacturer || "",
+			connected: port.state === "connected",
+		};
+	}
+
 	devices(): MidiDevice[] {
 		const list: MidiDevice[] = [];
-		this.access?.inputs.forEach((port) => {
-			list.push({
-				id: port.id,
-				name: port.name || "Unnamed MIDI device",
-				manufacturer: port.manufacturer || "",
-				connected: port.state === "connected",
-			});
-		});
+		this.access?.inputs.forEach((port) => list.push(MidiPorts.describe(port)));
 		return list;
+	}
+
+	/** Ports that can be played *to*: a sound module, a synth, another app. */
+	outputs(): MidiDevice[] {
+		const list: MidiDevice[] = [];
+		this.access?.outputs.forEach((port) => list.push(MidiPorts.describe(port)));
+		return list;
+	}
+
+	/**
+	 * Send raw bytes to an output port.
+	 *
+	 * Silently does nothing when the port has gone away, which is the common
+	 * case rather than an error: someone unplugs a module mid-phrase and the
+	 * notes still in flight have nowhere to go.
+	 */
+	send(deviceId: string, bytes: number[]) {
+		const port = this.access?.outputs.get(deviceId);
+		if (!port || port.state !== "connected") return;
+		try {
+			port.send(bytes);
+		} catch {
+			// A port can close between the check and the send.
+		}
 	}
 
 	/** Subscribe to note-on/note-off. Returns the unsubscribe. */
@@ -158,8 +195,8 @@ class MidiInput {
 		return () => this.controlHandlers.delete(handler);
 	}
 
-	/** Subscribe to the device list, which changes on every plug and unplug. */
-	onDevices(handler: (devices: MidiDevice[]) => void): () => void {
+	/** Subscribe to the port lists, which change on every plug and unplug. */
+	onDevices(handler: (ports: MidiPortList) => void): () => void {
 		this.deviceHandlers.add(handler);
 		return () => this.deviceHandlers.delete(handler);
 	}
@@ -216,9 +253,12 @@ class MidiInput {
 	}
 
 	private emitDevices() {
-		const devices = this.devices();
-		for (const handler of this.deviceHandlers) handler(devices);
+		const ports: MidiPortList = {
+			inputs: this.devices(),
+			outputs: this.outputs(),
+		};
+		for (const handler of this.deviceHandlers) handler(ports);
 	}
 }
 
-export const midiIn = new MidiInput();
+export const midiPorts = new MidiPorts();

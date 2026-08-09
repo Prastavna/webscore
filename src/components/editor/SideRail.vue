@@ -23,7 +23,7 @@ import { nameChord } from "@/core/chords";
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import type { Duration } from "@/core/model";
 import { KEY_SIGNATURES, midiToName } from "@/core/pitch";
-import { useMidiStore } from "@/stores/midi";
+import { CC_ACTIONS, type CcAction, useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -53,6 +53,22 @@ const octaveLabel = computed(() =>
 );
 
 const addInstrumentId = ref("guitar");
+
+/** The action the next "Learn" will attach to whatever pedal is pressed. */
+const learnAction = ref<CcAction>("record");
+
+/** Controllers that already do something, for the chips under the picker. */
+const bindings = computed(() =>
+	Object.entries(midi.ccBindings).map(([controller, action]) => ({
+		controller: Number(controller),
+		label: CC_ACTIONS.find((a) => a.id === action)?.label ?? action,
+	})),
+);
+
+/** A device with no explicit setting is listened to. */
+function listening(deviceId: string): boolean {
+	return midi.deviceEnabled[deviceId] !== false;
+}
 
 const timeSigLabel = computed(
 	() => `${store.score.timeSig.beats}/${store.score.timeSig.beatValue}`,
@@ -363,23 +379,36 @@ function onTimeSigChange(e: Event) {
 					Nothing plugged in yet. Connect a keyboard and it appears here.
 				</p>
 				<ul v-else class="space-y-0.5">
-					<li
-						v-for="device in midi.connectedDevices"
-						:key="device.id"
-						class="flex items-center gap-2 rounded-[3px] border border-rule-2 bg-paper px-2 py-1"
-					>
-						<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-saffron" />
-						<span class="min-w-0 flex-1">
-							<span class="block truncate text-[12.5px] font-medium">
-								{{ device.name }}
-							</span>
+					<li v-for="device in midi.connectedDevices" :key="device.id">
+						<button
+							class="flex w-full items-center gap-2 rounded-[3px] border border-rule-2 bg-paper px-2 py-1 text-left"
+							:aria-pressed="listening(device.id)"
+							:title="
+								listening(device.id)
+									? 'Listening — click to mute this device'
+									: 'Muted — click to listen to this device'
+							"
+							@click="midi.toggleDevice(device.id)"
+						>
 							<span
-								v-if="device.manufacturer"
-								class="block truncate text-[10.5px] text-ink-3"
-							>
-								{{ device.manufacturer }}
+								class="h-1.5 w-1.5 shrink-0 rounded-full"
+								:class="listening(device.id) ? 'bg-saffron' : 'bg-rule-2'"
+							/>
+							<span class="min-w-0 flex-1">
+								<span
+									class="block truncate text-[12.5px] font-medium"
+									:class="listening(device.id) ? '' : 'text-ink-3 line-through'"
+								>
+									{{ device.name }}
+								</span>
+								<span
+									v-if="device.manufacturer"
+									class="block truncate text-[10.5px] text-ink-3"
+								>
+									{{ device.manufacturer }}
+								</span>
 							</span>
-						</span>
+						</button>
 					</li>
 				</ul>
 
@@ -530,6 +559,94 @@ function onTimeSigChange(e: Event) {
 						</span>
 					</span>
 				</label>
+
+				<details class="mt-1.5">
+					<summary
+						class="cursor-pointer list-none text-[11.5px] text-ink-3 select-none hover:text-ink-2"
+					>
+						Routing &amp; control
+					</summary>
+
+					<div class="mt-1.5 space-y-1.5">
+						<label class="block">
+							<span class="field-label">Listen on channel</span>
+							<select
+								:value="midi.channelFilter"
+								class="field w-full"
+								@change="
+									midi.setChannelFilter(
+										Number(($event.target as HTMLSelectElement).value),
+									)
+								"
+							>
+								<option :value="0">Every channel</option>
+								<option v-for="n in 16" :key="n" :value="n">
+									Channel {{ n }}
+								</option>
+							</select>
+						</label>
+
+						<label class="block">
+							<span class="field-label">Play through</span>
+							<select
+								:value="midi.outputId ?? ''"
+								class="field w-full"
+								@change="
+									midi.setOutput(
+										($event.target as HTMLSelectElement).value || null,
+									)
+								"
+							>
+								<option value="">This computer only</option>
+								<option
+									v-for="device in midi.connectedOutputs"
+									:key="device.id"
+									:value="device.id"
+								>
+									{{ device.name }}
+								</option>
+							</select>
+						</label>
+
+						<div>
+							<span class="field-label">Pedal or knob</span>
+							<div class="flex items-center gap-1.5">
+								<select
+									v-model="learnAction"
+									class="field min-w-0 flex-1"
+									aria-label="What the pedal or knob should do"
+								>
+									<option
+										v-for="action in CC_ACTIONS"
+										:key="action.id"
+										:value="action.id"
+									>
+										{{ action.label }}
+									</option>
+								</select>
+								<button
+									class="btn shrink-0"
+									:class="midi.learning ? 'btn-ink' : ''"
+									@click="midi.learn(midi.learning ? null : learnAction)"
+								>
+									{{ midi.learning ? "Press it…" : "Learn" }}
+								</button>
+							</div>
+							<ul v-if="bindings.length" class="mt-1 flex flex-wrap gap-1">
+								<li v-for="binding in bindings" :key="binding.controller">
+									<button
+										class="chip"
+										:title="`Stop CC ${binding.controller} doing this`"
+										@click="midi.unbind(binding.controller)"
+									>
+										CC{{ binding.controller }} · {{ binding.label }}
+										<X class="h-3 w-3" />
+									</button>
+								</li>
+							</ul>
+						</div>
+					</div>
+				</details>
 
 				<button
 					class="btn mt-1.5 w-full"

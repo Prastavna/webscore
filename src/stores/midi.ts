@@ -10,7 +10,7 @@ import { defineStore } from "pinia";
 import { type Grid, eventsFromPerformance } from "@/core/arrange";
 import type { DrumHit } from "@/core/drums";
 import { drumForDeviceNote, getInstrument } from "@/core/instruments";
-import { type MidiDevice, type MidiStatus, midiIn } from "@/core/midi";
+import { type MidiDevice, type MidiStatus, midiPorts } from "@/core/midi";
 import { midiToName } from "@/core/pitch";
 import { player } from "@/core/playback";
 import type { RawNote } from "@/core/transcribe";
@@ -27,6 +27,34 @@ import { useUiStore } from "./ui";
  * flam still reads as two.
  */
 const CHORD_WINDOW_MS = 45;
+
+/**
+ * What a footswitch or knob can be made to do.
+ *
+ * Deliberately small: these are the things worth reaching for without taking a
+ * hand off the keys. Anything you can do while not playing belongs in the
+ * command palette, where it is discoverable, rather than on a pedal nobody
+ * else's rig has.
+ */
+export type CcAction =
+	| "record"
+	| "step-entry"
+	| "monitor"
+	| "click"
+	| "octave-up"
+	| "octave-down";
+
+export const CC_ACTIONS: { id: CcAction; label: string }[] = [
+	{ id: "record", label: "Start / stop recording" },
+	{ id: "step-entry", label: "Write hits on / off" },
+	{ id: "monitor", label: "Sound on / off" },
+	{ id: "click", label: "Click on / off" },
+	{ id: "octave-up", label: "Octave up" },
+	{ id: "octave-down", label: "Octave down" },
+];
+
+/** The sustain pedal, which keeps its meaning unless deliberately rebound. */
+const SUSTAIN_CC = 64;
 
 /** Keep a transposed note inside the range MIDI can express. */
 function clampMidi(midi: number): number {
@@ -48,6 +76,21 @@ interface HeldNote {
 interface MidiState {
 	status: MidiStatus;
 	devices: MidiDevice[];
+	/** Ports that can be played to, for the thru below. */
+	outputs: MidiDevice[];
+	/** Where incoming notes are echoed, or null to keep them in the browser. */
+	outputId: string | null;
+	/**
+	 * Which inputs are listened to, by port id. Absent means yes: a device
+	 * plugged in later should play, not be silently ignored.
+	 */
+	deviceEnabled: Record<string, boolean>;
+	/** Only this channel is accepted. Zero means all sixteen. */
+	channelFilter: number;
+	/** Controller number to the action it fires. */
+	ccBindings: Record<number, CcAction>;
+	/** The action waiting to be attached to the next controller touched. */
+	learning: CcAction | null;
 	/** Last note-on, as "C4 · Keystation 49", or "" before anything is played. */
 	lastNote: string;
 	/** MIDI numbers currently held, so the panel can show a chord as it is held. */
@@ -105,8 +148,14 @@ interface MidiState {
 
 export const useMidiStore = defineStore("midi", {
 	state: (): MidiState => ({
-		status: midiIn.supported ? "idle" : "unsupported",
+		status: midiPorts.supported ? "idle" : "unsupported",
 		devices: [],
+		outputs: [],
+		outputId: null,
+		deviceEnabled: {},
+		channelFilter: 0,
+		ccBindings: {},
+		learning: null,
 		lastNote: "",
 		held: [],
 		stepEntry: true,
@@ -135,6 +184,12 @@ export const useMidiStore = defineStore("midi", {
 		/** Notes captured so far, for the counter on the record button. */
 		takeCount: (state) =>
 			state.takeNotes.length + state.takeDrums.length + state.takeHeld.length,
+		connectedOutputs: (state) => state.outputs.filter((d) => d.connected),
+		/** Inputs currently being listened to, which is not all that are plugged in. */
+		activeDevices: (state) =>
+			state.devices.filter(
+				(d) => d.connected && state.deviceEnabled[d.id] !== false,
+			),
 		/** Held notes as they will be written, which is what the rail names. */
 		heldPitches: (state) =>
 			state.held.map((m) => clampMidi(m + state.octaveShift * 12)),
@@ -158,10 +213,11 @@ export const useMidiStore = defineStore("midi", {
 			// an AudioContext. Take it, or the first monitored note is silence.
 			player.unlock();
 			this.wire();
-			this.status = await midiIn.connect();
+			this.status = await midiPorts.connect();
 
 			if (this.status === "ready") {
-				this.devices = midiIn.devices();
+				this.devices = midiPorts.devices();
+				this.outputs = midiPorts.outputs();
 				const count = this.connectedDevices.length;
 				ui.announce(
 					count === 0
@@ -178,7 +234,7 @@ export const useMidiStore = defineStore("midi", {
 		/** Reconnect silently when the browser already remembers a yes. */
 		async restore() {
 			if (this.status !== "idle") return;
-			if (await midiIn.alreadyPermitted()) await this.connect();
+			if (await midiPorts.alreadyPermitted()) await this.connect();
 		},
 
 		/**
@@ -371,12 +427,110 @@ export const useMidiStore = defineStore("midi", {
 				if (drum) player.preview("drums", drum.gmMidi, velocity);
 				return;
 			}
-			player.preview(instr.playback, this.transposed(midi), velocity);
+			player.preview(instr.playback, this.writtenMidi(midi), velocity);
 		},
 
 		/** A device note as it will be written. Drum pads never come through here. */
 		transposed(midi: number): number {
 			return clampMidi(midi + this.octaveShift * 12);
+		},
+
+		/**
+		 * Whether a message from this device on this channel should be listened to.
+		 *
+		 * Two instruments on one computer is the case that needs this: a keyboard
+		 * and a kit both send note-ons, and without a filter the kit's pads land
+		 * in whichever part the cursor happens to be in.
+		 */
+		accepts(deviceId: string, channel: number): boolean {
+			if (this.deviceEnabled[deviceId] === false) return false;
+			return this.channelFilter === 0 || this.channelFilter === channel;
+		},
+
+		toggleDevice(deviceId: string) {
+			const on = this.deviceEnabled[deviceId] !== false;
+			this.deviceEnabled[deviceId] = !on;
+			const name =
+				this.devices.find((d) => d.id === deviceId)?.name ?? "That device";
+			useUiStore().announce(on ? `${name} muted.` : `${name} listening.`);
+		},
+
+		setChannelFilter(channel: number) {
+			this.channelFilter = Math.min(16, Math.max(0, Math.round(channel)));
+			useUiStore().announce(
+				this.channelFilter === 0
+					? "Listening on every MIDI channel."
+					: `Listening on MIDI channel ${this.channelFilter} only.`,
+			);
+		},
+
+		/** Route incoming notes to a sound module as well as into the score. */
+		setOutput(deviceId: string | null) {
+			// Whatever the old port was holding down is not ours to leave ringing.
+			if (this.outputId && this.outputId !== deviceId) {
+				midiPorts.send(this.outputId, [0xb0, 123, 0]);
+			}
+			this.outputId = deviceId;
+			const name = this.outputs.find((d) => d.id === deviceId)?.name;
+			useUiStore().announce(
+				name
+					? `Playing through ${name}.`
+					: "Not playing through a MIDI output.",
+			);
+		},
+
+		/** Pass one note on to the chosen output, if there is one. */
+		echo(on: boolean, midi: number, velocity: number, channel: number) {
+			if (!this.outputId) return;
+			midiPorts.send(this.outputId, [
+				(on ? 0x90 : 0x80) | ((channel - 1) & 0x0f),
+				midi & 0x7f,
+				velocity & 0x7f,
+			]);
+		},
+
+		/**
+		 * The number a device note is written and sounded as.
+		 *
+		 * A drum pad keeps its own number, since that number names a voice rather
+		 * than a register; everything else takes the octave shift.
+		 */
+		writtenMidi(midi: number): number {
+			const part = useScoreStore().currentPart;
+			if (getInstrument(part?.instrumentId ?? "").playback === "drums") {
+				return midi;
+			}
+			return this.transposed(midi);
+		},
+
+		/** Arm the next controller touched to fire `action`. */
+		learn(action: CcAction | null) {
+			this.learning = action;
+			if (action) {
+				useUiStore().announce(
+					"Press the pedal or move the knob you want to use.",
+				);
+			}
+		},
+
+		bind(controller: number, action: CcAction) {
+			this.ccBindings[controller] = action;
+			this.learning = null;
+			const label = CC_ACTIONS.find((a) => a.id === action)?.label ?? action;
+			useUiStore().announce(`Controller ${controller} now does: ${label}.`);
+		},
+
+		unbind(controller: number) {
+			delete this.ccBindings[controller];
+		},
+
+		runCcAction(action: CcAction) {
+			if (action === "record") this.toggleRecording();
+			else if (action === "step-entry") this.toggleStepEntry();
+			else if (action === "monitor") this.toggleMonitor();
+			else if (action === "click") this.toggleClick();
+			else if (action === "octave-up") this.shiftOctave(1);
+			else this.shiftOctave(-1);
 		},
 
 		toggleMonitor() {
@@ -414,9 +568,14 @@ export const useMidiStore = defineStore("midi", {
 		disconnect() {
 			// Write out whatever was played before the ports go away.
 			if (this.recording) this.stopRecording();
-			midiIn.disconnect();
-			this.status = midiIn.supported ? "idle" : "unsupported";
+			// Anything the module is still holding is ours to release.
+			if (this.outputId) midiPorts.send(this.outputId, [0xb0, 123, 0]);
+			midiPorts.disconnect();
+			this.status = midiPorts.supported ? "idle" : "unsupported";
 			this.devices = [];
+			this.outputs = [];
+			this.outputId = null;
+			this.learning = null;
 			this.held = [];
 			this.lastNote = "";
 			useUiStore().announce("MIDI input is off.");
@@ -469,12 +628,21 @@ export const useMidiStore = defineStore("midi", {
 			if (this.wired) return;
 			this.wired = true;
 
-			midiIn.onDevices((devices) => {
+			midiPorts.onDevices((ports) => {
 				const ui = useUiStore();
 				const before = new Set(
 					this.devices.filter((d) => d.connected).map((d) => d.id),
 				);
+				const devices = ports.inputs;
 				this.devices = devices;
+				this.outputs = ports.outputs;
+				// An output that has been unplugged is no longer a route.
+				if (
+					this.outputId &&
+					!ports.outputs.some((d) => d.id === this.outputId && d.connected)
+				) {
+					this.outputId = null;
+				}
 				for (const device of devices) {
 					if (device.connected && !before.has(device.id)) {
 						ui.announce(`${device.name} connected.`);
@@ -488,11 +656,28 @@ export const useMidiStore = defineStore("midi", {
 				}
 			});
 
-			midiIn.onControl((control) => {
+			midiPorts.onControl((control) => {
+				if (!this.accepts(control.deviceId, control.channel)) return;
+
+				// Learning binds on a press, not a release, so letting go of the
+				// pedal you just assigned does not immediately fire it.
+				if (this.learning && control.value >= 64) {
+					this.bind(control.controller, this.learning);
+					return;
+				}
+
+				const bound = this.ccBindings[control.controller];
+				if (bound) {
+					// Fire on the press only; a footswitch sends both edges and a
+					// toggle bound to both would come back to where it started.
+					if (control.value >= 64) this.runCcAction(bound);
+					return;
+				}
+
 				// 64 is the sustain pedal everywhere, and a switch pedal reports its
 				// two positions as 0 and 127; the halfway point is the convention
 				// for the continuous ones.
-				if (control.controller === 64) {
+				if (control.controller === SUSTAIN_CC) {
 					this.setSustain(control.value >= 64, control.time);
 					return;
 				}
@@ -503,7 +688,18 @@ export const useMidiStore = defineStore("midi", {
 				}
 			});
 
-			midiIn.onNote((note) => {
+			midiPorts.onNote((note) => {
+				if (!this.accepts(note.deviceId, note.channel)) return;
+				// The thru carries the note as it will be written, so an external
+				// module agrees with the app's own monitoring rather than sounding
+				// an octave away from it.
+				this.echo(
+					note.on,
+					this.writtenMidi(note.midi),
+					note.velocity,
+					note.channel,
+				);
+
 				if (!note.on) {
 					this.held = this.held.filter((m) => m !== note.midi);
 					if (!this.recording || this.countingIn) return;
