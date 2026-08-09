@@ -359,8 +359,13 @@ export const useScoreStore = defineStore("score", {
 		 * A pad with no place on the staff is dropped, not approximated: a kit
 		 * sends cowbells and zone edges the nine drum voices cannot show, and
 		 * writing a wrong voice is worse than writing nothing.
+		 *
+		 * `transpose` shifts the written pitch for a controller that cannot reach
+		 * the register being written. It applies to the pitched branch only — a
+		 * drum pad's number identifies a voice rather than a register, so moving
+		 * it lands on a different drum.
 		 */
-		inputMidiNote(midi: number, chord = false) {
+		inputMidiNote(midi: number, chord = false, transpose = 0) {
 			const part = this.currentPart;
 			if (!part) return;
 			const instr = getInstrument(part.instrumentId);
@@ -369,9 +374,10 @@ export const useScoreStore = defineStore("score", {
 				if (drum) this.inputDrum(drum.key, chord);
 				return;
 			}
-			const note: NotePitch = { midi };
+			const sounding = Math.min(127, Math.max(0, midi + transpose));
+			const note: NotePitch = { midi: sounding };
 			if (instr.strings) {
-				const pos = findStringFret(midi, instr.strings);
+				const pos = findStringFret(sounding, instr.strings);
 				if (pos) {
 					note.string = pos.string;
 					note.fret = pos.fret;

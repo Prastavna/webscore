@@ -3,12 +3,22 @@
 // what the score is in, and what the next note will be. Everything transient
 // or occasional lives on the keyboard and in the command palette instead, which
 // is what keeps this to three short sections.
-import { Circle, Piano, Plus, Trash2, X } from "lucide-vue-next";
+import {
+	Circle,
+	Minus,
+	Piano,
+	Plus,
+	Trash2,
+	Volume2,
+	VolumeX,
+	X,
+} from "lucide-vue-next";
 import { computed, ref } from "vue";
 
 import { DURATION_NAMES, TIME_SIGS } from "@/composables/useCommands";
 import { useScoreActions } from "@/composables/useScoreActions";
 import type { Grid } from "@/core/arrange";
+import { nameChord } from "@/core/chords";
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import type { Duration } from "@/core/model";
 import { KEY_SIGNATURES, midiToName } from "@/core/pitch";
@@ -23,10 +33,22 @@ const actions = useScoreActions();
 
 /** Notes under the fingers right now, named the way the status bar names them. */
 const heldNames = computed(() =>
-	[...midi.held]
+	[...midi.heldPitches]
 		.sort((a, b) => a - b)
 		.map(midiToName)
 		.join(" "),
+);
+
+/** The harmony those notes spell, when they spell one. */
+const chordName = computed(() =>
+	nameChord(midi.heldPitches, store.score.keyFifths),
+);
+
+/** "+1 oct" and the like; blank at pitch, where there is nothing to say. */
+const octaveLabel = computed(() =>
+	midi.octaveShift === 0
+		? "at pitch"
+		: `${midi.octaveShift > 0 ? "+" : "−"}${Math.abs(midi.octaveShift)} oct`,
 );
 
 const addInstrumentId = ref("guitar");
@@ -365,7 +387,54 @@ function onTimeSigChange(e: Event) {
 					<span class="numeral min-w-0 flex-1 truncate font-medium">
 						{{ heldNames || midi.lastNote || "—" }}
 					</span>
+					<span
+						v-if="chordName"
+						class="shrink-0 rounded-[3px] bg-plate px-1 py-px text-[10.5px] font-medium text-ink-2"
+					>
+						{{ chordName }}
+					</span>
 				</p>
+
+				<div class="mt-1.5 flex items-center gap-1.5">
+					<button
+						class="chip flex-1 justify-center"
+						:aria-pressed="midi.monitor"
+						:title="
+							midi.monitor
+								? 'Notes you play are sounded by the app'
+								: 'Notes you play are silent'
+						"
+						@click="midi.toggleMonitor()"
+					>
+						<component :is="midi.monitor ? Volume2 : VolumeX" class="h-3 w-3" />
+						{{ midi.monitor ? "Sounding" : "Silent" }}
+					</button>
+
+					<div class="flex items-center gap-1">
+						<button
+							class="btn btn-icon"
+							:disabled="midi.octaveShift <= -3"
+							aria-label="Write an octave lower"
+							@click="midi.shiftOctave(-1)"
+						>
+							<Minus class="h-3 w-3" />
+						</button>
+						<span
+							class="numeral w-[3.5rem] text-center text-[11px] text-ink-3"
+							aria-live="polite"
+						>
+							{{ octaveLabel }}
+						</span>
+						<button
+							class="btn btn-icon"
+							:disabled="midi.octaveShift >= 3"
+							aria-label="Write an octave higher"
+							@click="midi.shiftOctave(1)"
+						>
+							<Plus class="h-3 w-3" />
+						</button>
+					</div>
+				</div>
 
 				<button
 					class="btn mt-1.5 w-full"

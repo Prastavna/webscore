@@ -112,9 +112,21 @@ export class Player {
 	private sourceNode: AudioBufferSourceNode | null = null;
 	private onVisibility: (() => void) | null = null;
 
+	/** Set only for the length of one `preview` call. See `out`. */
+	private previewDest: AudioNode | null = null;
+
+	/**
+	 * Where the next scheduled node connects.
+	 *
+	 * A preview outranks the per-playback bus so a monitored keypress survives
+	 * stop() — the note under your finger is not part of the score being played.
+	 * Setting a field rather than threading a destination through all five
+	 * schedulers is safe because `preview` sets and clears it inside one
+	 * synchronous call, which no JIT-scheduled note can interleave with.
+	 */
 	private out(): AudioNode {
 		this.ensureCtx();
-		return this.bus ?? (this.master as GainNode);
+		return this.previewDest ?? this.bus ?? (this.master as GainNode);
 	}
 
 	private schedulePluck(midi: number, time: number, seconds: number) {
@@ -258,6 +270,48 @@ export class Player {
 		if (kind === "pluck") this.schedulePluck(midi, time, seconds);
 		else if (kind === "drums") this.scheduleDrum(midi, time);
 		else this.scheduleSynth(midi, time, seconds);
+	}
+
+	/**
+	 * Sound one note immediately, outside any transport playback.
+	 *
+	 * This is what makes a MIDI keyboard audible: the app's own synth stands in
+	 * for the sound a controller without speakers cannot make on its own, using
+	 * the same voice the part will play back with, so what you hear while
+	 * entering notes is what you hear when you press Play.
+	 *
+	 * The note is given a fixed length rather than being held until key release.
+	 * Every voice here already decays on its own — plucks ring off, the synth
+	 * has a release, drums are one-shots — so a held key sounds like the
+	 * instrument rather than like a stuck note, and no release plumbing is
+	 * needed for the common case of playing at speed.
+	 */
+	preview(kind: PlaybackKind, midi: number, velocity = 100, seconds = 0.9) {
+		const ctx = this.ensureCtx();
+		// A suspended context has a frozen clock, so scheduling against it is
+		// silence. Nudge it and drop this note; the gesture that follows will have
+		// woken it for the next one.
+		if (ctx.state !== "running") {
+			void ctx.resume().catch(() => undefined);
+			return;
+		}
+
+		// Velocity curve rather than a straight ratio: a linear map makes soft
+		// playing inaudible long before the keybed thinks it is soft.
+		const level = Math.min(1, Math.max(0.08, (velocity / 127) ** 1.5));
+		const gain = ctx.createGain();
+		gain.gain.value = level;
+		gain.connect(this.master as GainNode);
+
+		this.previewDest = gain;
+		try {
+			this.scheduleNote(kind, midi, ctx.currentTime, seconds);
+		} finally {
+			this.previewDest = null;
+		}
+
+		// Long enough to outlast the longest tail here (a 1.2 s crash).
+		setTimeout(() => gain.disconnect(), (seconds + 2) * 1000);
 	}
 
 	/** Bumped by every play()/stop() so a slow resume cannot schedule late. */

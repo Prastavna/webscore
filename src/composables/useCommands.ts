@@ -196,6 +196,29 @@ export function useCommands(): ComputedRef<Command[]> {
 				keywords: "midi record step entry write notes",
 				run: () => midi.toggleStepEntry(),
 			});
+			list.push({
+				id: "midi-monitor",
+				title: midi.monitor
+					? "Silence MIDI notes as you play them"
+					: "Play MIDI notes as you press them",
+				hint: "Sounds each note with the voice its part plays back with",
+				section: "Input",
+				keywords: "midi monitor sound audible hear thru listen volume",
+				run: () => midi.toggleMonitor(),
+			});
+			for (const delta of [1, -1]) {
+				list.push({
+					id: `midi-octave-${delta > 0 ? "up" : "down"}`,
+					title: `Write MIDI notes an octave ${delta > 0 ? "higher" : "lower"}`,
+					hint:
+						midi.octaveShift === 0
+							? "For a controller too short to reach the register"
+							: `Currently ${midi.octaveShift > 0 ? "+" : ""}${midi.octaveShift} octaves`,
+					section: "Input",
+					keywords: "midi octave transpose shift register range short keyboard",
+					run: () => midi.shiftOctave(delta),
+				});
+			}
 		}
 
 		// ---- Write ----

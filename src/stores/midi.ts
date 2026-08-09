@@ -9,9 +9,10 @@ import { defineStore } from "pinia";
 
 import { type Grid, eventsFromPerformance } from "@/core/arrange";
 import type { DrumHit } from "@/core/drums";
-import { drumForDeviceNote } from "@/core/instruments";
+import { drumForDeviceNote, getInstrument } from "@/core/instruments";
 import { type MidiDevice, type MidiStatus, midiIn } from "@/core/midi";
 import { midiToName } from "@/core/pitch";
+import { player } from "@/core/playback";
 import type { RawNote } from "@/core/transcribe";
 
 import { useScoreStore } from "./score";
@@ -27,12 +28,20 @@ import { useUiStore } from "./ui";
  */
 const CHORD_WINDOW_MS = 45;
 
+/** Keep a transposed note inside the range MIDI can express. */
+function clampMidi(midi: number): number {
+	return Math.min(127, Math.max(0, midi));
+}
+
 /**
  * A note still held when recording stops is written as ending there, rather
  * than being thrown away — a player usually lets the last chord ring.
  */
 interface HeldNote {
+	/** As the device sent it, so a note-off still finds its note-on. */
 	midi: number;
+	/** Transposed, which is what actually gets written. See `octaveShift`. */
+	pitch: number;
 	startSec: number;
 }
 
@@ -45,6 +54,14 @@ interface MidiState {
 	held: number[];
 	/** Whether incoming notes are written into the score or only displayed. */
 	stepEntry: boolean;
+	/** Whether incoming notes are sounded through the app's own synth. */
+	monitor: boolean;
+	/**
+	 * Octaves added to every pitched note, for controllers too short to reach
+	 * the register being written. Drum pads are exempt: a kit's note numbers are
+	 * a lookup table, not a keyboard, and shifting them lands on another voice.
+	 */
+	octaveShift: number;
 	/** When the last note-on was written, for grouping near-simultaneous hits. */
 	lastNoteAt: number;
 	/** True once listeners are attached, so a second connect does not stack them. */
@@ -74,6 +91,8 @@ export const useMidiStore = defineStore("midi", {
 		lastNote: "",
 		held: [],
 		stepEntry: true,
+		monitor: true,
+		octaveShift: 0,
 		lastNoteAt: 0,
 		wired: false,
 		recording: false,
@@ -91,6 +110,9 @@ export const useMidiStore = defineStore("midi", {
 		/** Notes captured so far, for the counter on the record button. */
 		takeCount: (state) =>
 			state.takeNotes.length + state.takeDrums.length + state.takeHeld.length,
+		/** Held notes as they will be written, which is what the rail names. */
+		heldPitches: (state) =>
+			state.held.map((m) => clampMidi(m + state.octaveShift * 12)),
 	},
 
 	actions: {
@@ -107,6 +129,9 @@ export const useMidiStore = defineStore("midi", {
 			if (this.status === "ready") return;
 
 			this.status = "asking";
+			// Connecting is a click, and a click is the only thing that can start
+			// an AudioContext. Take it, or the first monitored note is silence.
+			player.unlock();
 			this.wire();
 			this.status = await midiIn.connect();
 
@@ -157,7 +182,7 @@ export const useMidiStore = defineStore("midi", {
 				this.takeNotes.push({
 					startSec: note.startSec,
 					endSec: Math.max(note.startSec + 0.05, endSec),
-					midi: note.midi,
+					midi: note.pitch,
 					amplitude: 0.8,
 				});
 			}
@@ -202,6 +227,54 @@ export const useMidiStore = defineStore("midi", {
 			return this.takeStart === null ? 0 : (time - this.takeStart) / 1000;
 		},
 
+		/**
+		 * Sound one incoming note through the app's synth.
+		 *
+		 * The voice is the one the part being edited plays back with, so
+		 * monitoring and playback agree — a note entered onto the guitar part
+		 * sounds plucked while you enter it.
+		 */
+		sound(midi: number, velocity: number) {
+			const part = useScoreStore().currentPart;
+			const instr = getInstrument(part?.instrumentId ?? "");
+			if (instr.playback === "drums") {
+				// A pad with no voice on the staff writes nothing, so it makes no
+				// sound either; hearing a hit that will not appear is a lie.
+				const drum = drumForDeviceNote(midi);
+				if (drum) player.preview("drums", drum.gmMidi, velocity);
+				return;
+			}
+			player.preview(instr.playback, this.transposed(midi), velocity);
+		},
+
+		/** A device note as it will be written. Drum pads never come through here. */
+		transposed(midi: number): number {
+			return clampMidi(midi + this.octaveShift * 12);
+		},
+
+		toggleMonitor() {
+			this.monitor = !this.monitor;
+			useUiStore().announce(
+				this.monitor
+					? "MIDI notes are being played through the app."
+					: "MIDI notes are silent.",
+			);
+		},
+
+		/** Move the written register without moving your hands. */
+		shiftOctave(delta: number) {
+			const next = Math.min(3, Math.max(-3, this.octaveShift + delta));
+			if (next === this.octaveShift) return;
+			this.octaveShift = next;
+			useUiStore().announce(
+				next === 0
+					? "MIDI notes are written at pitch."
+					: `MIDI notes are written ${Math.abs(next)} ${
+							Math.abs(next) === 1 ? "octave" : "octaves"
+						} ${next > 0 ? "up" : "down"}.`,
+			);
+		},
+
 		toggleStepEntry() {
 			this.stepEntry = !this.stepEntry;
 			useUiStore().announce(
@@ -234,7 +307,7 @@ export const useMidiStore = defineStore("midi", {
 			if (this.takeStart === null) this.takeStart = time;
 			const at = this.elapsed(time);
 
-			this.takeHeld.push({ midi, startSec: at });
+			this.takeHeld.push({ midi, pitch: this.transposed(midi), startSec: at });
 
 			const drum = drumForDeviceNote(midi);
 			if (drum) {
@@ -257,7 +330,9 @@ export const useMidiStore = defineStore("midi", {
 				// A drum pad's note-off arrives instantly; give it a floor so the
 				// quantizer sees a note rather than a zero-length blip.
 				endSec: Math.max(held.startSec + 0.05, endSec),
-				midi,
+				// The transpose in force when the key went down, not when it came
+				// up, so changing octaves mid-take cannot bend a ringing note.
+				midi: held.pitch,
 				amplitude: 0.8,
 			});
 		},
@@ -299,15 +374,25 @@ export const useMidiStore = defineStore("midi", {
 				const chord =
 					this.held.length > 0 && now - this.lastNoteAt < CHORD_WINDOW_MS;
 
+				// `held` keeps device numbers, not transposed ones, so a note-off
+				// still finds its note-on across a change of octave.
 				if (!this.held.includes(note.midi)) this.held.push(note.midi);
-				this.lastNote = `${midiToName(note.midi)} · ${note.deviceName}`;
+				this.lastNote = `${midiToName(this.transposed(note.midi))} · ${note.deviceName}`;
 				this.lastNoteAt = now;
+
+				if (this.monitor) this.sound(note.midi, note.velocity);
 
 				if (this.recording) {
 					this.captureNote(note.midi, note.velocity, note.time);
 					return;
 				}
-				if (this.stepEntry) useScoreStore().inputMidiNote(note.midi, chord);
+				if (this.stepEntry) {
+					useScoreStore().inputMidiNote(
+						note.midi,
+						chord,
+						this.octaveShift * 12,
+					);
+				}
 			});
 		},
 	},

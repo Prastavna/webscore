@@ -70,6 +70,21 @@ export function midiFromName(name: string): number | null {
 	return midi >= 0 && midi <= 127 ? midi : null;
 }
 
+/**
+ * The letter for a pitch class, spelled the way the key signature spells it.
+ *
+ * Chord symbols read wrong in the other spelling — a piece in E flat calls the
+ * note B flat, never A sharp — so anything naming a pitch without an octave
+ * goes through here rather than assuming sharps.
+ */
+export function pitchClassName(pc: number, keyFifths = 0): string {
+	const names = keyFifths < 0 ? FLAT_NAMES : SHARP_NAMES;
+	const name = names[((pc % 12) + 12) % 12];
+	return (
+		name[0].toUpperCase() + name.slice(1).replace("#", "♯").replace("b", "♭")
+	);
+}
+
 /** Human-readable name like "F#3". */
 export function midiToName(midi: number): string {
 	const name = SHARP_NAMES[((midi % 12) + 12) % 12].toUpperCase();
