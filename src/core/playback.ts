@@ -272,6 +272,122 @@ export class Player {
 		else this.scheduleSynth(midi, time, seconds);
 	}
 
+	/** Gain the click hangs off, so stopping it silences what is already queued. */
+	private clickBus: GainNode | null = null;
+	private clickTimer: number | null = null;
+
+	/** A short blip. Pitched up on the downbeat so bars are countable by ear. */
+	private scheduleClick(time: number, accent: boolean) {
+		const ctx = this.ensureCtx();
+		if (!this.clickBus) {
+			this.clickBus = ctx.createGain();
+			this.clickBus.gain.value = 0.5;
+			this.clickBus.connect(this.master as GainNode);
+		}
+		const osc = ctx.createOscillator();
+		osc.type = "square";
+		osc.frequency.value = accent ? 1600 : 1050;
+		const gain = ctx.createGain();
+		gain.gain.setValueAtTime(accent ? 0.32 : 0.2, time);
+		gain.gain.exponentialRampToValueAtTime(0.001, time + 0.04);
+		osc.connect(gain).connect(this.clickBus);
+		osc.start(time);
+		osc.stop(time + 0.05);
+	}
+
+	/**
+	 * The audio clock and `performance.now()` are unrelated, and MIDI messages
+	 * are stamped on the latter. `getOutputTimestamp` gives one instant read on
+	 * both at once, which is what lets a beat scheduled in audio time be named
+	 * as the moment a player heard it.
+	 */
+	private toPerformanceTime(contextTime: number): number {
+		const ctx = this.ensureCtx();
+		const stamp = ctx.getOutputTimestamp?.();
+		if (
+			stamp &&
+			stamp.contextTime !== undefined &&
+			stamp.performanceTime !== undefined
+		) {
+			return stamp.performanceTime + (contextTime - stamp.contextTime) * 1000;
+		}
+		// Both clocks read as close together as a single statement allows.
+		return performance.now() + (contextTime - ctx.currentTime) * 1000;
+	}
+
+	/**
+	 * Click `bars` bars, then resolve on the downbeat that follows.
+	 *
+	 * The resolved time is computed from the scheduled beat rather than from
+	 * when the timer happened to fire, so timer jitter cannot shift a whole
+	 * take off the grid — the caller learns exactly when beat one was heard.
+	 */
+	async countIn(
+		tempo: number,
+		beatsPerBar: number,
+		bars: number,
+	): Promise<{ performanceTime: number; contextTime: number }> {
+		const ctx = this.ensureCtx();
+		if (ctx.state !== "running") {
+			await Promise.race([
+				ctx.resume().catch(() => undefined),
+				new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS)),
+			]);
+		}
+		const beatSec = 60 / tempo;
+		// Enough pre-roll to build the first blip's nodes, as with playback.
+		const origin = ctx.currentTime + START_DELAY_S;
+		const beats = Math.max(0, Math.round(bars * beatsPerBar));
+		for (let i = 0; i < beats; i++) {
+			this.scheduleClick(origin + i * beatSec, i % beatsPerBar === 0);
+		}
+		const downbeat = origin + beats * beatSec;
+		this.scheduleClick(downbeat, true);
+		const performanceTime = this.toPerformanceTime(downbeat);
+		await new Promise((resolve) =>
+			setTimeout(resolve, Math.max(0, (downbeat - ctx.currentTime) * 1000)),
+		);
+		return { performanceTime, contextTime: downbeat };
+	}
+
+	/**
+	 * Keep clicking from `from` (a context time, usually a count-in's downbeat)
+	 * until stopped. Beats are scheduled a window ahead, the way notes are, so a
+	 * busy main thread cannot make the click itself uneven.
+	 */
+	startClick(tempo: number, beatsPerBar: number, from?: number) {
+		const ctx = this.ensureCtx();
+		this.stopClick();
+		const beatSec = 60 / tempo;
+		const origin = from ?? ctx.currentTime + START_DELAY_S;
+		let beat = 0;
+		const pump = () => {
+			const horizon = ctx.currentTime + 0.6;
+			while (origin + beat * beatSec < horizon) {
+				const time = origin + beat * beatSec;
+				// The count-in already sounded its own downbeat.
+				if (time > ctx.currentTime && beat > 0) {
+					this.scheduleClick(time, beat % beatsPerBar === 0);
+				}
+				beat++;
+			}
+		};
+		pump();
+		this.clickTimer = window.setInterval(pump, 250);
+	}
+
+	/** Silence the click, including the beats already queued ahead of the clock. */
+	stopClick() {
+		if (this.clickTimer !== null) {
+			clearInterval(this.clickTimer);
+			this.clickTimer = null;
+		}
+		if (this.clickBus) {
+			this.clickBus.disconnect();
+			this.clickBus = null;
+		}
+	}
+
 	/**
 	 * Sound one note immediately, outside any transport playback.
 	 *

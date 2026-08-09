@@ -69,8 +69,27 @@ interface MidiState {
 
 	// ----- recording -----
 	recording: boolean;
+	/** True while the count-in is still clicking and nothing is being captured. */
+	countingIn: boolean;
 	/** Quantization resolution: 16 means nothing shorter than a sixteenth. */
 	grid: Grid;
+	/** Whether a click runs under the take, and defines where its beats are. */
+	click: boolean;
+	/** Bars of clicking before capture starts. Zero still gives one downbeat. */
+	countInBars: number;
+	/**
+	 * Milliseconds to pull every captured hit earlier.
+	 *
+	 * Between the key contact and the browser handing over the message there is
+	 * a fixed delay, and a player hearing the click compensates for their own
+	 * output latency on top of it. Both land the take consistently behind the
+	 * beat, which is one number to subtract rather than a rhythm to fix by hand.
+	 */
+	latencyMs: number;
+	/** True while the sustain pedal is down. */
+	sustain: boolean;
+	/** Notes whose note-off the pedal is holding open. */
+	sustained: number[];
 	/**
 	 * Timestamp of the first note of the take, on `performance.now()`'s clock.
 	 * Null until it arrives — the take starts when you play, not when you arm it,
@@ -96,7 +115,13 @@ export const useMidiStore = defineStore("midi", {
 		lastNoteAt: 0,
 		wired: false,
 		recording: false,
+		countingIn: false,
 		grid: 16,
+		click: true,
+		countInBars: 1,
+		latencyMs: 0,
+		sustain: false,
+		sustained: [],
 		takeStart: null,
 		takeNotes: [],
 		takeDrums: [],
@@ -156,21 +181,71 @@ export const useMidiStore = defineStore("midi", {
 			if (await midiIn.alreadyPermitted()) await this.connect();
 		},
 
-		/** Arm a take. Nothing is captured until the first note actually lands. */
-		startRecording() {
+		/**
+		 * Arm a take.
+		 *
+		 * With the click on, the click defines where the beats are and the take is
+		 * anchored to its downbeat — otherwise you would be playing along to one
+		 * grid while being written onto another. With it off, the old behaviour
+		 * stands: nothing is captured until the first note lands, so there is no
+		 * dead air to trim and no count-in to sit through.
+		 */
+		async startRecording() {
 			if (!this.listening) return;
 			this.takeStart = null;
 			this.takeNotes = [];
 			this.takeDrums = [];
 			this.takeHeld = [];
+			this.sustained = [];
 			this.recording = true;
-			useUiStore().announce("Recording. Play when you are ready.");
+
+			const ui = useUiStore();
+			if (!this.click) {
+				ui.announce("Recording. Play when you are ready.");
+				return;
+			}
+
+			const score = useScoreStore();
+			const { tempo, timeSig } = score.score;
+			this.countingIn = true;
+			ui.announce(
+				this.countInBars > 0
+					? `Counting in ${this.countInBars} ${this.countInBars === 1 ? "bar" : "bars"}.`
+					: "Recording on the beat.",
+			);
+
+			// Notes played during the count-in are dropped rather than kept as a
+			// pickup: the score starts at bar one and has no way to write anything
+			// before it.
+			const downbeat = await player.countIn(
+				tempo,
+				timeSig.beats,
+				this.countInBars,
+			);
+			this.countingIn = false;
+			// Stopped, or the ports went away, while the count-in was running.
+			if (!this.recording) return;
+
+			this.takeStart = downbeat.performanceTime;
+			player.startClick(tempo, timeSig.beats, downbeat.contextTime);
+			ui.announce("Recording.");
 		},
 
 		/** End the take, quantize it against the score's tempo, and write it in. */
 		stopRecording() {
 			if (!this.recording) return;
 			this.recording = false;
+			player.stopClick();
+			this.sustain = false;
+			this.sustained = [];
+
+			// Stopped before the count-in finished: there is nothing to write, and
+			// saying so would be noise on top of a take that never started.
+			if (this.countingIn) {
+				this.countingIn = false;
+				this.takeHeld = [];
+				return;
+			}
 
 			const ui = useUiStore();
 			const score = useScoreStore();
@@ -215,16 +290,68 @@ export const useMidiStore = defineStore("midi", {
 
 		toggleRecording() {
 			if (this.recording) this.stopRecording();
-			else this.startRecording();
+			else void this.startRecording();
 		},
 
 		setGrid(grid: Grid) {
 			this.grid = grid;
 		},
 
-		/** Seconds since the first note of the take. */
+		setCountInBars(bars: number) {
+			this.countInBars = Math.min(4, Math.max(0, Math.round(bars)));
+		},
+
+		setLatencyMs(ms: number) {
+			this.latencyMs = Math.min(250, Math.max(0, Math.round(ms)));
+		},
+
+		toggleClick() {
+			this.click = !this.click;
+			useUiStore().announce(
+				this.click
+					? "A click will play under the take."
+					: "No click. The take starts on your first note.",
+			);
+		},
+
+		/**
+		 * Take the sustain pedal down or up.
+		 *
+		 * Down, a note-off is deferred rather than obeyed: the string is still
+		 * ringing, and writing it as released the instant the finger lifts turns
+		 * a pedalled chord into a row of staccato blips. Up, everything the pedal
+		 * was holding ends at once, which is what the damper actually does.
+		 */
+		setSustain(down: boolean, time: number) {
+			if (down === this.sustain) return;
+			this.sustain = down;
+			if (down) return;
+			for (const midi of this.sustained) this.closeHeldNote(midi, time);
+			this.sustained = [];
+		},
+
+		/** A panic message, or a device going away mid-phrase. */
+		allNotesOff(time: number) {
+			this.held = [];
+			if (this.recording) {
+				this.setSustain(false, time);
+				// closeHeldNote splices what it finds, so drain rather than iterate.
+				while (this.takeHeld.length > 0) {
+					this.closeHeldNote(this.takeHeld[0].midi, time);
+				}
+			}
+		},
+
+		/**
+		 * Seconds into the take, with the latency offset already taken off.
+		 *
+		 * Clamped at zero: a player leaning a hair ahead of the click produces a
+		 * negative time, and beat one is as early as the score can express.
+		 */
 		elapsed(time = performance.now()): number {
-			return this.takeStart === null ? 0 : (time - this.takeStart) / 1000;
+			if (this.takeStart === null) return 0;
+			const at = (time - this.takeStart) / 1000 - this.latencyMs / 1000;
+			return Math.max(0, at);
 		},
 
 		/**
@@ -361,10 +488,33 @@ export const useMidiStore = defineStore("midi", {
 				}
 			});
 
+			midiIn.onControl((control) => {
+				// 64 is the sustain pedal everywhere, and a switch pedal reports its
+				// two positions as 0 and 127; the halfway point is the convention
+				// for the continuous ones.
+				if (control.controller === 64) {
+					this.setSustain(control.value >= 64, control.time);
+					return;
+				}
+				// 120 is "all sound off", 123 "all notes off". Either way, nothing
+				// on that device is still sounding.
+				if (control.controller === 120 || control.controller === 123) {
+					this.allNotesOff(control.time);
+				}
+			});
+
 			midiIn.onNote((note) => {
 				if (!note.on) {
 					this.held = this.held.filter((m) => m !== note.midi);
-					if (this.recording) this.closeHeldNote(note.midi, note.time);
+					if (!this.recording || this.countingIn) return;
+					// The pedal holds the note open; it ends when the pedal lifts.
+					if (this.sustain) {
+						if (!this.sustained.includes(note.midi)) {
+							this.sustained.push(note.midi);
+						}
+						return;
+					}
+					this.closeHeldNote(note.midi, note.time);
 					return;
 				}
 
@@ -383,7 +533,15 @@ export const useMidiStore = defineStore("midi", {
 				if (this.monitor) this.sound(note.midi, note.velocity);
 
 				if (this.recording) {
-					this.captureNote(note.midi, note.velocity, note.time);
+					// Re-striking a key the pedal is still holding ends the old note
+					// there, rather than leaving two of the same pitch overlapping.
+					if (this.sustained.includes(note.midi)) {
+						this.closeHeldNote(note.midi, note.time);
+						this.sustained = this.sustained.filter((m) => m !== note.midi);
+					}
+					if (!this.countingIn) {
+						this.captureNote(note.midi, note.velocity, note.time);
+					}
 					return;
 				}
 				if (this.stepEntry) {

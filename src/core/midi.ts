@@ -31,6 +31,25 @@ export interface MidiDevice {
 	connected: boolean;
 }
 
+/**
+ * A knob, wheel or pedal moved on the device.
+ *
+ * Only continuous controllers arrive here. Which numbers mean what is
+ * convention rather than protocol — 64 is the sustain pedal on every keyboard
+ * ever made, but nothing in MIDI says so — which is why this layer reports the
+ * number and lets the caller decide what it is for.
+ */
+export interface MidiControl {
+	deviceId: string;
+	deviceName: string;
+	/** Controller number. 64 is sustain, 66 sostenuto, 120/123 all-notes-off. */
+	controller: number;
+	/** 0–127 as sent. A switch pedal sends only 0 and 127; a swell sweeps. */
+	value: number;
+	channel: number;
+	time: number;
+}
+
 export interface MidiNote {
 	deviceId: string;
 	deviceName: string;
@@ -54,10 +73,12 @@ export interface MidiNote {
 
 const NOTE_OFF = 0x80;
 const NOTE_ON = 0x90;
+const CONTROL_CHANGE = 0xb0;
 
 class MidiInput {
 	private access: MIDIAccess | null = null;
 	private noteHandlers = new Set<(note: MidiNote) => void>();
+	private controlHandlers = new Set<(control: MidiControl) => void>();
 	private deviceHandlers = new Set<(devices: MidiDevice[]) => void>();
 	/** Ports we have already attached a listener to, so replugs don't double up. */
 	private bound = new Set<string>();
@@ -131,6 +152,12 @@ class MidiInput {
 		return () => this.noteHandlers.delete(handler);
 	}
 
+	/** Subscribe to knob, wheel and pedal movement. Returns the unsubscribe. */
+	onControl(handler: (control: MidiControl) => void): () => void {
+		this.controlHandlers.add(handler);
+		return () => this.controlHandlers.delete(handler);
+	}
+
 	/** Subscribe to the device list, which changes on every plug and unplug. */
 	onDevices(handler: (devices: MidiDevice[]) => void): () => void {
 		this.deviceHandlers.add(handler);
@@ -161,6 +188,18 @@ class MidiInput {
 		const data = event.data;
 		if (!data || data.length < 3) return;
 		const kind = data[0] & 0xf0;
+		if (kind === CONTROL_CHANGE) {
+			const control: MidiControl = {
+				deviceId: port.id,
+				deviceName: port.name || "MIDI device",
+				controller: data[1],
+				value: data[2],
+				channel: (data[0] & 0x0f) + 1,
+				time: event.timeStamp,
+			};
+			for (const handler of this.controlHandlers) handler(control);
+			return;
+		}
 		if (kind !== NOTE_ON && kind !== NOTE_OFF) return;
 		const velocity = data[2];
 		const note: MidiNote = {

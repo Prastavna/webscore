@@ -197,6 +197,16 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => midi.toggleStepEntry(),
 			});
 			list.push({
+				id: "midi-click",
+				title: midi.click ? "Record without a click" : "Record to a click",
+				hint: midi.click
+					? "The take will start on your first note instead"
+					: "The click defines the beats the take is written onto",
+				section: "Input",
+				keywords: "midi click metronome count in beat tempo time record",
+				run: () => midi.toggleClick(),
+			});
+			list.push({
 				id: "midi-monitor",
 				title: midi.monitor
 					? "Silence MIDI notes as you play them"

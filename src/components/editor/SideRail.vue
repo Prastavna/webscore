@@ -8,6 +8,7 @@ import {
 	Minus,
 	Piano,
 	Plus,
+	Timer,
 	Trash2,
 	Volume2,
 	VolumeX,
@@ -447,11 +448,46 @@ function onTimeSigChange(e: Event) {
 						:class="midi.recording ? 'animate-pulse fill-current' : ''"
 					/>
 					{{
-						midi.recording
-							? `Stop — ${midi.takeCount} ${midi.takeCount === 1 ? "note" : "notes"}`
-							: "Record a take"
+						midi.countingIn
+							? "Counting in…"
+							: midi.recording
+								? `Stop — ${midi.takeCount} ${midi.takeCount === 1 ? "note" : "notes"}`
+								: "Record a take"
 					}}
 				</button>
+
+				<div class="mt-1.5 flex items-center gap-1.5">
+					<button
+						class="chip flex-1 justify-center"
+						:aria-pressed="midi.click"
+						:disabled="midi.recording"
+						:title="
+							midi.click
+								? 'A click plays under the take and defines its beats'
+								: 'The take starts on your first note'
+						"
+						@click="midi.toggleClick()"
+					>
+						<Timer class="h-3 w-3" />
+						{{ midi.click ? "Click" : "No click" }}
+					</button>
+					<select
+						:value="midi.countInBars"
+						class="field w-[6.6rem]"
+						:disabled="!midi.click || midi.recording"
+						aria-label="Count-in"
+						@change="
+							midi.setCountInBars(
+								Number(($event.target as HTMLSelectElement).value),
+							)
+						"
+					>
+						<option :value="0">No count-in</option>
+						<option :value="1">1 bar in</option>
+						<option :value="2">2 bars in</option>
+						<option :value="4">4 bars in</option>
+					</select>
+				</div>
 
 				<label class="mt-1.5 block">
 					<span class="field-label">Quantize to</span>
@@ -468,6 +504,31 @@ function onTimeSigChange(e: Event) {
 						<option :value="16">Sixteenth notes</option>
 						<option :value="32">Thirty-second notes</option>
 					</select>
+				</label>
+
+				<label class="mt-1.5 block">
+					<span class="field-label">Latency offset</span>
+					<span class="flex items-center gap-2">
+						<input
+							type="range"
+							min="0"
+							max="200"
+							step="5"
+							:value="midi.latencyMs"
+							class="min-w-0 flex-1 accent-ink"
+							aria-label="Latency offset in milliseconds"
+							@input="
+								midi.setLatencyMs(
+									Number(($event.target as HTMLInputElement).value),
+								)
+							"
+						/>
+						<span
+							class="numeral w-[3.4rem] shrink-0 text-right text-[11px] text-ink-3"
+						>
+							{{ midi.latencyMs }} ms
+						</span>
+					</span>
 				</label>
 
 				<button
