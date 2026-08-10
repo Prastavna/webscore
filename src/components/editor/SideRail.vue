@@ -541,7 +541,7 @@ function onTimeSigChange(e: Event) {
 						<input
 							type="range"
 							min="0"
-							max="200"
+							max="250"
 							step="5"
 							:value="midi.latencyMs"
 							class="min-w-0 flex-1 accent-ink"
