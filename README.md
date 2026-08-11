@@ -152,6 +152,15 @@ in-app copy says so rather than failing silently. Where the Permissions API is
 available the app reconnects on load without prompting anyone who has no
 keyboard plugged in.
 
+Ports are supposed to announce themselves as they come and go, and the device
+list keeps itself current when they do. When they do not — a port that arrives
+while the tab is in the background, a driver that presents itself without firing
+`statechange` — the only evidence is a keyboard that is plugged in and missing
+from the list, and unplugging it to make it appear is not a fix. The **refresh
+button** beside *MIDI in* (also `Ctrl+K → "Look for MIDI devices again"`) reads
+the port lists again and attaches listeners to anything new, so a device that
+never announced itself both appears and plays.
+
 | Stage | Where | File |
 | --- | --- | --- |
 | Ports, permission, hot-plug, note and control parsing | Browser (Web MIDI) | `src/core/midi.ts` |

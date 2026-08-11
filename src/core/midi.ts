@@ -222,6 +222,22 @@ class MidiPorts {
 		return () => this.deviceHandlers.delete(handler);
 	}
 
+	/**
+	 * Read the port lists again and listen to anything new on them.
+	 *
+	 * `onstatechange` is meant to make this unnecessary, and usually does. But a
+	 * port that arrives while the page is in the background, or a driver that
+	 * presents itself without announcing it, leaves a keyboard plugged in and
+	 * unheard — which from the outside looks like the app only noticing a device
+	 * after it has been unplugged and plugged back in. This is the way out of
+	 * that, and it costs nothing to ask.
+	 */
+	rescan() {
+		if (!this.access) return;
+		this.bindPorts();
+		this.emitDevices();
+	}
+
 	/** Stop listening. The permission stands, so `connect` re-attaches cheaply. */
 	disconnect() {
 		if (!this.access) return;

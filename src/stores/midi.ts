@@ -320,6 +320,31 @@ export const useMidiStore = defineStore("midi", {
 			}
 		},
 
+		/**
+		 * Look again for devices.
+		 *
+		 * Ports are supposed to announce themselves as they come and go, and the
+		 * list keeps itself current when they do. When they do not, the only
+		 * evidence is a keyboard that is plugged in and absent from the list, and
+		 * the fix has to be reachable without unplugging anything.
+		 */
+		refreshDevices() {
+			if (!this.listening) return;
+			// The device handler picks the new lists up, but assign as well: this
+			// has to leave the rail right even if a port list arrives unchanged.
+			midiPorts.rescan();
+			this.devices = midiPorts.devices();
+			this.outputs = midiPorts.outputs();
+			const found = this.connectedDevices;
+			useUiStore().announce(
+				found.length === 0
+					? "Looked again. Nothing is plugged in."
+					: `${found.length} ${found.length === 1 ? "device" : "devices"} found: ${found
+							.map((d) => d.name)
+							.join(", ")}.`,
+			);
+		},
+
 		/** Reconnect silently when the browser already remembers a yes. */
 		async restore() {
 			if (this.status !== "idle") return;

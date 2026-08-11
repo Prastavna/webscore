@@ -8,6 +8,7 @@ import {
 	Minus,
 	Piano,
 	Plus,
+	RefreshCw,
 	Timer,
 	Trash2,
 	Volume2,
@@ -63,6 +64,22 @@ function gridSetting(value: string): GridSetting {
 }
 
 const addInstrumentId = ref("guitar");
+
+/**
+ * Spins the refresh icon for a moment.
+ *
+ * A rescan that finds nothing new looks exactly like a button that did nothing,
+ * so the feedback has to come from the press rather than from the result.
+ */
+const refreshing = ref(false);
+
+function refreshDevices() {
+	midi.refreshDevices();
+	refreshing.value = true;
+	window.setTimeout(() => {
+		refreshing.value = false;
+	}, 500);
+}
 
 /** The action the next "Learn" will attach to whatever pedal is pressed. */
 const learnAction = ref<CcAction>("record");
@@ -351,10 +368,21 @@ function onTimeSigChange(e: Event) {
 
 		<!-- MIDI keyboards -->
 		<section class="min-w-[13rem] lg:min-w-0">
-			<div class="mb-1.5 flex items-baseline justify-between">
+			<div class="mb-1.5 flex items-center justify-between gap-2">
 				<h2 class="stamp">MIDI in</h2>
-				<span v-if="midi.listening" class="text-[10px] text-ink-3">
-					listening
+				<span v-if="midi.listening" class="flex items-center gap-1">
+					<span class="text-[10px] text-ink-3">listening</span>
+					<button
+						class="btn btn-quiet btn-icon h-5 w-5"
+						aria-label="Look for MIDI devices again"
+						title="Look again — for a keyboard that is plugged in but not listed"
+						@click="refreshDevices()"
+					>
+						<RefreshCw
+							class="h-3 w-3"
+							:class="refreshing ? 'animate-spin' : ''"
+						/>
+					</button>
 				</span>
 			</div>
 
@@ -386,7 +414,8 @@ function onTimeSigChange(e: Event) {
 					v-if="midi.connectedDevices.length === 0"
 					class="text-[11.5px] text-ink-3"
 				>
-					Nothing plugged in yet. Connect a keyboard and it appears here.
+					Nothing plugged in yet. Connect a keyboard and it appears here — or
+					press the refresh button above if one already is.
 				</p>
 				<ul v-else class="space-y-0.5">
 					<li v-for="device in midi.connectedDevices" :key="device.id">

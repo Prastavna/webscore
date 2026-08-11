@@ -187,6 +187,15 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => midi.toggleRecording(),
 			});
 			list.push({
+				id: "midi-refresh",
+				title: "Look for MIDI devices again",
+				hint: "For a keyboard that is plugged in but not in the list",
+				section: "Input",
+				keywords:
+					"midi refresh rescan detect device missing plugged reconnect usb",
+				run: () => midi.refreshDevices(),
+			});
+			list.push({
 				id: "midi-step-entry",
 				title: midi.stepEntry
 					? "Stop writing MIDI hits into the score"
