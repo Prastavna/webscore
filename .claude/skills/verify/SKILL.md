@@ -5,7 +5,7 @@ description: Build, launch, and drive WebScore headlessly to verify changes at t
 
 # Verifying WebScore
 
-Vue 3 + Vite SPA, no router, no tests. Verify at the browser surface.
+Vue 3 + Vite SPA, no router. Unit tests exist for the quantizer (`src/core/arrange.test.ts`, run with `vp test`); everything else is verified at the browser surface.
 
 ## Launch
 
@@ -32,6 +32,14 @@ Use the playwright-cached headless shell directly via CDP with node 24's native 
 - Keyboard map: `?` toggles `[aria-label="Keyboard map"]`; it relabels per instrument.
 - Toasts: `[data-sonner-toast]` elements, read `textContent`.
 - Confirm dialogs: override `window.confirm = () => true` before clicking New / examples / remove-part.
+- MIDI, without hardware: before navigating, `Page.addScriptToEvaluateOnNewDocument` a stub that
+  replaces `navigator.requestMIDIAccess` with a resolved fake `{inputs: Map, outputs: Map,
+  onstatechange}` and stashes the fake input port on `window.__fakePort` (must run pre-load — the
+  midi store bakes `supported` into its status at creation). Click "Connect a MIDI keyboard", then
+  inject notes with `window.__fakePort.onmidimessage({data: new Uint8Array([0x90, note, vel]),
+  timeStamp: performance.now()})` — the store trusts `event.timeStamp`, so timing-sensitive flows
+  (recording, latency calibration) can be driven with fabricated timestamps. Timing math survives a
+  suspended AudioContext.
 
 ## Gotchas
 

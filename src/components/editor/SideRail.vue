@@ -612,6 +612,28 @@ function onTimeSigChange(e: Event) {
 					</span>
 				</label>
 
+				<button
+					class="btn mt-1 w-full"
+					:aria-pressed="midi.calibrating"
+					:disabled="midi.recording"
+					:title="
+						midi.calibrating
+							? 'Tap any pad on each click beat'
+							: 'Play the click and measure the latency from your tapping'
+					"
+					@click="
+						midi.calibrating
+							? midi.cancelCalibration()
+							: midi.calibrateLatency()
+					"
+				>
+					{{
+						midi.calibrating
+							? "Tap along with the click…"
+							: "Measure by tapping along"
+					}}
+				</button>
+
 				<details class="mt-1.5">
 					<summary
 						class="cursor-pointer list-none text-[11.5px] text-ink-3 select-none hover:text-ink-2"

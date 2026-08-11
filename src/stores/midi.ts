@@ -70,6 +70,12 @@ export const CC_ACTIONS: { id: CcAction; label: string }[] = [
 /** The sustain pedal, which keeps its meaning unless deliberately rebound. */
 const SUSTAIN_CC = 64;
 
+/** Taps the latency measurement collects before settling on a figure. */
+const CALIBRATION_TAPS = 8;
+
+/** Fewer taps than this and the measurement is a guess, not a reading. */
+const CALIBRATION_MIN_TAPS = 4;
+
 /**
  * A destination the player can send a whole score to.
  *
@@ -203,6 +209,20 @@ interface MidiState {
 	 * beat, which is one number to subtract rather than a rhythm to fix by hand.
 	 */
 	latencyMs: number;
+	/**
+	 * True while the tap-along latency measurement runs. The latency figure is
+	 * a number nobody knows by eye, so instead of asking for it on a slider the
+	 * app plays the click, has the player tap along, and reads the median
+	 * distance between tap and beat — which is exactly the error a take suffers.
+	 */
+	calibrating: boolean;
+	/** Signed ms offsets of each calibration tap from its nearest click beat. */
+	calibrationTaps: number[];
+	/** The calibration downbeat on `performance.now()`'s clock. */
+	calibrationStart: number | null;
+	calibrationBeatSec: number;
+	/** Settles the measurement even if the player stops tapping early. */
+	calibrationTimer: number | null;
 	/** True while the sustain pedal is down. */
 	sustain: boolean;
 	/** Notes whose note-off the pedal is holding open. */
@@ -246,6 +266,11 @@ export const useMidiStore = defineStore("midi", {
 		click: true,
 		countInBars: 1,
 		latencyMs: 0,
+		calibrating: false,
+		calibrationTaps: [],
+		calibrationStart: null,
+		calibrationBeatSec: 0.5,
+		calibrationTimer: null,
 		sustain: false,
 		sustained: [],
 		takeStart: null,
@@ -362,6 +387,8 @@ export const useMidiStore = defineStore("midi", {
 		 */
 		async startRecording() {
 			if (!this.listening) return;
+			// Arming a take mid-measurement means the measurement lost.
+			if (this.calibrating) this.endCalibration();
 			this.lastTakeReading = "";
 			this.takeStart = null;
 			this.takeNotes = [];
@@ -493,6 +520,93 @@ export const useMidiStore = defineStore("midi", {
 
 		setLatencyMs(ms: number) {
 			this.latencyMs = Math.min(250, Math.max(0, Math.round(ms)));
+		},
+
+		/**
+		 * Measure the input latency instead of asking for it to be dialled in.
+		 *
+		 * One bar of count-in, then a running click; the player taps any pad on
+		 * the beats. Each tap is filed as its distance from the nearest beat, and
+		 * the median becomes the latency setting. The median rather than the
+		 * mean, because one stray tap while finding the groove should not drag
+		 * the figure with it.
+		 */
+		async calibrateLatency() {
+			if (!this.listening || this.recording || this.calibrating) return;
+			const ui = useUiStore();
+			const { tempo, timeSig } = useScoreStore().score;
+			this.calibrating = true;
+			this.calibrationTaps = [];
+			this.calibrationStart = null;
+			this.calibrationBeatSec = 60 / tempo;
+			ui.announce("One bar of click, then tap any pad on each beat.");
+
+			const downbeat = await player.countIn(tempo, timeSig.beats, 1);
+			// Cancelled, or the ports went away, while the count-in was running.
+			if (!this.calibrating) return;
+			this.calibrationStart = downbeat.performanceTime;
+			player.startClick(tempo, timeSig.beats, downbeat.contextTime);
+			// Settle with whatever arrived once the window has clearly passed, so
+			// a player who stops tapping is not left with a click running forever.
+			this.calibrationTimer = window.setTimeout(
+				() => this.finishCalibration(),
+				(CALIBRATION_TAPS + 4) * this.calibrationBeatSec * 1000,
+			);
+		},
+
+		/** One tap against the click, filed as its distance from the nearest beat. */
+		captureCalibrationTap(time: number) {
+			if (this.calibrationStart === null) return;
+			const beats =
+				(time - this.calibrationStart) / 1000 / this.calibrationBeatSec;
+			// Earlier than half a beat before the downbeat is not a tap at it.
+			if (beats < -0.5) return;
+			const offset =
+				(beats - Math.round(beats)) * this.calibrationBeatSec * 1000;
+			this.calibrationTaps.push(offset);
+			if (this.calibrationTaps.length >= CALIBRATION_TAPS) {
+				this.finishCalibration();
+			}
+		},
+
+		/** Tear the measurement down and hand back what was tapped. */
+		endCalibration(): number[] {
+			this.calibrating = false;
+			player.stopClick();
+			if (this.calibrationTimer !== null) {
+				clearTimeout(this.calibrationTimer);
+				this.calibrationTimer = null;
+			}
+			const taps = this.calibrationTaps;
+			this.calibrationTaps = [];
+			this.calibrationStart = null;
+			return taps;
+		},
+
+		/** Stop measuring without touching the setting. */
+		cancelCalibration() {
+			if (!this.calibrating) return;
+			this.endCalibration();
+			useUiStore().announce("Stopped measuring. The latency is unchanged.");
+		},
+
+		finishCalibration() {
+			if (!this.calibrating) return;
+			const taps = this.endCalibration().sort((a, b) => a - b);
+			const ui = useUiStore();
+			if (taps.length < CALIBRATION_MIN_TAPS) {
+				ui.announce("Too few taps to measure. The latency is unchanged.");
+				return;
+			}
+			const median = taps[Math.floor(taps.length / 2)];
+			// A negative median means tapping ahead of the click, and beat one is
+			// as early as a take can be pulled — the same clamp `elapsed` applies.
+			this.latencyMs = Math.min(250, Math.max(0, Math.round(median)));
+			ui.announce(
+				median < -5
+					? "You tapped ahead of the click, so the latency stays at 0 ms."
+					: `Input latency set to ${this.latencyMs} ms from your tapping.`,
+			);
 		},
 
 		toggleClick() {
@@ -751,6 +865,7 @@ export const useMidiStore = defineStore("midi", {
 		disconnect() {
 			// Write out whatever was played before the ports go away.
 			if (this.recording) this.stopRecording();
+			if (this.calibrating) this.endCalibration();
 			// Anything the module is still holding is ours to release.
 			if (this.outputId) outputFor(this.outputId).panic();
 			player.setMidiOut(null);
@@ -917,6 +1032,13 @@ export const useMidiStore = defineStore("midi", {
 				this.lastNoteAt = now;
 
 				if (this.monitor) this.sound(note.midi, note.velocity);
+
+				// A calibration tap is a measurement, not an entry: nothing is
+				// written, whatever pad or key it landed on.
+				if (this.calibrating) {
+					this.captureCalibrationTap(note.time);
+					return;
+				}
 
 				if (this.recording) {
 					// Re-striking a key the pedal is still holding ends the old note

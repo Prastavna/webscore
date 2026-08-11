@@ -407,6 +407,13 @@ const GRID_BEATS: { grid: Grid; beats: number }[] = [
 ];
 
 /**
+ * Short gaps seen this many times are a played subdivision, not timing noise.
+ * Two still reads as accidents — a flam and a pad crosstalk in one take — but
+ * a third is somebody doing it on purpose.
+ */
+const REPEATED_GAPS = 3;
+
+/**
  * The finest straight subdivision the playing actually uses.
  *
  * Quantizing to a grid finer than what was played is not free: every hair of
@@ -415,6 +422,13 @@ const GRID_BEATS: { grid: Grid; beats: number }[] = [
  * produced *repeatedly* — the 15th percentile of the gaps between onsets, which
  * rides over one flam, one grace note, or one pad crosstalk — and take the
  * coarsest grid that still holds it.
+ *
+ * The percentile alone has a blind spot: a drummer's double strokes. In a take
+ * of quarters with a few doubles, the short gaps all sit inside the ignored
+ * 15%, the grid stays coarse, and the doubles are quantized onto their own
+ * first stroke. So the fast end is counted as well as skimmed — a gap that
+ * reads as a single step of a finer grid, seen `REPEATED_GAPS` times, earns
+ * that grid no matter where the percentile landed.
  *
  * Gaps are judged by ratio rather than by difference, because rhythm is heard
  * multiplicatively: the boundary between a sixteenth and an eighth sits at
@@ -434,11 +448,26 @@ function detectGrid(onsetsSec: number[], tempo: number): Grid {
 
 	gaps.sort((a, b) => a - b);
 	const shortest = gaps[Math.floor(gaps.length * 0.15)];
+	let coarsest: Grid = 32;
 	for (const { grid, beats } of GRID_BEATS) {
 		const finer = GRID_BEATS.find((g) => g.grid > grid);
-		if (!finer || shortest >= Math.sqrt(beats * finer.beats)) return grid;
+		if (!finer || shortest >= Math.sqrt(beats * finer.beats)) {
+			coarsest = grid;
+			break;
+		}
 	}
-	return 32;
+
+	// The geometric-mean boundaries around one sixteenth (0.25 beats): anything
+	// below the lower bound reads as a thirty-second or finer.
+	const sixteenthFloor = Math.sqrt(0.25 * 0.125);
+	const sixteenthCeil = Math.sqrt(0.5 * 0.25);
+	const thirtySeconds = gaps.filter((g) => g < sixteenthFloor).length;
+	const sixteenths = gaps.filter(
+		(g) => g >= sixteenthFloor && g < sixteenthCeil,
+	).length;
+	if (thirtySeconds >= REPEATED_GAPS) return 32;
+	if (sixteenths >= REPEATED_GAPS && coarsest === 8) return 16;
+	return coarsest;
 }
 
 // -------------------------------------------------------------------- key --
@@ -740,13 +769,28 @@ function buildDrumEvents(
 	const ticksPerSecond = (tempo / 60) * PPQ;
 
 	// Simultaneous strokes (kick + hi-hat) become one chord on the staff.
+	//
+	// The same pad twice inside one grid step is different: that is a double
+	// stroke, and folding it into the chord set would silently write one hit
+	// where two were played. The second stroke takes the next free slot instead
+	// — unless the two arrivals sit inside the simultaneity window, where they
+	// are one gesture (a double trigger, or crosstalk) and merging is right.
 	const byTick = new Map<number, Set<DrumKey>>();
-	for (const hit of hits) {
-		const tick = Math.max(
+	const lastStruck = new Map<DrumKey, number>();
+	const chronological = [...hits].sort((a, b) => a.timeSec - b.timeSec);
+	for (const hit of chronological) {
+		let tick = Math.max(
 			0,
 			Math.round(((hit.timeSec - beatOffsetSec) * ticksPerSecond) / step) *
 				step,
 		);
+		const previous = lastStruck.get(hit.drum);
+		lastStruck.set(hit.drum, hit.timeSec);
+		const oneGesture =
+			previous !== undefined && hit.timeSec - previous <= SIMULTANEOUS_SEC;
+		if (!oneGesture) {
+			while (byTick.get(tick)?.has(hit.drum)) tick += step;
+		}
 		const existing = byTick.get(tick);
 		if (existing) existing.add(hit.drum);
 		else byTick.set(tick, new Set([hit.drum]));
