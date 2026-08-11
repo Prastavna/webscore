@@ -548,7 +548,9 @@ export function importMidi(
 			}
 		}
 
-		const events = eventsFromPerformance(raw, drums, {
+		// A file states its own tempo and is quantized to the grid the importer
+		// was given, so neither is inferred from the notes.
+		const { events } = eventsFromPerformance(raw, drums, {
 			instrumentId,
 			tempo,
 			grid,

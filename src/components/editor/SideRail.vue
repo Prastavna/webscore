@@ -23,7 +23,12 @@ import { nameChord } from "@/core/chords";
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import type { Duration } from "@/core/model";
 import { KEY_SIGNATURES, midiToName } from "@/core/pitch";
-import { CC_ACTIONS, type CcAction, useMidiStore } from "@/stores/midi";
+import {
+	CC_ACTIONS,
+	type CcAction,
+	type GridSetting,
+	useMidiStore,
+} from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -51,6 +56,11 @@ const octaveLabel = computed(() =>
 		? "at pitch"
 		: `${midi.octaveShift > 0 ? "+" : "−"}${Math.abs(midi.octaveShift)} oct`,
 );
+
+/** A `<select>` hands back strings; only "auto" stays one. */
+function gridSetting(value: string): GridSetting {
+	return value === "auto" ? "auto" : (Number(value) as Grid);
+}
 
 const addInstrumentId = ref("guitar");
 
@@ -525,14 +535,21 @@ function onTimeSigChange(e: Event) {
 						class="field w-full"
 						@change="
 							midi.setGrid(
-								Number(($event.target as HTMLSelectElement).value) as Grid,
+								gridSetting(($event.target as HTMLSelectElement).value),
 							)
 						"
 					>
+						<option value="auto">Whatever was played</option>
 						<option :value="8">Eighth notes</option>
 						<option :value="16">Sixteenth notes</option>
 						<option :value="32">Thirty-second notes</option>
 					</select>
+					<span
+						v-if="midi.lastTakeReading"
+						class="mt-1 block text-[10.5px] text-ink-3"
+					>
+						Last take read as {{ midi.lastTakeReading }}.
+					</span>
 				</label>
 
 				<label class="mt-1.5 block">

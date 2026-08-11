@@ -144,7 +144,8 @@ arranger.
 ## MIDI
 
 **Ctrl+K → "Connect a MIDI keyboard".** Play notes in, record a take against a
-click, send the score to a sound module, and read or write `.mid` files.
+click — or free, and let it name its own tempo — send the score to a sound
+module, and read or write `.mid` files.
 
 Web MIDI needs a Chromium browser on a secure origin — Safari has none, and the
 in-app copy says so rather than failing silently. Where the Permissions API is
@@ -196,14 +197,38 @@ played *during* the count-in are dropped: the score starts at bar one and has
 nowhere to put anything before it.
 
 With the click off, the older behaviour stands — nothing is captured until the
-first note lands, so there is no dead air to trim.
+first note lands, so there is no dead air to trim — and **the take sets the
+tempo**. There is no click to have followed, so the number in the tempo box is a
+default rather than a fact, and notating a take at 96 as though it were at 120 is
+not a rounding error but a different piece. The estimate comes from the same
+onset autocorrelation audio import uses, plus two things a played-in take can
+afford that a recording cannot: the peak is interpolated between bins, since MIDI
+onsets are exact, and each candidate period is ranked by how squarely the playing
+would sit on a grid at that tempo. That last one is what stops a bar of
+sixteenths reading as a limp at the nearest ordinary tempo.
+
+A take joining a score that already has notes in it does *not* set the tempo: it
+has to fit the music already written, and re-timing the first part to suit the
+second is not a decision a recording gets to make. Play the second take to the
+click.
+
+What survives of the old ambiguity is the metrical level. Above roughly 180 bpm a
+take tends to be written half-time — eighths at 190 come out as sixteenths at 95
+— because nothing in the onsets distinguishes the two and the faster reading is
+the less usual one. It sounds identical on playback; only the notation differs.
+Type the tempo in and record to the click if the distinction matters.
 
 - **Sustain pedal** (CC 64) defers note-off rather than obeying it, so a pedalled
   chord notates as held instead of as a row of staccato blips.
 - **Input latency** pulls every captured hit earlier by one figure, covering both
   the delay before the message arrives and the player's own compensation.
 - **Quantization** is the same machinery audio transcription uses, at an eighth,
-  sixteenth or thirty-second grid.
+  sixteenth or thirty-second grid — or, by default, at whichever of the three the
+  take turns out to be in. That is read off the shortest gap you played
+  *repeatedly*, taken as the 15th percentile of the gaps between onsets so that
+  one flam or one crosstalked pad cannot drag the whole take onto a finer grid
+  than it deserves. Quantizing finer than what was played is not free: every hair
+  of human timing survives as a thirty-second figure nobody intended.
 
 Because that machinery is literal about what was played, a detached note becomes
 a note plus a rest — 400 ms of a 500 ms beat is a dotted eighth and a sixteenth

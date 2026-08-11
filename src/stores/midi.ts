@@ -36,6 +36,20 @@ const CHORD_WINDOW_MS = 45;
  * command palette, where it is discoverable, rather than on a pedal nobody
  * else's rig has.
  */
+/**
+ * The quantization setting, which is a grid or the instruction to work one out.
+ * `"auto"` is not a fourth grid: it resolves to one of the three at the end of
+ * the take, once there is a performance to measure.
+ */
+export type GridSetting = Grid | "auto";
+
+/** How a resolved grid is said out loud. */
+const GRID_NAMES: Record<Grid, string> = {
+	8: "eighths",
+	16: "sixteenths",
+	32: "thirty-seconds",
+};
+
 export type CcAction =
 	| "record"
 	| "step-entry"
@@ -161,8 +175,21 @@ interface MidiState {
 	recording: boolean;
 	/** True while the count-in is still clicking and nothing is being captured. */
 	countingIn: boolean;
-	/** Quantization resolution: 16 means nothing shorter than a sixteenth. */
-	grid: Grid;
+	/**
+	 * Quantization resolution: 16 means nothing shorter than a sixteenth, and
+	 * `"auto"` means read it off the take.
+	 */
+	grid: GridSetting;
+	/**
+	 * What the last take was read as — "100 bpm, sixteenths" — or "" when
+	 * nothing was inferred because both were given.
+	 *
+	 * Kept rather than only announced: inserting the take moves the cursor, and
+	 * the cursor announces itself in the same tick, so the sentence about the
+	 * take is gone before it can be read. A guess the app made about your
+	 * playing should stay on screen next to the control that made it.
+	 */
+	lastTakeReading: string;
 	/** Whether a click runs under the take, and defines where its beats are. */
 	click: boolean;
 	/** Bars of clicking before capture starts. Zero still gives one downbeat. */
@@ -214,7 +241,8 @@ export const useMidiStore = defineStore("midi", {
 		wired: false,
 		recording: false,
 		countingIn: false,
-		grid: 16,
+		grid: "auto",
+		lastTakeReading: "",
 		click: true,
 		countInBars: 1,
 		latencyMs: 0,
@@ -309,6 +337,7 @@ export const useMidiStore = defineStore("midi", {
 		 */
 		async startRecording() {
 			if (!this.listening) return;
+			this.lastTakeReading = "";
 			this.takeStart = null;
 			this.takeNotes = [];
 			this.takeDrums = [];
@@ -385,23 +414,42 @@ export const useMidiStore = defineStore("midi", {
 				return;
 			}
 
-			const events = eventsFromPerformance(this.takeNotes, this.takeDrums, {
+			// Whether the tempo is a fact or a question.
+			//
+			// Under a click it is a fact: the player was following it, and measuring
+			// them instead would answer with their own error. Free, it is a question
+			// — but only worth asking of a score with nothing else in it, because a
+			// take cannot re-time music that is already written. A second take joins
+			// the piece the first one set.
+			const detectTempo = !this.click && !score.hasNotes;
+
+			const take = eventsFromPerformance(this.takeNotes, this.takeDrums, {
 				instrumentId: part.instrumentId,
-				tempo: score.score.tempo,
-				grid: this.grid,
+				tempo: detectTempo ? "detect" : score.score.tempo,
+				grid: this.grid === "auto" ? "detect" : this.grid,
 			});
 			const played = this.takeNotes.length + this.takeDrums.length;
 			this.takeNotes = [];
 			this.takeDrums = [];
 
-			if (events.length === 0) {
+			if (take.events.length === 0) {
 				ui.announce("Nothing that was played fits this part.");
 				return;
 			}
 
-			score.insertEvents(events);
+			score.insertEvents(take.events);
+			// After the insert, so the take's own snapshot holds the tempo it was
+			// played at and one undo puts both back.
+			if (detectTempo) score.setTempo(take.tempo);
+
+			const inferred = [
+				detectTempo ? `${take.tempo} bpm` : null,
+				this.grid === "auto" ? GRID_NAMES[take.grid] : null,
+			].filter(Boolean);
+			this.lastTakeReading = inferred.join(", ");
 			ui.announce(
-				`${played} ${played === 1 ? "note" : "notes"} recorded into ${part.name}.`,
+				`${played} ${played === 1 ? "note" : "notes"} recorded into ${part.name}.` +
+					(inferred.length > 0 ? ` Read as ${inferred.join(", ")}.` : ""),
 			);
 		},
 
@@ -410,7 +458,7 @@ export const useMidiStore = defineStore("midi", {
 			else void this.startRecording();
 		},
 
-		setGrid(grid: Grid) {
+		setGrid(grid: GridSetting) {
 			this.grid = grid;
 		},
 

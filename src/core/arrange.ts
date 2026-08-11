@@ -92,15 +92,7 @@ const EMPTY_ANALYSIS: Analysis = {
 export function analyze(notes: RawNote[], drumHits: DrumHit[] = []): Analysis {
 	if (notes.length === 0 && drumHits.length === 0) return { ...EMPTY_ANALYSIS };
 
-	const rhythmic: RawNote[] = [
-		...notes,
-		...drumHits.map((hit) => ({
-			startSec: hit.timeSec,
-			endSec: hit.timeSec + 0.05,
-			midi: 38,
-			amplitude: hit.strength,
-		})),
-	].sort((a, b) => a.startSec - b.startSec);
+	const rhythmic = rhythmicOnsets(notes, drumHits);
 
 	const { bpm, beatOffsetSec } = detectTempo(rhythmic);
 	const durationSec = Math.max(...rhythmic.map((n) => n.endSec));
@@ -133,6 +125,23 @@ export function analyze(notes: RawNote[], drumHits: DrumHit[] = []): Analysis {
 	};
 }
 
+/**
+ * Pitched notes and drum hits on one timeline, for the passes that care about
+ * when something was struck and not about what it was. Percussion carries the
+ * beat, and on a drums-only take it is the only thing carrying anything.
+ */
+function rhythmicOnsets(notes: RawNote[], drumHits: DrumHit[]): RawNote[] {
+	return [
+		...notes,
+		...drumHits.map((hit) => ({
+			startSec: hit.timeSec,
+			endSec: hit.timeSec + 0.05,
+			midi: 38,
+			amplitude: hit.strength,
+		})),
+	].sort((a, b) => a.startSec - b.startSec);
+}
+
 /** Total wall-clock seconds during which at least one note sounds. */
 function coveredSeconds(notes: RawNote[]): number {
 	const spans = notes
@@ -159,11 +168,108 @@ const ENVELOPE_RESOLUTION = 0.01; // 10 ms
 const MIN_BPM = 50;
 const MAX_BPM = 210;
 
+/** Centre of the preference over tempi, and its width in octaves. */
+const USUAL_BPM = 120;
+const TEMPO_SPREAD = 0.6;
+
+/**
+ * How much a tempo is believed before the music is consulted. Autocorrelation
+ * is octave-ambiguous — a bar of sixteenths correlates with itself at every
+ * subdivision — and folding the answer into 70..180 afterwards resolves that
+ * badly, since both 88 and 176 survive the fold. A log-normal centred on 120
+ * puts a thumb on the scale for the reading a person would have written down.
+ */
+function tempoPrior(bpm: number): number {
+	return Math.exp(-0.5 * (Math.log2(bpm / USUAL_BPM) / TEMPO_SPREAD) ** 2);
+}
+
+/**
+ * How squarely the playing sits on a straight grid at this tempo, from 0 to 1.
+ *
+ * The prior alone picks badly on an even stream, because every multiple of the
+ * spacing correlates equally well and the one nearest 120 wins whether or not
+ * it is a beat: sixteenths at 90 read as 120, where the gaps are a third of a
+ * beat and notate as an unplayable limp. Being writable is the evidence the
+ * autocorrelation lacks. Each tempo is judged against the grid it would itself
+ * be quantized to, so a take really played in thirty-seconds is not punished
+ * for being finer than a sixteenth.
+ *
+ * Judged on the gaps between onsets rather than on absolute positions. Absolute
+ * positions would also catch a tempo that is slightly out, which is tempting —
+ * but the candidates arrive rounded to whole bpm, and one bpm of error walks a
+ * take off the grid in a few seconds. That drowns the signal being looked for.
+ */
+function gridFit(notes: RawNote[], bpm: number): number {
+	const onsets = notes.map((note) => note.startSec).sort((a, b) => a - b);
+	const step = 4 / detectGrid(onsets, bpm); // beats per grid step
+	let error = 0;
+	let counted = 0;
+	for (let i = 1; i < onsets.length; i++) {
+		const gapSec = onsets[i] - onsets[i - 1];
+		// One chord is one position, and says nothing about the beat.
+		if (gapSec <= SIMULTANEOUS_SEC) continue;
+		const steps = (gapSec * bpm) / 60 / step;
+		error += Math.min(1, Math.abs(steps - Math.round(steps)) / 0.5);
+		counted++;
+	}
+	return counted > 0 ? 1 - error / counted : 1;
+}
+
+/** Lags that beat both their neighbours, strongest first. */
+function peakLags(
+	scores: Float64Array,
+	minLag: number,
+	maxLag: number,
+	limit: number,
+): number[] {
+	const peaks: number[] = [];
+	for (let lag = minLag + 1; lag < maxLag; lag++) {
+		if (scores[lag] >= scores[lag - 1] && scores[lag] > scores[lag + 1]) {
+			peaks.push(lag);
+		}
+	}
+	return peaks.sort((a, b) => scores[b] - scores[a]).slice(0, limit);
+}
+
+/**
+ * Interpolate the true peak between envelope bins. At 10 ms resolution one bin
+ * is 2.4 bpm wide at 120, so the unrefined answer is quantized coarsely enough
+ * to hear — and a played-in take, unlike audio, has onsets exact enough for the
+ * refinement to mean something.
+ */
+function refinePeak(
+	scores: Float64Array,
+	peak: number,
+	minLag: number,
+	maxLag: number,
+): number {
+	// The bins outside the search hold zero rather than a score, and reading
+	// them as one would pull the peak towards an edge it never sat on.
+	if (peak <= minLag || peak >= maxLag) return peak;
+	const [a, b, c] = [scores[peak - 1], scores[peak], scores[peak + 1]];
+	const curvature = a - 2 * b + c;
+	if (curvature >= 0) return peak;
+	const shift = (0.5 * (a - c)) / curvature;
+	return Math.abs(shift) < 1 ? peak + shift : peak;
+}
+
 /**
  * Autocorrelate an onset-strength envelope to find the beat period, then pick
  * the phase whose beat grid captures the most onset energy.
+ *
+ * `preferUsual` switches on the extra machinery a played-in take needs: the
+ * peak is interpolated, and the strongest periods are reranked by `tempoPrior`
+ * and `gridFit` instead of the raw winner being taken and folded. A take needs
+ * it because a player is a looser metronome than a recording, and because the
+ * octave error is the one that shows — written at twice the tempo the music
+ * still sounds right, so nothing but the notation ever catches it. Audio import
+ * does not ask for it: that path is tuned against real files, and this is not
+ * the moment to re-tune it.
  */
-function detectTempo(notes: RawNote[]): { bpm: number; beatOffsetSec: number } {
+function detectTempo(
+	notes: RawNote[],
+	{ preferUsual = false }: { preferUsual?: boolean } = {},
+): { bpm: number; beatOffsetSec: number } {
 	const span = Math.max(...notes.map((n) => n.startSec));
 	if (span <= 0 || notes.length < 4) return { bpm: 120, beatOffsetSec: 0 };
 
@@ -186,6 +292,7 @@ function detectTempo(notes: RawNote[]): { bpm: number; beatOffsetSec: number } {
 		size - 1,
 	);
 
+	const scores = new Float64Array(maxLag + 2);
 	let bestLag = 0;
 	let bestScore = -1;
 	for (let lag = minLag; lag <= maxLag; lag++) {
@@ -194,6 +301,7 @@ function detectTempo(notes: RawNote[]): { bpm: number; beatOffsetSec: number } {
 			score += envelope[i] * envelope[i + lag];
 		// Normalise by overlap so long lags are not penalised for less overlap.
 		score /= size - lag;
+		scores[lag] = score;
 		if (score > bestScore) {
 			bestScore = score;
 			bestLag = lag;
@@ -201,11 +309,49 @@ function detectTempo(notes: RawNote[]): { bpm: number; beatOffsetSec: number } {
 	}
 	if (bestLag === 0) return { bpm: 120, beatOffsetSec: 0 };
 
-	let bpm = 60 / (bestLag * ENVELOPE_RESOLUTION);
-	// Autocorrelation is octave-ambiguous; pull into a musically usual range.
-	while (bpm < 70) bpm *= 2;
-	while (bpm > 180) bpm /= 2;
-	bpm = Math.round(bpm);
+	let bpm: number;
+	if (preferUsual) {
+		// Rank the strongest periods by prior and by how writable each one makes
+		// the take. Ranking happens here rather than inside the loop above because
+		// grid fit jumps from lag to lag, and interpolating a peak needs a smooth
+		// curve to interpolate along. There is no folding into 70..180 either: the
+		// prior leans away from the extremes gently, and a genuine 64 bpm ballad
+		// should not be doubled into 128.
+		const peaks = peakLags(scores, minLag, maxLag, 6);
+		let best = -1;
+		bpm = 120;
+		for (const lag of peaks.length > 0 ? peaks : [bestLag]) {
+			const period = refinePeak(scores, lag, minLag, maxLag);
+			// Nothing in an autocorrelation says which level of the metre it
+			// found, and a syncopated bar can have no peak at the beat at all —
+			// a kick on 1 and the & of 2 repeats every two beats and every half
+			// beat, but never every one. So each peak also stands for its slower
+			// readings. Only slower: correlation locks onto the finest period
+			// that repeats, so the mistake it makes is always being too fast.
+			for (const multiple of [1, 2, 3, 4]) {
+				const candidate = Math.round(
+					60 / (period * multiple * ENVELOPE_RESOLUTION),
+				);
+				if (candidate < MIN_BPM) break;
+				const score =
+					scores[lag] * tempoPrior(candidate) * gridFit(notes, candidate);
+				if (score > best) {
+					best = score;
+					bpm = candidate;
+				}
+			}
+		}
+	} else {
+		// Deliberately unrefined and unweighted: this is the audio import path,
+		// which is tuned against real files. Interpolating the peak moves an
+		// answer sitting near the 180 boundary onto the other side of the fold
+		// below, which is a large change to make in passing.
+		bpm = 60 / (bestLag * ENVELOPE_RESOLUTION);
+		// Autocorrelation is octave-ambiguous; pull into a musically usual range.
+		while (bpm < 70) bpm *= 2;
+		while (bpm > 180) bpm /= 2;
+		bpm = Math.round(bpm);
+	}
 
 	return { bpm, beatOffsetSec: detectBeatOffset(notes, 60 / bpm) };
 }
@@ -219,15 +365,7 @@ export function beatOffsetFor(
 	tempo: number,
 	drumHits: DrumHit[] = [],
 ): number {
-	const rhythmic: RawNote[] = [
-		...notes,
-		...drumHits.map((hit) => ({
-			startSec: hit.timeSec,
-			endSec: hit.timeSec + 0.05,
-			midi: 38,
-			amplitude: hit.strength,
-		})),
-	];
+	const rhythmic = rhythmicOnsets(notes, drumHits);
 	if (rhythmic.length === 0 || tempo <= 0) return 0;
 	return detectBeatOffset(rhythmic, 60 / tempo);
 }
@@ -251,6 +389,56 @@ function detectBeatOffset(notes: RawNote[], period: number): number {
 		}
 	}
 	return best;
+}
+
+// ------------------------------------------------------------------- grid --
+
+/**
+ * Strokes closer together than this are one gesture rather than two positions —
+ * the same window the note entry path uses to call a chord a chord.
+ */
+const SIMULTANEOUS_SEC = 0.045;
+
+/** Beats per grid step, so a gap can be compared against the grids directly. */
+const GRID_BEATS: { grid: Grid; beats: number }[] = [
+	{ grid: 8, beats: 0.5 },
+	{ grid: 16, beats: 0.25 },
+	{ grid: 32, beats: 0.125 },
+];
+
+/**
+ * The finest straight subdivision the playing actually uses.
+ *
+ * Quantizing to a grid finer than what was played is not free: every hair of
+ * human timing survives as a thirty-second-note figure nobody intended, and the
+ * tieless model spends it on rests. So measure the shortest gap the player
+ * produced *repeatedly* — the 15th percentile of the gaps between onsets, which
+ * rides over one flam, one grace note, or one pad crosstalk — and take the
+ * coarsest grid that still holds it.
+ *
+ * Gaps are judged by ratio rather than by difference, because rhythm is heard
+ * multiplicatively: the boundary between a sixteenth and an eighth sits at
+ * their geometric mean, not halfway between them.
+ */
+function detectGrid(onsetsSec: number[], tempo: number): Grid {
+	if (tempo <= 0) return 16;
+	const sorted = [...onsetsSec].sort((a, b) => a - b);
+	const gaps: number[] = [];
+	for (let i = 1; i < sorted.length; i++) {
+		const gap = sorted[i] - sorted[i - 1];
+		if (gap > SIMULTANEOUS_SEC) gaps.push((gap * tempo) / 60);
+	}
+	// One gap is one interval, which says nothing about a subdivision; fall back
+	// to the sixteenth that has always been the default.
+	if (gaps.length < 2) return 16;
+
+	gaps.sort((a, b) => a - b);
+	const shortest = gaps[Math.floor(gaps.length * 0.15)];
+	for (const { grid, beats } of GRID_BEATS) {
+		const finer = GRID_BEATS.find((g) => g.grid > grid);
+		if (!finer || shortest >= Math.sqrt(beats * finer.beats)) return grid;
+	}
+	return 32;
 }
 
 // -------------------------------------------------------------------- key --
@@ -639,8 +827,21 @@ function drumTailTicks(hits: DrumHit[], tempo: number, grid: Grid): number {
 
 export interface PerformanceOptions {
 	instrumentId: string;
-	/** The score's tempo. A player follows it; it is not estimated from them. */
+	/**
+	 * The tempo to write against, or `"detect"` to read it out of the playing.
+	 * A player following a click is following the score's tempo and there is
+	 * nothing to estimate; a player playing free has to be measured.
+	 */
+	tempo: number | "detect";
+	/** The quantization grid, or `"detect"` to take it from the playing. */
+	grid: Grid | "detect";
+}
+
+export interface Performance {
+	events: ScoreEvent[];
+	/** The tempo the events were written against, given or detected. */
 	tempo: number;
+	/** The grid they were quantized to, given or detected. */
 	grid: Grid;
 }
 
@@ -649,30 +850,55 @@ export interface PerformanceOptions {
  *
  * This shares everything downstream of the clock with `arrange`: the same
  * quantizer, the same tieless duration decomposition, the same chord
- * collapsing. What it drops is the estimation. A recording arrives with an
- * unknown tempo and an unknown downbeat, both of which have to be guessed at;
- * a player is already following the score's tempo, and time zero is simply
- * their first note. So there is no beat offset to detect and no leading bars to
- * trim — the first thing they played lands on beat one.
+ * collapsing. What it drops is the *phase*. A recording arrives with an unknown
+ * downbeat that has to be guessed at; a take starts when the player starts, so
+ * time zero is simply their first note. There is no beat offset to detect and
+ * no leading bars to trim — the first thing they played lands on beat one.
+ *
+ * Tempo and grid are returned as well as used, because the caller has to write
+ * a detected tempo into the score: notating a take at 96 and then playing it at
+ * 120 is not a rounding error, it is a different piece.
  */
 export function eventsFromPerformance(
 	notes: RawNote[],
 	drumHits: DrumHit[],
 	options: PerformanceOptions,
-): ScoreEvent[] {
-	const { instrumentId, tempo, grid } = options;
-	if (getInstrument(instrumentId).playback === "drums") {
-		return buildDrumEvents(
-			drumHits,
-			tempo,
-			0,
-			grid,
-			0,
-			drumTailTicks(drumHits, tempo, grid),
-		);
-	}
-	const chords = groupIntoChords(quantize(notes, tempo, 0, grid));
-	return buildEvents(chords, { instrumentId }, grid, 0);
+): Performance {
+	const { instrumentId } = options;
+	const rhythmic = rhythmicOnsets(notes, drumHits);
+
+	const tempo =
+		options.tempo === "detect"
+			? detectTempo(rhythmic, { preferUsual: true }).bpm
+			: options.tempo;
+	// Detected after the tempo and never before it: a gap of a third of a second
+	// is a sixteenth or an eighth depending entirely on how fast this is.
+	const grid =
+		options.grid === "detect"
+			? detectGrid(
+					rhythmic.map((note) => note.startSec),
+					tempo,
+				)
+			: options.grid;
+
+	const events =
+		getInstrument(instrumentId).playback === "drums"
+			? buildDrumEvents(
+					drumHits,
+					tempo,
+					0,
+					grid,
+					0,
+					drumTailTicks(drumHits, tempo, grid),
+				)
+			: buildEvents(
+					groupIntoChords(quantize(notes, tempo, 0, grid)),
+					{ instrumentId },
+					grid,
+					0,
+				);
+
+	return { events, tempo, grid };
 }
 
 /** Turn transcribed notes into a playable, renderable `Score`.

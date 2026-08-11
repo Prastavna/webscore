@@ -111,6 +111,14 @@ export const useScoreStore = defineStore("score", {
 			const part = state.score.parts[state.cursor.partIndex];
 			return part?.events[state.cursor.eventIndex] ?? null;
 		},
+		/**
+		 * Whether anything is written anywhere yet. An empty score has nothing to
+		 * disagree with, which is what makes it safe for a recording to set the
+		 * tempo rather than follow it.
+		 */
+		hasNotes(state): boolean {
+			return state.score.parts.some((part) => part.events.length > 0);
+		},
 	},
 
 	actions: {
