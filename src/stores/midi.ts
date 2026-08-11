@@ -9,7 +9,7 @@ import { defineStore } from "pinia";
 
 import { type Grid, eventsFromPerformance } from "@/core/arrange";
 import type { DrumHit } from "@/core/drums";
-import { drumForDeviceNote, getInstrument } from "@/core/instruments";
+import { drumForDeviceNote, getDrum, getInstrument } from "@/core/instruments";
 import { type MidiDevice, type MidiStatus, midiPorts } from "@/core/midi";
 import { midiToName } from "@/core/pitch";
 import { type MidiOut, player } from "@/core/playback";
@@ -49,6 +49,32 @@ const GRID_NAMES: Record<Grid, string> = {
 	16: "sixteenths",
 	32: "thirty-seconds",
 };
+
+/**
+ * The last take, kept raw after it has been written in.
+ *
+ * Quantization is a guess, and the only way to fix a wrong guess used to be
+ * playing the whole thing again. Holding the performance itself makes every
+ * reading revisable: the take can be requantized onto another grid, or its
+ * detected tempo halved or doubled, and the events it wrote are swapped for
+ * the new reading in place.
+ */
+export interface LastTake {
+	notes: RawNote[];
+	drums: DrumHit[];
+	/** What the take wrote into the score, so a re-read can find and swap it. */
+	eventIds: string[];
+	partId: string;
+	/** The tempo the current reading was written against. */
+	tempo: number;
+	/** Whether that tempo was read off the playing rather than off the score. */
+	tempoDetected: boolean;
+	/** The grid the current reading is quantized to. */
+	grid: Grid;
+}
+
+/** Timers driving a raw-take audition. Module-level: they are not state. */
+let auditionTimers: number[] = [];
 
 export type CcAction =
 	| "record"
@@ -187,15 +213,13 @@ interface MidiState {
 	 */
 	grid: GridSetting;
 	/**
-	 * What the last take was read as — "100 bpm, sixteenths" — or "" when
-	 * nothing was inferred because both were given.
-	 *
-	 * Kept rather than only announced: inserting the take moves the cursor, and
-	 * the cursor announces itself in the same tick, so the sentence about the
-	 * take is gone before it can be read. A guess the app made about your
-	 * playing should stay on screen next to the control that made it.
+	 * The last take, raw, plus what it was read as. Kept rather than only
+	 * announced: a guess the app made about your playing should stay on screen,
+	 * revisable, next to the controls that made it.
 	 */
-	lastTakeReading: string;
+	lastTake: LastTake | null;
+	/** True while the raw take is being played back for comparison. */
+	auditioning: boolean;
 	/** Whether a click runs under the take, and defines where its beats are. */
 	click: boolean;
 	/** Bars of clicking before capture starts. Zero still gives one downbeat. */
@@ -262,7 +286,8 @@ export const useMidiStore = defineStore("midi", {
 		recording: false,
 		countingIn: false,
 		grid: "auto",
-		lastTakeReading: "",
+		lastTake: null,
+		auditioning: false,
 		click: true,
 		countInBars: 1,
 		latencyMs: 0,
@@ -307,6 +332,11 @@ export const useMidiStore = defineStore("midi", {
 		/** Held notes as they will be written, which is what the rail names. */
 		heldPitches: (state) =>
 			state.held.map((m) => clampMidi(m + state.octaveShift * 12)),
+		/** The take card's sentence about the current reading. */
+		takeSummary: (state) =>
+			state.lastTake
+				? `${state.lastTake.tempo} bpm, ${GRID_NAMES[state.lastTake.grid]}`
+				: "",
 	},
 
 	actions: {
@@ -389,7 +419,9 @@ export const useMidiStore = defineStore("midi", {
 			if (!this.listening) return;
 			// Arming a take mid-measurement means the measurement lost.
 			if (this.calibrating) this.endCalibration();
-			this.lastTakeReading = "";
+			// A new take supersedes the card; the old reading stands as written.
+			this.stopAudition();
+			this.lastTake = null;
 			this.takeStart = null;
 			this.takeNotes = [];
 			this.takeDrums = [];
@@ -481,10 +513,10 @@ export const useMidiStore = defineStore("midi", {
 				grid: this.grid === "auto" ? "detect" : this.grid,
 			});
 			const played = this.takeNotes.length + this.takeDrums.length;
-			this.takeNotes = [];
-			this.takeDrums = [];
 
 			if (take.events.length === 0) {
+				this.takeNotes = [];
+				this.takeDrums = [];
 				ui.announce("Nothing that was played fits this part.");
 				return;
 			}
@@ -494,11 +526,24 @@ export const useMidiStore = defineStore("midi", {
 			// played at and one undo puts both back.
 			if (detectTempo) score.setTempo(take.tempo);
 
+			// The raw performance moves into the card rather than being dropped,
+			// which is what lets a wrong reading be fixed without a replay.
+			this.lastTake = {
+				notes: this.takeNotes,
+				drums: this.takeDrums,
+				eventIds: take.events.map((e) => e.id),
+				partId: part.id,
+				tempo: take.tempo,
+				tempoDetected: detectTempo,
+				grid: take.grid,
+			};
+			this.takeNotes = [];
+			this.takeDrums = [];
+
 			const inferred = [
 				detectTempo ? `${take.tempo} bpm` : null,
 				this.grid === "auto" ? GRID_NAMES[take.grid] : null,
 			].filter(Boolean);
-			this.lastTakeReading = inferred.join(", ");
 			ui.announce(
 				`${played} ${played === 1 ? "note" : "notes"} recorded into ${part.name}.` +
 					(inferred.length > 0 ? ` Read as ${inferred.join(", ")}.` : ""),
@@ -512,6 +557,132 @@ export const useMidiStore = defineStore("midi", {
 
 		setGrid(grid: GridSetting) {
 			this.grid = grid;
+		},
+
+		/**
+		 * Quantize the kept take again and swap the new reading into the score.
+		 *
+		 * `tempo` rescales what a beat is, which rewrites every note's length at
+		 * once — the fix for a free take read at double or half speed. When the
+		 * tempo moves, the caller passes `"auto"` for the grid: the sixteenths of
+		 * the old tempo are the eighths of the new one, so a grid chosen earlier
+		 * no longer means what it meant.
+		 */
+		rereadTake(grid: GridSetting, tempo?: number) {
+			const take = this.lastTake;
+			if (!take || this.recording) return;
+			this.stopAudition();
+			const ui = useUiStore();
+			const score = useScoreStore();
+			const part = score.score.parts.find((p) => p.id === take.partId);
+			if (!part) {
+				this.lastTake = null;
+				ui.announce("The part this take was written into is gone.");
+				return;
+			}
+			const reading = eventsFromPerformance(take.notes, take.drums, {
+				instrumentId: part.instrumentId,
+				tempo: tempo ?? take.tempo,
+				grid: grid === "auto" ? "detect" : grid,
+			});
+			if (!score.replaceEvents(take.partId, take.eventIds, reading.events)) {
+				// The passage has been edited since; re-reading over an edit made on
+				// purpose would be worse than letting the card go.
+				this.lastTake = null;
+				ui.announce("The take has been edited, so it can't be re-read.");
+				return;
+			}
+			// After the swap, so its snapshot holds the old tempo and one undo
+			// puts both back — same order as the original insert.
+			if (tempo !== undefined && take.tempoDetected) score.setTempo(tempo);
+			take.eventIds = reading.events.map((e) => e.id);
+			take.tempo = reading.tempo;
+			take.grid = reading.grid;
+			ui.announce(
+				`Re-read as ${reading.tempo} bpm, ${GRID_NAMES[reading.grid]}.`,
+			);
+		},
+
+		/** Halve or double a detected tempo — the octave the guesser can miss. */
+		scaleTakeTempo(factor: 0.5 | 2) {
+			const take = this.lastTake;
+			if (!take?.tempoDetected) return;
+			const tempo = Math.round(take.tempo * factor);
+			if (tempo < 20 || tempo > 400) return;
+			this.rereadTake("auto", tempo);
+		},
+
+		/**
+		 * Play the take back as it was performed, not as it was written.
+		 *
+		 * The card's question is "did the app hear me right?", and answering it
+		 * needs both halves: Play gives the quantized score, this gives the raw
+		 * timing it was read from.
+		 */
+		auditionTake() {
+			if (this.auditioning) {
+				this.stopAudition();
+				return;
+			}
+			const take = this.lastTake;
+			if (!take || this.recording) return;
+			const part = useScoreStore().score.parts.find(
+				(p) => p.id === take.partId,
+			);
+			const kind = getInstrument(part?.instrumentId ?? "").playback;
+			player.unlock();
+			this.auditioning = true;
+			let endSec = 0;
+			const schedule = (atSec: number, fire: () => void) => {
+				auditionTimers.push(window.setTimeout(fire, atSec * 1000));
+				endSec = Math.max(endSec, atSec);
+			};
+			if (kind === "drums") {
+				for (const hit of take.drums) {
+					const drum = getDrum(hit.drum);
+					schedule(hit.timeSec, () =>
+						player.preview(
+							"drums",
+							drum.gmMidi,
+							Math.max(20, Math.round(hit.strength * 127)),
+						),
+					);
+				}
+			} else {
+				for (const note of take.notes) {
+					schedule(note.startSec, () =>
+						player.preview(
+							kind,
+							note.midi,
+							Math.max(20, Math.round(note.amplitude * 127)),
+							Math.max(0.15, note.endSec - note.startSec),
+						),
+					);
+				}
+			}
+			schedule(endSec + 1, () => this.stopAudition());
+		},
+
+		stopAudition() {
+			for (const timer of auditionTimers) clearTimeout(timer);
+			auditionTimers = [];
+			this.auditioning = false;
+		},
+
+		/** Close the card; the reading stands as written. */
+		keepTake() {
+			this.stopAudition();
+			this.lastTake = null;
+		},
+
+		/** Throw the written reading away and arm another take. */
+		retryTake() {
+			const take = this.lastTake;
+			if (!take || this.recording) return;
+			this.stopAudition();
+			useScoreStore().replaceEvents(take.partId, take.eventIds, []);
+			this.lastTake = null;
+			void this.startRecording();
 		},
 
 		setCountInBars(bars: number) {

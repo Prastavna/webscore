@@ -369,6 +369,37 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		/**
+		 * Swap one written passage for another, as one undoable step.
+		 *
+		 * This is what lets a recorded take be re-read after the fact: the raw
+		 * performance is quantized again and the events the last reading produced
+		 * are traded for the new ones, wherever the passage now sits. False when
+		 * none of the ids survive — the passage has been edited away, and quietly
+		 * inserting next to nothing would scatter notes into an edit somebody made
+		 * on purpose.
+		 */
+		replaceEvents(
+			partId: string,
+			ids: string[],
+			events: ScoreEvent[],
+		): boolean {
+			const partIndex = this.score.parts.findIndex((p) => p.id === partId);
+			const part = this.score.parts[partIndex];
+			if (!part) return false;
+			const idSet = new Set(ids);
+			const first = part.events.findIndex((e) => idSet.has(e.id));
+			if (first === -1) return false;
+			this.snapshot();
+			// Everything before `first` survives the filter unmoved, so the new
+			// passage lands exactly where the old one began.
+			const kept = part.events.filter((e) => !idSet.has(e.id));
+			kept.splice(first, 0, ...events);
+			part.events = kept;
+			this.cursor = { partIndex, eventIndex: first + events.length };
+			return true;
+		},
+
+		/**
 		 * Note entry from a MIDI instrument, where the pitch arrives exact rather
 		 * than being inferred from a letter and the note before it.
 		 *

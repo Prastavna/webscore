@@ -530,6 +530,80 @@ function onTimeSigChange(e: Event) {
 					}}
 				</button>
 
+				<!-- The take card: the reading the app made, kept revisable. The raw
+				     performance is still held, so a wrong guess is a click here
+				     rather than a replay. -->
+				<div
+					v-if="midi.lastTake && !midi.recording"
+					class="mt-1.5 space-y-1.5 rounded-md border border-rule-2 p-1.5"
+				>
+					<p class="text-[11.5px] text-ink-2">
+						Take read as <span class="numeral">{{ midi.takeSummary }}</span
+						>.
+					</p>
+
+					<label class="block">
+						<span class="field-label">Re-read as</span>
+						<select
+							:value="midi.lastTake.grid"
+							class="field w-full"
+							aria-label="Re-read the take on another grid"
+							@change="
+								midi.rereadTake(
+									gridSetting(($event.target as HTMLSelectElement).value),
+								)
+							"
+						>
+							<option value="auto">Whatever was played</option>
+							<option :value="8">Eighth notes</option>
+							<option :value="16">Sixteenth notes</option>
+							<option :value="32">Thirty-second notes</option>
+						</select>
+					</label>
+
+					<div v-if="midi.lastTake.tempoDetected" class="flex gap-1.5">
+						<button
+							class="chip flex-1 justify-center"
+							title="The tempo was guessed — was it read twice too fast?"
+							@click="midi.scaleTakeTempo(0.5)"
+						>
+							Half tempo
+						</button>
+						<button
+							class="chip flex-1 justify-center"
+							title="The tempo was guessed — was it read twice too slow?"
+							@click="midi.scaleTakeTempo(2)"
+						>
+							Double tempo
+						</button>
+					</div>
+
+					<div class="flex gap-1.5">
+						<button
+							class="chip flex-1 justify-center"
+							:aria-pressed="midi.auditioning"
+							title="Play back what you actually played, raw timing and all"
+							@click="midi.auditionTake()"
+						>
+							{{ midi.auditioning ? "Stop" : "Hear the take" }}
+						</button>
+						<button
+							class="chip flex-1 justify-center"
+							title="Remove this take from the score and record again"
+							@click="midi.retryTake()"
+						>
+							Retry
+						</button>
+						<button
+							class="chip flex-1 justify-center"
+							title="Close this card; the notation stays"
+							@click="midi.keepTake()"
+						>
+							Keep
+						</button>
+					</div>
+				</div>
+
 				<div class="mt-1.5 flex items-center gap-1.5">
 					<button
 						class="chip flex-1 justify-center"
@@ -579,12 +653,6 @@ function onTimeSigChange(e: Event) {
 						<option :value="16">Sixteenth notes</option>
 						<option :value="32">Thirty-second notes</option>
 					</select>
-					<span
-						v-if="midi.lastTakeReading"
-						class="mt-1 block text-[10.5px] text-ink-3"
-					>
-						Last take read as {{ midi.lastTakeReading }}.
-					</span>
 				</label>
 
 				<label class="mt-1.5 block">
