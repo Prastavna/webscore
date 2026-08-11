@@ -29,8 +29,8 @@ import {
 import { findStringFret } from "./pitch";
 import type { RawNote } from "./transcribe";
 
-/** Straight-note grids only — the model has no tuplet support. */
-export type Grid = 8 | 16 | 32;
+/** Quantization grids: divisions of a whole note. 12 is triplet eighths. */
+export type Grid = 8 | 12 | 16 | 32;
 
 export interface PartSpec {
 	instrumentId: string;
@@ -465,9 +465,34 @@ function detectGrid(onsetsSec: number[], tempo: number): Grid {
 	const sixteenths = gaps.filter(
 		(g) => g >= sixteenthFloor && g < sixteenthCeil,
 	).length;
-	if (thirtySeconds >= REPEATED_GAPS) return 32;
-	if (sixteenths >= REPEATED_GAPS && coarsest === 8) return 16;
-	return coarsest;
+	let resolved: Grid = coarsest;
+	if (thirtySeconds >= REPEATED_GAPS) resolved = 32;
+	else if (sixteenths >= REPEATED_GAPS && coarsest === 8) resolved = 16;
+
+	// Swing lives at thirds of a beat, and a straight grid reads it as a limp:
+	// the long gap of a swung pair falls between an eighth and a dotted eighth,
+	// the short one between a sixteenth and an eighth. So when enough gaps sit
+	// squarely on thirds that no straight grid explains, and the take as a
+	// whole fits thirds clearly better, the triplet grid wins. Whole-beat gaps
+	// count for neither side — every grid holds them.
+	const stepError = (g: number, stepBeats: number) => {
+		const steps = g / stepBeats;
+		return Math.min(1, Math.abs(steps - Math.round(steps)) / 0.5);
+	};
+	const third = 1 / 3;
+	const onThirds = gaps.filter(
+		(g) => Math.round(g / third) % 3 !== 0 && stepError(g, third) < 0.25,
+	).length;
+	if (onThirds >= REPEATED_GAPS) {
+		const straightStep = 4 / resolved;
+		const straightError =
+			gaps.reduce((sum, g) => sum + stepError(g, straightStep), 0) /
+			gaps.length;
+		const tripletError =
+			gaps.reduce((sum, g) => sum + stepError(g, third), 0) / gaps.length;
+		if (tripletError < straightError * 0.7) return 12;
+	}
+	return resolved;
 }
 
 // -------------------------------------------------------------------- key --
@@ -542,16 +567,85 @@ const SHORTEST_TICKS = LEGAL_DURATIONS[LEGAL_DURATIONS.length - 1].ticks;
 /** Greedily cover `ticks` with legal durations, longest first. */
 export function decompose(
 	ticks: number,
-): { duration: Duration; dotted: boolean }[] {
-	const parts: { duration: Duration; dotted: boolean }[] = [];
+): { duration: Duration; dotted: boolean; ticks: number }[] {
+	const parts: { duration: Duration; dotted: boolean; ticks: number }[] = [];
 	let left = ticks;
 	while (left >= SHORTEST_TICKS) {
 		const fit = LEGAL_DURATIONS.find((d) => d.ticks <= left);
 		if (!fit) break;
-		parts.push({ duration: fit.duration, dotted: fit.dotted });
+		parts.push({
+			duration: fit.duration,
+			dotted: fit.dotted,
+			ticks: fit.ticks,
+		});
 		left -= fit.ticks;
 	}
 	return parts;
+}
+
+/** One third of a beat: the step of the triplet-eighth grid. */
+const TRIPLET_STEP = PPQ / 3;
+
+/**
+ * Cover `ticks` with durations legal on the triplet grid, beat-aware.
+ *
+ * From a beat line, straight durations serve — three triplet eighths in a row
+ * are just a quarter — and partial beats are filled with triplet units. The
+ * phase matters because a bracket has to add up to a whole beat: a straight
+ * quarter started a third of the way into a beat could never be bracketed, so
+ * the beat under way is finished in triplet units first.
+ */
+function decomposeTriplet(
+	ticks: number,
+	phase: number,
+): { duration: Duration; dotted: boolean; ticks: number; triplet: boolean }[] {
+	const parts: {
+		duration: Duration;
+		dotted: boolean;
+		ticks: number;
+		triplet: boolean;
+	}[] = [];
+	let left = ticks;
+	let at = ((phase % PPQ) + PPQ) % PPQ;
+	while (left >= TRIPLET_STEP) {
+		if (at === 0) {
+			// Whole beats take ordinary durations, dotted ones included: only a
+			// value that ends on a beat line keeps the brackets whole.
+			const straight = LEGAL_DURATIONS.find(
+				(d) => d.ticks % PPQ === 0 && d.ticks <= left,
+			);
+			if (straight) {
+				parts.push({ ...straight, triplet: false });
+				left -= straight.ticks;
+				continue;
+			}
+		}
+		const room = PPQ - at;
+		const take =
+			left >= TRIPLET_STEP * 2 && room >= TRIPLET_STEP * 2
+				? TRIPLET_STEP * 2
+				: TRIPLET_STEP;
+		parts.push({
+			duration: take === TRIPLET_STEP ? "8" : "q",
+			dotted: false,
+			ticks: take,
+			triplet: true,
+		});
+		left -= take;
+		at = (at + take) % PPQ;
+	}
+	return parts;
+}
+
+/** The decomposition the grid calls for; only the triplet grid brackets. */
+function cover(
+	ticks: number,
+	at: number,
+	grid: Grid,
+): { duration: Duration; dotted: boolean; ticks: number; triplet: boolean }[] {
+	return grid === 12
+		? decomposeTriplet(ticks, at)
+		: decompose(ticks).map((part) => ({ ...part, triplet: false }));
 }
 
 // -------------------------------------------------------------- arranging --
@@ -693,13 +787,21 @@ function buildEvents(
 	const step = gridTicks(grid);
 	const events: ScoreEvent[] = [];
 
+	let cursor = 0;
 	const rest = (ticks: number) => {
-		for (const { duration, dotted } of decompose(ticks)) {
-			events.push({ id: newId(), duration, dotted, rest: true, notes: [] });
+		for (const part of cover(ticks, cursor, grid)) {
+			events.push({
+				id: newId(),
+				duration: part.duration,
+				dotted: part.dotted,
+				rest: true,
+				notes: [],
+				triplet: part.triplet || undefined,
+			});
+			cursor += part.ticks;
 		}
 	};
 
-	let cursor = 0;
 	for (let i = 0; i < chords.length; i++) {
 		const chord = chords[i];
 		const start = chord.startTick - startOffset;
@@ -717,9 +819,9 @@ function buildEvents(
 
 		// No ties in the model: the note takes the longest duration that fits and
 		// the leftover becomes rests, so the next note still lands on its beat.
-		const [head] = decompose(held);
+		const [head] = cover(held, cursor, grid);
 		if (!head) continue;
-		const headTicks = DURATION_TICKS[head.duration] * (head.dotted ? 1.5 : 1);
+		const headTicks = head.ticks;
 
 		const used: number[] = [];
 		const notes = chord.notes
@@ -739,17 +841,117 @@ function buildEvents(
 			dotted: head.dotted,
 			rest: false,
 			notes,
+			triplet: head.triplet || undefined,
 		});
 		cursor = start + headTicks;
 
 		const gap = Math.min(nextStart, start + Math.max(held, headTicks)) - cursor;
-		if (gap > 0) {
-			rest(gap);
-			cursor += gap;
-		}
+		if (gap > 0) rest(gap);
 	}
 
 	return events;
+}
+
+/** Closer than this is hardware double-triggering, not a played ornament. */
+const DOUBLE_TRIGGER_SEC = 0.012;
+
+/** Same-pad strokes with every gap inside this are a roll, not a rhythm. */
+const ROLL_GAP_SEC = 0.08;
+
+/** Fewer strokes than this is a double or a drag, not a roll. */
+const ROLL_MIN_STROKES = 4;
+
+/** A drum hit after coalescing: main strokes only, ornaments folded in. */
+interface DrumStroke {
+	timeSec: number;
+	drum: DrumKey;
+	strength: number;
+	/** Strokes that landed just ahead of this one, written as grace notes. */
+	graces: DrumKey[];
+	/** Set when this stroke stands for a roll, with when the roll ended. */
+	rollEndSec?: number;
+}
+
+/**
+ * Fold ornaments out of the raw hits before anything measures them.
+ *
+ * Played fast enough, strokes stop being rhythm and become texture, and a
+ * quantizer that treats them as rhythm writes nonsense: a buzz roll turns
+ * into a bar of thirty-seconds and drags the whole take's grid down with it,
+ * and a flam is close enough to its main note to be merged away entirely. So
+ * each pad's stream is read for gestures first — a run of fast strokes
+ * becomes one stroke that remembers how long it lasted, a stroke landing just
+ * ahead of another becomes its grace note, and anything closer than a human
+ * hand can play is double-triggering and merges silently. What remains is
+ * rhythm, and only rhythm reaches the grid.
+ */
+function coalesceStrokes(hits: DrumHit[]): DrumStroke[] {
+	const byDrum = new Map<DrumKey, DrumHit[]>();
+	for (const hit of hits) {
+		const list = byDrum.get(hit.drum);
+		if (list) list.push(hit);
+		else byDrum.set(hit.drum, [hit]);
+	}
+
+	const strokes: DrumStroke[] = [];
+	for (const [drum, list] of byDrum) {
+		list.sort((a, b) => a.timeSec - b.timeSec);
+
+		// Rolls first, because a roll's inner strokes must not become flams.
+		const singles: DrumStroke[] = [];
+		let i = 0;
+		while (i < list.length) {
+			let j = i;
+			while (
+				j + 1 < list.length &&
+				list[j + 1].timeSec - list[j].timeSec <= ROLL_GAP_SEC
+			) {
+				j++;
+			}
+			if (j - i + 1 >= ROLL_MIN_STROKES) {
+				singles.push({
+					timeSec: list[i].timeSec,
+					drum,
+					strength: Math.max(...list.slice(i, j + 1).map((h) => h.strength)),
+					graces: [],
+					rollEndSec: list[j].timeSec,
+				});
+			} else {
+				for (let k = i; k <= j; k++) {
+					singles.push({
+						timeSec: list[k].timeSec,
+						drum,
+						strength: list[k].strength,
+						graces: [],
+					});
+				}
+			}
+			i = j + 1;
+		}
+
+		// Then the ornaments among what is left. The main note of a flam is the
+		// later stroke — the grace leans into the beat, it does not sit on it.
+		const kept: DrumStroke[] = [];
+		for (const stroke of singles) {
+			const prev = kept[kept.length - 1];
+			const gap = prev
+				? stroke.timeSec - prev.timeSec
+				: Number.POSITIVE_INFINITY;
+			if (prev && prev.rollEndSec === undefined && gap <= SIMULTANEOUS_SEC) {
+				if (gap <= DOUBLE_TRIGGER_SEC && stroke.rollEndSec === undefined) {
+					prev.strength = Math.max(prev.strength, stroke.strength);
+					continue;
+				}
+				stroke.graces = [...prev.graces, prev.drum];
+				kept[kept.length - 1] = stroke;
+				continue;
+			}
+			kept.push(stroke);
+		}
+		strokes.push(...kept);
+	}
+
+	return strokes.sort((a, b) => a.timeSec - b.timeSec);
 }
 
 /**
@@ -757,7 +959,7 @@ function buildEvents(
  * event simply runs until the next hit — the notation shows rhythm, not sustain.
  */
 function buildDrumEvents(
-	hits: DrumHit[],
+	strokes: DrumStroke[],
 	tempo: number,
 	beatOffsetSec: number,
 	grid: Grid,
@@ -767,33 +969,36 @@ function buildDrumEvents(
 ): ScoreEvent[] {
 	const step = gridTicks(grid);
 	const ticksPerSecond = (tempo / 60) * PPQ;
-
-	// Simultaneous strokes (kick + hi-hat) become one chord on the staff.
-	//
-	// The same pad twice inside one grid step is different: that is a double
-	// stroke, and folding it into the chord set would silently write one hit
-	// where two were played. The second stroke takes the next free slot instead
-	// — unless the two arrivals sit inside the simultaneity window, where they
-	// are one gesture (a double trigger, or crosstalk) and merging is right.
-	const byTick = new Map<number, Set<DrumKey>>();
-	const lastStruck = new Map<DrumKey, number>();
-	const chronological = [...hits].sort((a, b) => a.timeSec - b.timeSec);
-	for (const hit of chronological) {
-		let tick = Math.max(
+	const snap = (sec: number) =>
+		Math.max(
 			0,
-			Math.round(((hit.timeSec - beatOffsetSec) * ticksPerSecond) / step) *
-				step,
+			Math.round(((sec - beatOffsetSec) * ticksPerSecond) / step) * step,
 		);
-		const previous = lastStruck.get(hit.drum);
-		lastStruck.set(hit.drum, hit.timeSec);
-		const oneGesture =
-			previous !== undefined && hit.timeSec - previous <= SIMULTANEOUS_SEC;
-		if (!oneGesture) {
-			while (byTick.get(tick)?.has(hit.drum)) tick += step;
+
+	// Simultaneous strokes (kick + hi-hat) become one chord on the staff. The
+	// same pad twice on one slot is different: coalescing already folded away
+	// everything closer than a played double, so what remains is a double
+	// stroke, and it takes the next slot rather than vanishing into the set.
+	interface Slot {
+		drums: Set<DrumKey>;
+		graces: DrumKey[];
+		rollEndTick?: number;
+	}
+	const byTick = new Map<number, Slot>();
+	const chronological = [...strokes].sort((a, b) => a.timeSec - b.timeSec);
+	for (const stroke of chronological) {
+		let tick = snap(stroke.timeSec);
+		while (byTick.get(tick)?.drums.has(stroke.drum)) tick += step;
+		const slot = byTick.get(tick) ?? { drums: new Set<DrumKey>(), graces: [] };
+		slot.drums.add(stroke.drum);
+		slot.graces.push(...stroke.graces);
+		if (stroke.rollEndSec !== undefined) {
+			slot.rollEndTick = Math.max(
+				slot.rollEndTick ?? 0,
+				snap(stroke.rollEndSec),
+			);
 		}
-		const existing = byTick.get(tick);
-		if (existing) existing.add(hit.drum);
-		else byTick.set(tick, new Set([hit.drum]));
+		byTick.set(tick, slot);
 	}
 
 	const ordered = [...byTick.entries()].sort((a, b) => a[0] - b[0]);
@@ -801,13 +1006,21 @@ function buildDrumEvents(
 	let cursor = 0;
 
 	const rest = (ticks: number) => {
-		for (const { duration, dotted } of decompose(ticks)) {
-			events.push({ id: newId(), duration, dotted, rest: true, notes: [] });
+		for (const part of cover(ticks, cursor, grid)) {
+			events.push({
+				id: newId(),
+				duration: part.duration,
+				dotted: part.dotted,
+				rest: true,
+				notes: [],
+				triplet: part.triplet || undefined,
+			});
+			cursor += part.ticks;
 		}
 	};
 
 	for (let i = 0; i < ordered.length; i++) {
-		const [tick, drums] = ordered[i];
+		const [tick, slot] = ordered[i];
 		const start = tick - startOffset;
 		if (start < cursor) continue;
 		if (start > cursor) rest(start - cursor);
@@ -817,24 +1030,37 @@ function buildDrumEvents(
 				? ordered[i + 1][0] - startOffset
 				: start + (tailTicks ?? step);
 		// Cap at one beat: drum parts read as rhythm, and a held whole-note kick
-		// before a long gap is misleading. Any leftover becomes rests next pass.
-		const span = Math.max(step, Math.min(nextStart - start, PPQ));
-		const [head] = decompose(span);
+		// before a long gap is misleading. A roll is the exception — its strokes
+		// really did sound for that long, so it may run to a half note.
+		const cap =
+			slot.rollEndTick !== undefined
+				? Math.min(2 * PPQ, Math.max(PPQ, slot.rollEndTick - tick + step))
+				: PPQ;
+		const span = Math.max(step, Math.min(nextStart - start, cap));
+		const [head] = cover(span, cursor, grid);
 		if (!head) continue;
-		const headTicks = DURATION_TICKS[head.duration] * (head.dotted ? 1.5 : 1);
 
 		events.push({
 			id: newId(),
 			duration: head.duration,
 			dotted: head.dotted,
 			rest: false,
-			notes: [...drums].map((key) => ({
+			notes: [...slot.drums].map((key) => ({
 				midi: getDrum(key).gmMidi,
 				drum: key,
 			})),
+			triplet: head.triplet || undefined,
+			graceNotes:
+				slot.graces.length > 0
+					? slot.graces.map((key) => ({
+							midi: getDrum(key).gmMidi,
+							drum: key,
+						}))
+					: undefined,
+			tremolo: slot.rollEndTick !== undefined ? 3 : undefined,
 		});
 		// The next iteration's leading rest covers anything up to the next hit.
-		cursor = start + headTicks;
+		cursor = start + head.ticks;
 	}
 
 	return events;
@@ -909,7 +1135,17 @@ export function eventsFromPerformance(
 	options: PerformanceOptions,
 ): Performance {
 	const { instrumentId } = options;
-	const rhythmic = rhythmicOnsets(notes, drumHits);
+	const isDrums = getInstrument(instrumentId).playback === "drums";
+
+	// Ornaments are folded away before anything is measured: a roll's strokes
+	// would otherwise read as a thirty-second grid for the whole take, and a
+	// flam as a subdivision somebody meant. For a drum part the coalesced
+	// strokes are also the rhythmic evidence — the raw pitched twins of each
+	// pad would smuggle the ornaments right back in.
+	const strokes = isDrums ? coalesceStrokes(drumHits) : [];
+	const rhythmic = isDrums
+		? rhythmicOnsets([], strokes)
+		: rhythmicOnsets(notes, drumHits);
 
 	const tempo =
 		options.tempo === "detect"
@@ -925,22 +1161,21 @@ export function eventsFromPerformance(
 				)
 			: options.grid;
 
-	const events =
-		getInstrument(instrumentId).playback === "drums"
-			? buildDrumEvents(
-					drumHits,
-					tempo,
-					0,
-					grid,
-					0,
-					drumTailTicks(drumHits, tempo, grid),
-				)
-			: buildEvents(
-					groupIntoChords(quantize(notes, tempo, 0, grid)),
-					{ instrumentId },
-					grid,
-					0,
-				);
+	const events = isDrums
+		? buildDrumEvents(
+				strokes,
+				tempo,
+				0,
+				grid,
+				0,
+				drumTailTicks(strokes, tempo, grid),
+			)
+		: buildEvents(
+				groupIntoChords(quantize(notes, tempo, 0, grid)),
+				{ instrumentId },
+				grid,
+				0,
+			);
 
 	return { events, tempo, grid };
 }
@@ -1032,7 +1267,7 @@ export function arrange(
 			events:
 				instrument.playback === "drums"
 					? buildDrumEvents(
-							drumHits,
+							coalesceStrokes(drumHits),
 							options.tempo,
 							options.beatOffsetSec,
 							options.grid,

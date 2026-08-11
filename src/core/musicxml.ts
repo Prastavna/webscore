@@ -80,6 +80,12 @@ function noteXml(
 	parts.push(`<duration>${eventTicks(event)}</duration>`);
 	parts.push(`<type>${TYPE_NAMES[event.duration]}</type>`);
 	if (event.dotted) parts.push("<dot/>");
+	if (event.triplet) {
+		parts.push(
+			"<time-modification><actual-notes>3</actual-notes>" +
+				"<normal-notes>2</normal-notes></time-modification>",
+		);
+	}
 	if (note?.string && note.fret !== undefined) {
 		parts.push(
 			"<notations><technical>" +
@@ -87,8 +93,29 @@ function noteXml(
 				"</technical></notations>",
 		);
 	}
+	if (event.tremolo && !isChordNote && !event.rest) {
+		parts.push(
+			`<notations><ornaments><tremolo type="single">${event.tremolo}</tremolo></ornaments></notations>`,
+		);
+	}
 	parts.push("</note>");
 	return parts.join("");
+}
+
+/** A grace note: struck ahead of the beat, so it carries no duration. */
+function graceXml(note: NotePitch, isDrums: boolean): string {
+	let body: string;
+	if (isDrums) {
+		const drum = note.drum ? drumByMidi(note.midi) : undefined;
+		const staffKey = drum?.staffKey ?? "c/5";
+		const [step, octave] = staffKey.split("/");
+		body =
+			`<unpitched><display-step>${step.toUpperCase()}</display-step>` +
+			`<display-octave>${octave}</display-octave></unpitched>`;
+	} else {
+		body = pitchXml(note.midi);
+	}
+	return `<note><grace slash="yes"/>${body}<type>eighth</type></note>`;
 }
 
 export function exportMusicXml(score: Score): string {
@@ -141,6 +168,9 @@ export function exportMusicXml(score: Score): string {
 				);
 			}
 			for (const event of measure) {
+				for (const grace of event.graceNotes ?? []) {
+					lines.push(graceXml(grace, isDrums));
+				}
 				if (event.rest || event.notes.length === 0) {
 					lines.push(noteXml(event, null, false, isDrums));
 				} else {
@@ -161,14 +191,16 @@ export function exportMusicXml(score: Score): string {
 // Import
 // ---------------------------------------------------------------------------
 
-/** Map a tick length to the closest duration + dot. */
+/** Map a tick length to the closest duration + dot, triplet lengths included. */
 function ticksToDuration(ticks: number): {
 	duration: Duration;
 	dotted: boolean;
+	triplet: boolean;
 } {
-	let best: { duration: Duration; dotted: boolean } = {
+	let best: { duration: Duration; dotted: boolean; triplet: boolean } = {
 		duration: "q",
 		dotted: false,
+		triplet: false,
 	};
 	let bestDiff = Number.POSITIVE_INFINITY;
 	for (const [dur, base] of Object.entries(DURATION_TICKS) as [
@@ -176,11 +208,14 @@ function ticksToDuration(ticks: number): {
 		number,
 	][]) {
 		for (const dotted of [false, true]) {
-			const value = dotted ? base * 1.5 : base;
-			const diff = Math.abs(value - ticks);
-			if (diff < bestDiff) {
-				bestDiff = diff;
-				best = { duration: dur, dotted };
+			for (const triplet of [false, true]) {
+				const value = base * (dotted ? 1.5 : 1) * (triplet ? 2 / 3 : 1);
+				const diff = Math.abs(value - ticks);
+				// Strictly closer, so on a tie the straight reading wins.
+				if (diff < bestDiff) {
+					bestDiff = diff;
+					best = { duration: dur, dotted, triplet };
+				}
 			}
 		}
 	}
@@ -314,13 +349,14 @@ export function importMusicXml(xml: string): Score {
 						events[events.length - 1].notes.push(note);
 						continue;
 					}
-					const { duration, dotted } = ticksToDuration(ticks);
+					const { duration, dotted, triplet } = ticksToDuration(ticks);
 					events.push({
 						id: newId(),
 						duration,
 						dotted,
 						rest: isRest || !note,
 						notes: note && !isRest ? [note] : [],
+						triplet: triplet || undefined,
 					});
 				}
 			}

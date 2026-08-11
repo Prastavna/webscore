@@ -497,12 +497,30 @@ export class Player {
 			for (const event of part.events) {
 				const ticks = eventTicks(event);
 				if (!event.rest) {
+					// A roll is written as one note but heard as strokes: retrigger
+					// at thirty-second spacing across the event's span.
+					const strokeTicks = PPQ / 8;
+					const strokes = event.tremolo
+						? Math.max(2, Math.round(ticks / strokeTicks))
+						: 1;
 					for (const note of event.notes) {
+						for (let s = 0; s < strokes; s++) {
+							pending.push({
+								kind: instrument.playback,
+								midi: note.midi,
+								startTick: tick + s * strokeTicks,
+								durTicks: event.tremolo ? strokeTicks : ticks,
+								channel,
+							});
+						}
+					}
+					// A grace leans into the beat: just ahead of it, and short.
+					for (const grace of event.graceNotes ?? []) {
 						pending.push({
 							kind: instrument.playback,
-							midi: note.midi,
-							startTick: tick,
-							durTicks: ticks,
+							midi: grace.midi,
+							startTick: Math.max(0, tick - PPQ / 8),
+							durTicks: PPQ / 16,
 							channel,
 						});
 					}

@@ -50,6 +50,18 @@ export interface ScoreEvent {
 	rest: boolean;
 	/** Empty when rest. Multiple entries form a chord. */
 	notes: NotePitch[];
+	/**
+	 * Two-thirds of the written length, so three eighths fill a beat. The
+	 * renderer brackets consecutive triplet events that add up to whole beats.
+	 */
+	triplet?: boolean;
+	/**
+	 * Struck just before the beat and written small — a flam or drag. Graces
+	 * take no time of their own; the event's duration is untouched.
+	 */
+	graceNotes?: NotePitch[];
+	/** Tremolo slashes, for rolls: the strokes blur into one written note. */
+	tremolo?: number;
 }
 
 export interface Part {
@@ -80,8 +92,11 @@ export function newId(): string {
 }
 
 export function eventTicks(e: ScoreEvent): number {
-	const base = DURATION_TICKS[e.duration];
-	return e.dotted ? base * 1.5 : base;
+	let ticks = DURATION_TICKS[e.duration];
+	if (e.dotted) ticks *= 1.5;
+	// Three in the time of two, so each one is shorter than it is written.
+	if (e.triplet) ticks = (ticks * 2) / 3;
+	return ticks;
 }
 
 export function measureTicks(ts: TimeSignature): number {

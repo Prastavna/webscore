@@ -556,6 +556,7 @@ function onTimeSigChange(e: Event) {
 						>
 							<option value="auto">Whatever was played</option>
 							<option :value="8">Eighth notes</option>
+							<option :value="12">Triplet eighths (swing)</option>
 							<option :value="16">Sixteenth notes</option>
 							<option :value="32">Thirty-second notes</option>
 						</select>
@@ -697,6 +698,7 @@ function onTimeSigChange(e: Event) {
 					>
 						<option value="auto">Whatever was played</option>
 						<option :value="8">Eighth notes</option>
+						<option :value="12">Triplet eighths (swing)</option>
 						<option :value="16">Sixteenth notes</option>
 						<option :value="32">Thirty-second notes</option>
 					</select>

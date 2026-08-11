@@ -5,6 +5,8 @@ import {
 	Dot,
 	Formatter,
 	GhostNote,
+	GraceNote,
+	GraceNoteGroup,
 	Renderer,
 	Stave,
 	StaveConnector,
@@ -12,6 +14,8 @@ import {
 	type StemmableNote,
 	TabNote,
 	TabStave,
+	Tremolo,
+	Tuplet,
 	Voice,
 } from "vexflow";
 // Renders the whole score with VexFlow into systems that wrap to the
@@ -30,8 +34,10 @@ import {
 import { MOD } from "@/composables/useCommands";
 import { getDrum, getInstrument } from "@/core/instruments";
 import {
+	PPQ,
 	type ScoreEvent,
 	eventStartTicks,
+	eventTicks,
 	measureTicks,
 	sliceMeasures,
 } from "@/core/model";
@@ -128,7 +134,61 @@ function buildStaveNote(
 		if (acc) note.addModifier(new Accidental(acc), i);
 	});
 	if (event.dotted) Dot.buildAndAttach([note], { all: true });
+	// A roll blurs into slashes on the stem rather than a run of noteheads.
+	if (event.tremolo && !isRest) {
+		note.addModifier(new Tremolo(event.tremolo), 0);
+	}
+	// Flams and drags: small slashed notes leaning into the main one.
+	if (event.graceNotes?.length && !isRest) {
+		const graces = event.graceNotes.map((n) => {
+			let key: string;
+			if (isDrums) {
+				const drum = getDrum(n.drum ?? "snare");
+				key = drum.notehead ? `${drum.staffKey}/x2` : drum.staffKey;
+			} else {
+				key = midiToVexKey(n.midi + displayTranspose, keyFifths).key;
+			}
+			return new GraceNote({
+				keys: [key],
+				duration: "8",
+				slash: true,
+				clef: clef === "percussion" ? "treble" : clef,
+			});
+		});
+		const group = new GraceNoteGroup(graces, true);
+		if (graces.length > 1) group.beamNotes();
+		note.addModifier(group, 0);
+	}
 	return note;
+}
+
+/**
+ * Bracket runs of triplet events that add up to whole beats. An incomplete
+ * run — the take was edited mid-bracket — is left unbracketed rather than
+ * drawn as a lie about where the beat is.
+ */
+function buildTuplets(
+	slice: { event: ScoreEvent }[],
+	staveNotes: StaveNote[],
+): Tuplet[] {
+	const tuplets: Tuplet[] = [];
+	let group: StaveNote[] = [];
+	let groupTicks = 0;
+	slice.forEach(({ event }, i) => {
+		if (event.triplet) {
+			group.push(staveNotes[i]);
+			groupTicks += eventTicks(event);
+			if (groupTicks % PPQ === 0) {
+				tuplets.push(new Tuplet(group, { numNotes: 3, notesOccupied: 2 }));
+				group = [];
+				groupTicks = 0;
+			}
+		} else {
+			group = [];
+			groupTicks = 0;
+		}
+	});
+	return tuplets;
 }
 
 function buildTabNote(event: ScoreEvent): TabNote | GhostNote {
@@ -288,6 +348,9 @@ function render() {
 					if (selected) note.setStyle(SELECTED_STYLE);
 					return note;
 				});
+				// Before formatting: the bracket rescales its notes' ticks, which is
+				// what makes three triplet eighths take one beat of width.
+				const tuplets = buildTuplets(slice, staveNotes);
 				const voice = new Voice({
 					numBeats: score.timeSig.beats,
 					beatValue: score.timeSig.beatValue,
@@ -332,6 +395,7 @@ function render() {
 				);
 				voice.draw(ctx, stave);
 				for (const beam of beams) beam.setContext(ctx).draw();
+				for (const tuplet of tuplets) tuplet.setContext(ctx).draw();
 				if (tabVoice && tabStave) tabVoice.draw(ctx, tabStave);
 
 				slice.forEach(({ index }, i) => {

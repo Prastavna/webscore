@@ -46,6 +46,7 @@ export type GridSetting = Grid | "auto";
 /** How a resolved grid is said out loud. */
 const GRID_NAMES: Record<Grid, string> = {
 	8: "eighths",
+	12: "triplet eighths",
 	16: "sixteenths",
 	32: "thirty-seconds",
 };
