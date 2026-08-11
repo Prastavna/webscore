@@ -6,6 +6,7 @@ import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
 import UserProfile from "../auth/UserProfile.vue";
+import SegnoMark from "../ui/SegnoMark.vue";
 
 const store = useScoreStore();
 const ui = useUiStore();
@@ -15,8 +16,10 @@ const ui = useUiStore();
 	<header
 		class="on-shell flex h-12 shrink-0 items-center gap-3 border-b border-shell-2 bg-shell px-3 print:hidden"
 	>
-		<span class="wordmark shrink-0 text-[19px] leading-none text-paper">
-			WebScore
+		<!-- The mark and the wordmark read as one lockup. -->
+		<span class="flex shrink-0 items-center gap-2 text-paper">
+			<SegnoMark class="h-[22px] w-4" />
+			<span class="wordmark text-[19px] leading-none">WebScore</span>
 		</span>
 		<span class="hidden h-5 w-px shrink-0 bg-shell-3 sm:block" />
 
