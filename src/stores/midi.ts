@@ -96,6 +96,12 @@ export const CC_ACTIONS: { id: CcAction; label: string }[] = [
 /** The sustain pedal, which keeps its meaning unless deliberately rebound. */
 const SUSTAIN_CC = 64;
 
+/** Taps kept for the speed reading; enough to settle on, few enough to steer. */
+const TAP_TEMPO_MAX = 12;
+
+/** Stillness this long ends the tapping and reads the speed off it. */
+const TAP_TEMPO_SETTLE_MS = 2000;
+
 /** Taps the latency measurement collects before settling on a figure. */
 const CALIBRATION_TAPS = 8;
 
@@ -222,6 +228,14 @@ interface MidiState {
 	auditioning: boolean;
 	/** Whether a click runs under the take, and defines where its beats are. */
 	click: boolean;
+	/** True while the click runs on its own, for settling into a speed. */
+	rehearsing: boolean;
+	/** True while pad taps are being read as the click's speed. */
+	tappingTempo: boolean;
+	/** The taps so far, on `performance.now()`'s clock. */
+	tapTimes: number[];
+	/** Ends the tapping after a stretch of stillness. */
+	tapTimer: number | null;
 	/** Bars of clicking before capture starts. Zero still gives one downbeat. */
 	countInBars: number;
 	/**
@@ -289,6 +303,10 @@ export const useMidiStore = defineStore("midi", {
 		lastTake: null,
 		auditioning: false,
 		click: true,
+		rehearsing: false,
+		tappingTempo: false,
+		tapTimes: [],
+		tapTimer: null,
 		countInBars: 1,
 		latencyMs: 0,
 		calibrating: false,
@@ -419,6 +437,9 @@ export const useMidiStore = defineStore("midi", {
 			if (!this.listening) return;
 			// Arming a take mid-measurement means the measurement lost.
 			if (this.calibrating) this.endCalibration();
+			// The count-in brings its own click, and a half-read tap speed dies.
+			this.stopRehearse();
+			this.cancelTapTempo();
 			// A new take supersedes the card; the old reading stands as written.
 			this.stopAudition();
 			this.lastTake = null;
@@ -704,6 +725,9 @@ export const useMidiStore = defineStore("midi", {
 		 */
 		async calibrateLatency() {
 			if (!this.listening || this.recording || this.calibrating) return;
+			// The measurement brings its own click and reads taps its own way.
+			this.stopRehearse();
+			this.cancelTapTempo();
 			const ui = useUiStore();
 			const { tempo, timeSig } = useScoreStore().score;
 			this.calibrating = true;
@@ -782,11 +806,109 @@ export const useMidiStore = defineStore("midi", {
 
 		toggleClick() {
 			this.click = !this.click;
+			if (!this.click) this.stopRehearse();
 			useUiStore().announce(
 				this.click
 					? "A click will play under the take."
 					: "No click. The take starts on your first note.",
 			);
+		},
+
+		/**
+		 * Run the click on its own, to settle into a speed before recording.
+		 *
+		 * The click-on path is the one that never guesses the tempo, and this is
+		 * what makes it comfortable to stay on: hear the speed, nudge it or tap
+		 * a new one, and only arm a take once it feels like the music.
+		 */
+		toggleRehearse() {
+			if (this.rehearsing) {
+				this.stopRehearse();
+				useUiStore().announce("The click stopped.");
+				return;
+			}
+			if (this.recording || this.calibrating) return;
+			const { tempo, timeSig } = useScoreStore().score;
+			player.unlock();
+			player.startClick(tempo, timeSig.beats);
+			this.rehearsing = true;
+			useUiStore().announce(
+				`The click is running at ${tempo} bpm. Record when it feels right.`,
+			);
+		},
+
+		stopRehearse() {
+			if (!this.rehearsing) return;
+			this.rehearsing = false;
+			player.stopClick();
+		},
+
+		/** Set the click's speed, keeping a running click honest about it. */
+		setClickTempo(bpm: number) {
+			const score = useScoreStore();
+			score.setTempo(bpm);
+			if (this.rehearsing) {
+				player.startClick(score.score.tempo, score.score.timeSig.beats);
+			}
+		},
+
+		/**
+		 * Read the click's speed off a few taps instead of asking for a number.
+		 *
+		 * Nobody who needs this knows what bpm they want; everyone can tap the
+		 * speed in their head. The median gap between taps becomes the tempo,
+		 * and a stretch of stillness ends the reading.
+		 */
+		beginTapTempo() {
+			if (this.tappingTempo) {
+				this.cancelTapTempo();
+				useUiStore().announce("Stopped. The speed is unchanged.");
+				return;
+			}
+			if (!this.listening || this.recording || this.calibrating) return;
+			this.tappingTempo = true;
+			this.tapTimes = [];
+			useUiStore().announce(
+				"Tap any pad at the speed you want. Four taps will do.",
+			);
+		},
+
+		captureTempoTap(time: number) {
+			this.tapTimes.push(time);
+			if (this.tapTimes.length > TAP_TEMPO_MAX) this.tapTimes.shift();
+			if (this.tapTimer !== null) clearTimeout(this.tapTimer);
+			this.tapTimer = window.setTimeout(
+				() => this.finishTapTempo(),
+				TAP_TEMPO_SETTLE_MS,
+			);
+		},
+
+		cancelTapTempo() {
+			this.tappingTempo = false;
+			this.tapTimes = [];
+			if (this.tapTimer !== null) {
+				clearTimeout(this.tapTimer);
+				this.tapTimer = null;
+			}
+		},
+
+		finishTapTempo() {
+			if (!this.tappingTempo) return;
+			const taps = [...this.tapTimes];
+			this.cancelTapTempo();
+			const ui = useUiStore();
+			// Two gaps is the least that can be called a speed rather than a gap.
+			if (taps.length < 3) {
+				ui.announce("Too few taps to read a speed. The click is unchanged.");
+				return;
+			}
+			const gaps = taps
+				.slice(1)
+				.map((t, i) => t - taps[i])
+				.sort((a, b) => a - b);
+			const median = gaps[Math.floor(gaps.length / 2)];
+			this.setClickTempo(Math.round(60000 / median));
+			ui.announce(`The click is now ${useScoreStore().score.tempo} bpm.`);
 		},
 
 		/**
@@ -1037,6 +1159,8 @@ export const useMidiStore = defineStore("midi", {
 			// Write out whatever was played before the ports go away.
 			if (this.recording) this.stopRecording();
 			if (this.calibrating) this.endCalibration();
+			this.stopRehearse();
+			this.cancelTapTempo();
 			// Anything the module is still holding is ours to release.
 			if (this.outputId) outputFor(this.outputId).panic();
 			player.setMidiOut(null);
@@ -1208,6 +1332,12 @@ export const useMidiStore = defineStore("midi", {
 				// written, whatever pad or key it landed on.
 				if (this.calibrating) {
 					this.captureCalibrationTap(note.time);
+					return;
+				}
+
+				// Likewise a tempo tap: it names a speed, not a note.
+				if (this.tappingTempo) {
+					this.captureTempoTap(note.time);
 					return;
 				}
 

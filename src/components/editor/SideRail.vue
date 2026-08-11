@@ -637,6 +637,53 @@ function onTimeSigChange(e: Event) {
 					</select>
 				</div>
 
+				<!-- With the click on, the tempo is a promise rather than a guess, so
+				     the speed lives here where the promise is made — nudged, tapped
+				     in, or rehearsed against before a take is armed. -->
+				<div v-if="midi.click" class="mt-1.5">
+					<span class="field-label">Click speed</span>
+					<div class="flex items-center gap-1">
+						<button
+							class="btn btn-icon"
+							:disabled="midi.recording"
+							aria-label="Slower click"
+							@click="midi.setClickTempo(store.score.tempo - 5)"
+						>
+							<Minus class="h-3 w-3" />
+						</button>
+						<span class="numeral w-[3.9rem] shrink-0 text-center text-[11px]">
+							♩= {{ store.score.tempo }}
+						</span>
+						<button
+							class="btn btn-icon"
+							:disabled="midi.recording"
+							aria-label="Faster click"
+							@click="midi.setClickTempo(store.score.tempo + 5)"
+						>
+							<Plus class="h-3 w-3" />
+						</button>
+						<button
+							class="chip min-w-0 flex-1 justify-center"
+							:aria-pressed="midi.tappingTempo"
+							:disabled="midi.recording"
+							title="Tap any pad at the speed you want; the click follows"
+							@click="midi.beginTapTempo()"
+						>
+							{{ midi.tappingTempo ? "Tapping…" : "Tap the speed" }}
+						</button>
+					</div>
+					<button
+						class="chip mt-1 w-full justify-center"
+						:aria-pressed="midi.rehearsing"
+						:disabled="midi.recording"
+						title="Run the click without recording, to settle in first"
+						@click="midi.toggleRehearse()"
+					>
+						<Timer class="h-3 w-3" />
+						{{ midi.rehearsing ? "Stop the click" : "Hear the click" }}
+					</button>
+				</div>
+
 				<label class="mt-1.5 block">
 					<span class="field-label">Quantize to</span>
 					<select

@@ -249,6 +249,27 @@ export function useCommands(): ComputedRef<Command[]> {
 				keywords: "midi click metronome count in beat tempo time record",
 				run: () => midi.toggleClick(),
 			});
+			if (midi.click) {
+				list.push({
+					id: "midi-rehearse",
+					title: midi.rehearsing
+						? "Stop the click"
+						: "Hear the click before recording",
+					hint: `Runs the click at ${store.score.tempo} bpm without recording anything`,
+					section: "Input",
+					keywords: "midi click rehearse practice metronome hear speed tempo",
+					run: () => midi.toggleRehearse(),
+				});
+				list.push({
+					id: "midi-tap-tempo",
+					title: "Tap the click's speed",
+					hint: "Tap a pad at the speed you want; the click follows",
+					section: "Input",
+					keywords:
+						"midi tap tempo speed click bpm set metronome slower faster",
+					run: () => midi.beginTapTempo(),
+				});
+			}
 			list.push({
 				id: "midi-monitor",
 				title: midi.monitor
