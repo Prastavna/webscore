@@ -22,6 +22,7 @@ import { findStringFret, nearestMidiForLetter } from "@/core/pitch";
 import { player } from "@/core/playback";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
 import { useAuthStore } from "@/stores/auth";
+import { readDefaultInstrumentId, useSettingsStore } from "@/stores/settings";
 
 /**
  * The recording a transcription came from, kept so it can be played under the
@@ -64,7 +65,14 @@ interface ScoreState {
 	playAlong: boolean;
 }
 
-function makeDefaultScore(): Score {
+/**
+ * A blank score, written for whichever instrument this person plays.
+ *
+ * The default is read rather than passed at construction time because the very
+ * first score exists before anything has had a chance to hand it one.
+ */
+function makeDefaultScore(instrumentId = readDefaultInstrumentId()): Score {
+	const instr = getInstrument(instrumentId);
 	return {
 		title: "Untitled Score",
 		composer: "",
@@ -74,8 +82,8 @@ function makeDefaultScore(): Score {
 		parts: [
 			{
 				id: newId(),
-				instrumentId: "guitar",
-				name: "Guitar",
+				instrumentId: instr.id,
+				name: instr.name,
 				events: [],
 			},
 		],
@@ -155,7 +163,7 @@ export const useScoreStore = defineStore("score", {
 		},
 		newScore() {
 			this.snapshot();
-			this.score = makeDefaultScore();
+			this.score = makeDefaultScore(useSettingsStore().defaultInstrumentId);
 			this.cursor = { partIndex: 0, eventIndex: 0 };
 			this.cloudId = null;
 			this.setSourceAudio(null);

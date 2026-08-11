@@ -10,6 +10,7 @@ export type OverlayId =
 	| "library"
 	| "audio"
 	| "compose"
+	| "settings"
 	| "shortcuts";
 
 interface UiState {

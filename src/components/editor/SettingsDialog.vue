@@ -1,0 +1,108 @@
+<script setup lang="ts">
+// The things you set once and expect to still be true tomorrow.
+//
+// The line that decides what belongs here: anything that travels with the file
+// — key, tempo, the parts themselves — stays on the rail, because it is part
+// of the music. What is left is a description of the person, and it lives in
+// this browser rather than in the score.
+import { INSTRUMENTS } from "@/core/instruments";
+import {
+	RAIL_DEFAULT,
+	RAIL_MAX,
+	RAIL_MIN,
+	useSettingsStore,
+} from "@/stores/settings";
+
+import DialogShell from "../ui/DialogShell.vue";
+import AiKeyPanel from "./AiKeyPanel.vue";
+
+const emit = defineEmits<{ close: [] }>();
+
+const settings = useSettingsStore();
+</script>
+
+<template>
+	<DialogShell
+		title="Settings"
+		subtitle="Kept in this browser. Nothing here changes a score you have already written."
+		width="max-w-lg"
+		@close="emit('close')"
+	>
+		<div class="space-y-5">
+			<section>
+				<h3 class="stamp mb-1.5">Default instrument</h3>
+				<select
+					data-autofocus
+					:value="settings.defaultInstrumentId"
+					aria-label="Default instrument"
+					class="field w-full"
+					@change="
+						settings.setDefaultInstrument(
+							($event.target as HTMLSelectElement).value,
+						)
+					"
+				>
+					<option
+						v-for="instr in INSTRUMENTS"
+						:key="instr.id"
+						:value="instr.id"
+					>
+						{{ instr.name }}
+					</option>
+				</select>
+				<p class="mt-1.5 text-[11.5px] leading-snug text-ink-3">
+					A new score starts as one {{ settings.defaultInstrument.name }} part,
+					and the rail's Add picker opens on it. Every other instrument is still
+					one click away.
+				</p>
+			</section>
+
+			<section>
+				<h3 class="stamp mb-1.5">Side rail</h3>
+				<span class="flex items-center gap-2">
+					<input
+						type="range"
+						:min="RAIL_MIN"
+						:max="RAIL_MAX"
+						step="8"
+						:value="settings.railWidth"
+						class="min-w-0 flex-1 accent-ink"
+						aria-label="Side rail width in pixels"
+						@input="
+							settings.setRailWidth(
+								Number(($event.target as HTMLInputElement).value),
+							)
+						"
+						@change="settings.saveRailWidth()"
+					/>
+					<span
+						class="numeral w-[3.6rem] shrink-0 text-right text-[11px] text-ink-3"
+					>
+						{{ settings.railWidth }} px
+					</span>
+					<button
+						class="btn shrink-0"
+						:disabled="settings.railWidth === RAIL_DEFAULT"
+						@click="settings.resetRailWidth()"
+					>
+						Reset
+					</button>
+				</span>
+				<p class="mt-1.5 text-[11.5px] leading-snug text-ink-3">
+					You can also drag the line between the rail and the score, or focus it
+					and use the arrow keys. On a narrow screen the rail sits across the
+					top instead and takes the full width.
+				</p>
+			</section>
+
+			<section>
+				<h3 class="stamp mb-1.5">AI</h3>
+				<AiKeyPanel />
+			</section>
+		</div>
+
+		<template #footer>
+			<button class="btn btn-ink btn-lg" @click="emit('close')">Done</button>
+		</template>
+	</DialogShell>
+</template>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Keyboard, Search } from "lucide-vue-next";
+import { Keyboard, Search, Settings } from "lucide-vue-next";
 
 import { MOD } from "@/composables/useCommands";
 import { useScoreStore } from "@/stores/score";
@@ -58,6 +58,16 @@ const ui = useUiStore();
 			<Keyboard class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">Keys</span>
 			<kbd class="keycap">?</kbd>
+		</button>
+
+		<button
+			class="btn btn-quiet btn-icon h-7 w-7"
+			aria-label="Open settings"
+			:title="`Settings — ${MOD}+,`"
+			:aria-pressed="ui.overlay === 'settings'"
+			@click="ui.openOverlay('settings')"
+		>
+			<Settings class="h-3.5 w-3.5" />
 		</button>
 
 		<span class="hidden h-5 w-px shrink-0 bg-shell-3 sm:block" />

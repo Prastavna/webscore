@@ -352,6 +352,18 @@
 		border-radius: var(--radius);
 	}
 
+	/*
+	 * The side rail. Its width is dragged, so it arrives as a variable rather
+	 * than a class — and only on wide screens, where the rail is a column beside
+	 * the score. Below the breakpoint it is a strip across the top, and takes
+	 * whatever width the page has.
+	 */
+	@media (min-width: 1024px) {
+		.rail {
+			width: var(--rail-width, 15rem);
+		}
+	}
+
 	/* The score sheet — the one place with a lift, so it reads as paper. */
 	.sheet {
 		background: var(--color-paper);

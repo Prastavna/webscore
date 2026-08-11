@@ -24,6 +24,7 @@ export type CommandSection =
 	| "Score"
 	| "File"
 	| "AI"
+	| "Settings"
 	| "Help";
 
 export interface Command {
@@ -605,6 +606,19 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => ui.openOverlay("audio"),
 			},
 		);
+
+		// ---- Settings ----
+		list.push({
+			id: "settings",
+			title: "Open settings",
+			hint: "Default instrument, rail width, API key",
+			section: "Settings",
+			keys: [MOD, ","],
+			primary: true,
+			keywords:
+				"preferences options configure default instrument rail width sidebar key",
+			run: () => ui.openOverlay("settings"),
+		});
 
 		// ---- Help ----
 		list.push({

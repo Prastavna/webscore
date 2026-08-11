@@ -14,8 +14,10 @@ import AudioImportDialog from "./components/editor/AudioImportDialog.vue";
 import CommandPalette from "./components/editor/CommandPalette.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
 import Masthead from "./components/editor/Masthead.vue";
+import RailHandle from "./components/editor/RailHandle.vue";
 import ScoreCanvas from "./components/editor/ScoreCanvas.vue";
 import ScoreLibrary from "./components/editor/ScoreLibrary.vue";
+import SettingsDialog from "./components/editor/SettingsDialog.vue";
 import SideRail from "./components/editor/SideRail.vue";
 import StatusBar from "./components/editor/StatusBar.vue";
 
@@ -68,6 +70,7 @@ onMounted(() => {
 
 		<div class="flex min-h-0 flex-1 flex-col lg:flex-row">
 			<SideRail />
+			<RailHandle />
 
 			<main class="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
 				<div class="print-area mx-auto flex min-h-full max-w-5xl flex-col">
@@ -89,5 +92,6 @@ onMounted(() => {
 		<ScoreLibrary v-if="ui.overlay === 'library'" @close="closeOverlay()" />
 		<AudioImportDialog v-if="ui.overlay === 'audio'" @close="closeOverlay()" />
 		<AiComposeDialog v-if="ui.overlay === 'compose'" @close="closeOverlay()" />
+		<SettingsDialog v-if="ui.overlay === 'settings'" @close="closeOverlay()" />
 	</div>
 </template>

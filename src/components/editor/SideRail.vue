@@ -31,11 +31,13 @@ import {
 	useMidiStore,
 } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 const store = useScoreStore();
 const ui = useUiStore();
 const midi = useMidiStore();
+const settings = useSettingsStore();
 const actions = useScoreActions();
 
 /** Notes under the fingers right now, named the way the status bar names them. */
@@ -63,7 +65,8 @@ function gridSetting(value: string): GridSetting {
 	return value === "auto" ? "auto" : (Number(value) as Grid);
 }
 
-const addInstrumentId = ref("guitar");
+/** Opens on the instrument this person plays, not on whatever is first. */
+const addInstrumentId = ref(settings.defaultInstrumentId);
 
 /**
  * Spins the refresh icon for a moment.
@@ -155,7 +158,8 @@ function onTimeSigChange(e: Event) {
 
 <template>
 	<aside
-		class="scrollbar-thin flex max-h-[45vh] shrink-0 gap-6 overflow-auto border-b border-rule bg-plate px-3 py-3 lg:max-h-none lg:w-60 lg:flex-col lg:gap-5 lg:border-b-0 lg:border-r print:hidden"
+		class="rail scrollbar-thin flex max-h-[45vh] shrink-0 gap-6 overflow-auto border-b border-rule bg-plate px-3 py-3 lg:max-h-none lg:flex-col lg:gap-5 lg:border-b-0 print:hidden"
+		:style="{ '--rail-width': `${settings.railWidth}px` }"
 	>
 		<!-- Parts -->
 		<section class="min-w-[15rem] lg:min-w-0">
@@ -344,7 +348,9 @@ function onTimeSigChange(e: Event) {
 				</button>
 			</div>
 
-			<div class="mt-1.5 flex gap-1">
+			<!-- Wraps rather than clips: the rail is dragged to whatever width suits
+			     the piece, and Delete is not the control to push off the edge. -->
+			<div class="mt-1.5 flex flex-wrap gap-1">
 				<button
 					class="btn flex-1"
 					:aria-pressed="store.dotted"
@@ -393,7 +399,7 @@ function onTimeSigChange(e: Event) {
 
 			<template v-else-if="!midi.listening">
 				<button
-					class="btn w-full"
+					class="btn h-auto min-h-[1.85rem] w-full py-1 whitespace-normal"
 					:disabled="midi.status === 'asking'"
 					@click="midi.connect()"
 				>
@@ -464,7 +470,7 @@ function onTimeSigChange(e: Event) {
 					</span>
 				</p>
 
-				<div class="mt-1.5 flex items-center gap-1.5">
+				<div class="mt-1.5 flex flex-wrap items-center gap-1.5">
 					<button
 						class="chip flex-1 justify-center"
 						:aria-pressed="midi.monitor"

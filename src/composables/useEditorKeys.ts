@@ -58,6 +58,13 @@ export function useEditorKeys() {
 			return;
 		}
 
+		// The comma every other application uses for its preferences.
+		if (mod && e.key === ",") {
+			e.preventDefault();
+			run("settings");
+			return;
+		}
+
 		// Save works everywhere, including while editing the title field.
 		if (mod && e.key.toLowerCase() === "s") {
 			e.preventDefault();

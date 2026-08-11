@@ -312,6 +312,38 @@ header, no timebase, and no notes.
   written and sent at a fixed level, because `ScoreEvent` has nowhere to put one.
 - No MIDI clock, and the metronome is not sent out — the click is a local aid.
 
+## Settings
+
+**Ctrl+, — or the gear in the masthead, or `Ctrl+K → "Open settings"`.**
+
+The dividing line is what travels. A score's key, tempo and parts belong to the
+music, so they stay on the rail and go into the file. What is left describes the
+person rather than the piece, lives in `localStorage`, and is never written into
+a score or sent anywhere: `src/stores/settings.ts`.
+
+| Setting | What it changes |
+| --- | --- |
+| Default instrument | The part a new score starts with, and what the rail's **Add** picker opens on |
+| Side rail width | The rail, on screens wide enough for it to be a column |
+| API key and base URL | The same panel the AI dialogs use — see below |
+
+Changing the default instrument leaves open scores alone; it is the starting
+point for the next one, not a conversion.
+
+### Dragging the rail
+
+The seam between the rail and the score is a splitter (`RailHandle.vue`). Drag
+it, or focus it and use the arrow keys — `Home` and `End` for the extremes,
+`Enter` to reset, and double-click does the same. The width is carried as a CSS
+variable so it applies only above the `lg` breakpoint; below it the rail is a
+strip across the top and takes the full width, and the splitter is not there to
+be found.
+
+The floor and ceiling in `settings.ts` are measured rather than chosen: the floor
+is the narrowest the rail goes, with every section open, before a control is
+pushed off the edge. Between the floor and the default, the rows that cannot fit
+wrap instead of clipping.
+
 ## AI composition (bring your own key)
 
 **Ctrl+K → "Write a score with AI".** Describe the music, optionally pick instruments
