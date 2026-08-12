@@ -1,5 +1,8 @@
-// Dependency-free Web Audio playback: Karplus-Strong plucked strings,
-// ADSR synth for pitched instruments, synthesized drum kit.
+// Web Audio playback: Karplus-Strong plucked strings, an ADSR synth for
+// pitched instruments, and a synthesized drum kit — plus whatever sampled kit
+// a part has been given, which `core/soundbank.ts` loads and this schedules
+// alongside its own voices. The synth stands in whenever a kit is not loaded,
+// so a part always sounds even if the samples never arrive.
 //
 // Notes are scheduled just in time — a rolling lookahead window rather than the
 // whole score up front. A ten-minute transcription is thousands of events, and
@@ -7,8 +10,10 @@
 // (worse) schedules the opening in the past, which garbles it. The window keeps
 // the pre-roll small and constant no matter how long the score is.
 
-import { type PlaybackKind, getInstrument, gmChannels } from "./instruments";
+import { type PlaybackKind, gmChannels } from "./instruments";
+import { type Voice, programFor, voiceFor } from "./kits";
 import { PPQ, type Score, eventTicks } from "./model";
+import { soundbank } from "./soundbank";
 
 /** How long to wait for a blocked AudioContext before giving up on it. */
 const RESUME_TIMEOUT_MS = 1000;
@@ -24,7 +29,15 @@ const START_DELAY_S = 0.15;
  */
 const LOOKAHEAD_S = 5;
 
-export type PlayStatus = "started" | "blocked" | "empty";
+/**
+ * How a `play()` call ended.
+ *
+ * "superseded" means a stop, or a newer play, arrived while this one was still
+ * getting ready — waiting on a blocked context or on a kit's samples. The call
+ * that superseded it owns the transport now, so this one has nothing to report
+ * and nothing to undo.
+ */
+export type PlayStatus = "started" | "blocked" | "empty" | "superseded";
 
 /** The level notes are played out at, the model having no dynamics. */
 const OUT_VELOCITY = 80;
@@ -72,7 +85,7 @@ export interface PlayOptions {
 }
 
 interface PendingNote {
-	kind: PlaybackKind;
+	voice: Voice;
 	midi: number;
 	startTick: number;
 	durTicks: number;
@@ -123,6 +136,11 @@ export class Player {
 			this.master.gain.value = 0.5;
 			this.master.connect(this.ctx.destination);
 		}
+		// Sampled kits write to the master rather than to the per-playback bus:
+		// they schedule into Web Audio through smplr, which is handed one output
+		// at construction, so `stop()` silences them by asking them to stop
+		// rather than by cutting the node they hang off.
+		soundbank.attach(this.ctx, this.master as GainNode);
 		return this.ctx;
 	}
 
@@ -306,6 +324,25 @@ export class Player {
 		else this.scheduleSynth(midi, time, seconds);
 	}
 
+	/**
+	 * Sound one note in the part's own kit, or in the synth when that kit is
+	 * not here to sound it.
+	 *
+	 * Deciding per note rather than per part is what makes a kit that finishes
+	 * downloading mid-piece simply start being heard, instead of being ignored
+	 * until the next Play.
+	 */
+	private scheduleVoice(
+		voice: Voice,
+		midi: number,
+		time: number,
+		seconds: number,
+		velocity: number,
+	) {
+		if (soundbank.play(voice, midi, time, seconds, velocity)) return;
+		this.scheduleNote(voice.kind, midi, time, seconds);
+	}
+
 	/** Gain the click hangs off, so stopping it silences what is already queued. */
 	private clickBus: GainNode | null = null;
 	private clickTimer: number | null = null;
@@ -442,7 +479,7 @@ export class Player {
 	 * monitoring can only compensate by sounding late.
 	 */
 	preview(
-		kind: PlaybackKind,
+		voice: Voice,
 		midi: number,
 		velocity = 100,
 		seconds = 0.9,
@@ -457,6 +494,11 @@ export class Player {
 			return;
 		}
 
+		// A sampled kit was recorded at a range of levels and takes velocity
+		// itself, so it needs none of the gain staging below.
+		const time = ctx.currentTime + delaySec;
+		if (soundbank.play(voice, midi, time, seconds, velocity)) return;
+
 		// Velocity curve rather than a straight ratio: a linear map makes soft
 		// playing inaudible long before the keybed thinks it is soft.
 		const level = Math.min(1, Math.max(0.08, (velocity / 127) ** 1.5));
@@ -466,7 +508,7 @@ export class Player {
 
 		this.previewDest = gain;
 		try {
-			this.scheduleNote(kind, midi, ctx.currentTime + delaySec, seconds);
+			this.scheduleNote(voice.kind, midi, time, seconds);
 		} finally {
 			this.previewDest = null;
 		}
@@ -482,17 +524,23 @@ export class Player {
 	private static flatten(score: Score): {
 		pending: PendingNote[];
 		totalTicks: number;
-		voices: { channel: number; program: number }[];
+		channelVoices: { channel: number; program: number }[];
+		kitIds: string[];
 	} {
 		const pending: PendingNote[] = [];
 		const channels = gmChannels(score.parts.map((p) => p.instrumentId));
-		const voices: { channel: number; program: number }[] = [];
+		const channelVoices: { channel: number; program: number }[] = [];
+		const kitIds: string[] = [];
 		let totalTicks = 0;
 		score.parts.forEach((part, index) => {
-			const instrument = getInstrument(part.instrumentId);
+			const voice = voiceFor(part.instrumentId, part.kitId);
 			const channel = channels[index];
+			kitIds.push(voice.kitId);
 			// Programs are numbered from one in the table and from zero on the wire.
-			voices.push({ channel, program: instrument.midiProgram - 1 });
+			channelVoices.push({
+				channel,
+				program: programFor(part.instrumentId, part.kitId) - 1,
+			});
 			let tick = 0;
 			for (const event of part.events) {
 				const ticks = eventTicks(event);
@@ -506,7 +554,7 @@ export class Player {
 					for (const note of event.notes) {
 						for (let s = 0; s < strokes; s++) {
 							pending.push({
-								kind: instrument.playback,
+								voice,
 								midi: note.midi,
 								startTick: tick + s * strokeTicks,
 								durTicks: event.tremolo ? strokeTicks : ticks,
@@ -517,7 +565,7 @@ export class Player {
 					// A grace leans into the beat: just ahead of it, and short.
 					for (const grace of event.graceNotes ?? []) {
 						pending.push({
-							kind: instrument.playback,
+							voice,
 							midi: grace.midi,
 							startTick: Math.max(0, tick - PPQ / 8),
 							durTicks: PPQ / 16,
@@ -530,7 +578,7 @@ export class Player {
 			totalTicks = Math.max(totalTicks, tick);
 		});
 		pending.sort((a, b) => a.startTick - b.startTick);
-		return { pending, totalTicks, voices };
+		return { pending, totalTicks, channelVoices, kitIds };
 	}
 
 	/** Where the score is played, or null for this browser's own synth. */
@@ -593,18 +641,26 @@ export class Player {
 				new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS)),
 			]);
 			// Superseded by another play() or a stop() while we were waiting.
-			if (generation !== this.generation) return "blocked";
+			if (generation !== this.generation) return "superseded";
 		}
 		if (ctx.state !== "running") {
 			onEnd();
 			return "blocked";
 		}
 
-		const { pending, totalTicks, voices } = Player.flatten(score);
+		const { pending, totalTicks, channelVoices, kitIds } =
+			Player.flatten(score);
 		if (totalTicks === 0 && !options.audio) {
 			onEnd();
 			return "empty";
 		}
+
+		// Get the samples in before the downbeat. A piece that opened on the
+		// synth and swapped timbre once the kit landed would sound like a fault,
+		// so the wait happens here, once, where it reads as loading. Kits that do
+		// not make it inside the deadline simply play as the synth.
+		await soundbank.warm(kitIds);
+		if (generation !== this.generation) return "superseded";
 
 		this.bus = ctx.createGain();
 		this.bus.connect(this.master as GainNode);
@@ -646,7 +702,7 @@ export class Player {
 		const alsoLocal = !out || this.localWithMidi;
 		if (out) {
 			const startedAt = this.toPerformanceTime(t0);
-			for (const voice of voices) {
+			for (const voice of channelVoices) {
 				out.program(voice.channel, voice.program, startedAt);
 			}
 		}
@@ -669,7 +725,8 @@ export class Player {
 					// Percussion ignores note length, and holding a kick for a whole
 					// note on a module that does not is a stuck drum; give every hit
 					// a short gate instead.
-					const gate = note.kind === "drums" ? Math.min(seconds, 0.1) : seconds;
+					const gate =
+						note.voice.kind === "drums" ? Math.min(seconds, 0.1) : seconds;
 					out.noteOn(
 						note.channel,
 						note.midi,
@@ -683,7 +740,13 @@ export class Player {
 					);
 				}
 				if (alsoLocal) {
-					this.scheduleNote(note.kind, note.midi, t0 + startSec, seconds);
+					this.scheduleVoice(
+						note.voice,
+						note.midi,
+						t0 + startSec,
+						seconds,
+						OUT_VELOCITY,
+					);
 				}
 			}
 		};
@@ -717,6 +780,9 @@ export class Player {
 		// A destination holds the rest of the piece already queued, so silencing
 		// it is not optional — otherwise the module plays on after the app stops.
 		this.midiOut?.panic();
+		// Sampled notes are not on the playback bus that gets faded below; they
+		// are voices smplr is holding, and it has to be asked to let them go.
+		soundbank.stopAll();
 		if (this.timer !== null) {
 			window.clearInterval(this.timer);
 			this.timer = null;

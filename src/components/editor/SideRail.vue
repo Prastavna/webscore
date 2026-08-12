@@ -15,15 +15,17 @@ import {
 	VolumeX,
 	X,
 } from "lucide-vue-next";
-import { computed, ref } from "vue";
+import { computed, onUnmounted, ref, watch } from "vue";
 
 import { DURATION_NAMES, TIME_SIGS } from "@/composables/useCommands";
 import { useScoreActions } from "@/composables/useScoreActions";
 import type { Grid } from "@/core/arrange";
 import { nameChord } from "@/core/chords";
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
+import { getKit, kitsFor, voiceFor } from "@/core/kits";
 import type { Duration } from "@/core/model";
 import { KEY_SIGNATURES, midiToName } from "@/core/pitch";
+import { type KitStatus, soundbank } from "@/core/soundbank";
 import {
 	CC_ACTIONS,
 	type CcAction,
@@ -67,6 +69,59 @@ function gridSetting(value: string): GridSetting {
 
 /** Opens on the instrument this person plays, not on whatever is first. */
 const addInstrumentId = ref(settings.defaultInstrumentId);
+
+/** Every kit the selected part could be played with. */
+const partKits = computed(() =>
+	store.currentPart ? kitsFor(store.currentPart.instrumentId) : [],
+);
+
+/** The one it is played with now, resolved so a stale id shows as built-in. */
+const currentKitId = computed(
+	() =>
+		voiceFor(store.currentPart?.instrumentId ?? "", store.currentPart?.kitId)
+			.kitId,
+);
+
+/**
+ * How far along that kit's samples are.
+ *
+ * Held in a ref refreshed on notification rather than read inside a computed:
+ * the bank is plain state with no reactivity of its own, so nothing would
+ * invalidate a computed when a download finished.
+ */
+const kitStatus = ref<KitStatus>({ state: "ready", progress: 1 });
+
+function refreshKitStatus() {
+	kitStatus.value = soundbank.status(currentKitId.value);
+}
+
+watch(currentKitId, refreshKitStatus, { immediate: true });
+onUnmounted(soundbank.onChange(refreshKitStatus));
+
+/**
+ * The line under the picker: what it sounds like, or what it is doing instead
+ * of sounding like that yet.
+ */
+const kitNote = computed(() => {
+	const kit = getKit(currentKitId.value);
+	const status = kitStatus.value;
+	if (status.state === "loading") {
+		return `Loading samples — ${Math.round(status.progress * 100)}%`;
+	}
+	if (status.state === "failed") {
+		return "Samples would not load. Playing the built-in sound instead.";
+	}
+	if (status.state === "idle" && kit.weightMb > 0) {
+		return `${kit.blurb} About ${kit.weightMb} MB the first time.`;
+	}
+	return kit.blurb;
+});
+
+function setKit(event: Event) {
+	const kitId = (event.target as HTMLSelectElement).value;
+	store.setPartKit(store.cursor.partIndex, kitId);
+	ui.announce(`${store.currentPart?.name} plays as ${getKit(kitId).name}.`);
+}
 
 /**
  * Spins the refresh icon for a moment.
@@ -224,6 +279,29 @@ function onTimeSigChange(e: Event) {
 					</button>
 				</div>
 			</div>
+
+			<label v-if="store.currentPart" class="mt-2 block">
+				<span class="field-label">
+					Sound for {{ store.currentPart.name }}
+				</span>
+				<select
+					:value="currentKitId"
+					aria-label="Sound kit for the selected part"
+					class="field w-full text-[12px]"
+					@change="setKit"
+				>
+					<option v-for="kit in partKits" :key="kit.id" :value="kit.id">
+						{{ kit.name }}
+					</option>
+				</select>
+			</label>
+			<p
+				class="mt-1 text-[10.5px] leading-snug"
+				:class="kitStatus.state === 'failed' ? 'text-rubric' : 'text-ink-3'"
+				aria-live="polite"
+			>
+				{{ kitNote }}
+			</p>
 
 			<div class="mt-2 flex gap-1">
 				<select

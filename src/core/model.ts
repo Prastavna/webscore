@@ -68,6 +68,12 @@ export interface Part {
 	id: string;
 	instrumentId: string;
 	name: string;
+	/**
+	 * The sound kit this part is played with, from `core/kits.ts`. Absent on
+	 * scores written before kits existed, and on parts left on the built-in
+	 * synth — either way the player falls back rather than falling silent.
+	 */
+	kitId?: string;
 	events: ScoreEvent[];
 }
 

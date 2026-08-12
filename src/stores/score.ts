@@ -9,6 +9,7 @@ import {
 	getDrum,
 	getInstrument,
 } from "@/core/instruments";
+import { kitFits } from "@/core/kits";
 import {
 	type DrumKey,
 	type Duration,
@@ -20,9 +21,14 @@ import {
 } from "@/core/model";
 import { findStringFret, nearestMidiForLetter } from "@/core/pitch";
 import { player } from "@/core/playback";
+import { soundbank } from "@/core/soundbank";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
 import { useAuthStore } from "@/stores/auth";
-import { readDefaultInstrumentId, useSettingsStore } from "@/stores/settings";
+import {
+	readDefaultInstrumentId,
+	readKitFor,
+	useSettingsStore,
+} from "@/stores/settings";
 
 /**
  * The recording a transcription came from, kept so it can be played under the
@@ -71,7 +77,10 @@ interface ScoreState {
  * The default is read rather than passed at construction time because the very
  * first score exists before anything has had a chance to hand it one.
  */
-function makeDefaultScore(instrumentId = readDefaultInstrumentId()): Score {
+function makeDefaultScore(
+	instrumentId = readDefaultInstrumentId(),
+	kitId = readKitFor(instrumentId),
+): Score {
 	const instr = getInstrument(instrumentId);
 	return {
 		title: "Untitled Score",
@@ -84,6 +93,7 @@ function makeDefaultScore(instrumentId = readDefaultInstrumentId()): Score {
 				id: newId(),
 				instrumentId: instr.id,
 				name: instr.name,
+				kitId,
 				events: [],
 			},
 		],
@@ -155,6 +165,7 @@ export const useScoreStore = defineStore("score", {
 		loadScore(score: Score, cloudId: string | null = null) {
 			this.snapshot();
 			this.score = score;
+			this.normalizeKits();
 			this.cursor = { partIndex: 0, eventIndex: 0 };
 			this.cloudId = cloudId;
 			// A different score no longer matches the recording. The transcription
@@ -163,7 +174,11 @@ export const useScoreStore = defineStore("score", {
 		},
 		newScore() {
 			this.snapshot();
-			this.score = makeDefaultScore(useSettingsStore().defaultInstrumentId);
+			const settings = useSettingsStore();
+			this.score = makeDefaultScore(
+				settings.defaultInstrumentId,
+				settings.kitFor(settings.defaultInstrumentId),
+			);
 			this.cursor = { partIndex: 0, eventIndex: 0 };
 			this.cloudId = null;
 			this.setSourceAudio(null);
@@ -206,13 +221,48 @@ export const useScoreStore = defineStore("score", {
 			const count = this.score.parts.filter(
 				(p) => p.instrumentId === instrumentId,
 			).length;
+			const kitId = useSettingsStore().kitFor(instrumentId);
 			this.score.parts.push({
 				id: newId(),
 				instrumentId,
 				name: count > 0 ? `${instr.name} ${count + 1}` : instr.name,
+				kitId,
 				events: [],
 			});
 			this.cursor = { partIndex: this.score.parts.length - 1, eventIndex: 0 };
+			// Fetch it now rather than at the downbeat: a part just added is about
+			// to be played, and the wait is less noticeable here than under Play.
+			void soundbank.load(kitId);
+		},
+
+		/**
+		 * Change the sound a part is played with.
+		 *
+		 * Undoable and saved with the score, because it is a decision about the
+		 * piece — the same notes read as a lullaby or a riff depending on it. The
+		 * samples start downloading straight away so the choice can be heard as
+		 * soon as the next note is entered, not first at Play.
+		 */
+		setPartKit(partIndex: number, kitId: string) {
+			const part = this.score.parts[partIndex];
+			if (!part || part.kitId === kitId) return;
+			if (!kitFits(kitId, part.instrumentId)) return;
+			this.snapshot();
+			part.kitId = kitId;
+			useSettingsStore().rememberKit(part.instrumentId, kitId);
+			void soundbank.load(kitId);
+		},
+
+		/**
+		 * Fall back to the built-in synth on parts whose kit their instrument
+		 * cannot play, which is what an imported or older score can arrive with.
+		 */
+		normalizeKits() {
+			for (const part of this.score.parts) {
+				if (part.kitId && !kitFits(part.kitId, part.instrumentId)) {
+					part.kitId = undefined;
+				}
+			}
 		},
 		removePart(partIndex: number) {
 			if (this.score.parts.length <= 1) return;
@@ -561,6 +611,10 @@ export const useScoreStore = defineStore("score", {
 						}
 					: {},
 			);
+			// A stop, or a second Play, landed while this one was still waiting on
+			// the context or on a kit's samples. Whoever superseded it has already
+			// set the transport's state; saying anything here would overwrite it.
+			if (status === "superseded") return;
 			if (status !== "started") {
 				this.isPlaying = false;
 				this.playbackTick = -1;

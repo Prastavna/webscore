@@ -10,6 +10,7 @@ import { defineStore } from "pinia";
 import { type Grid, eventsFromPerformance } from "@/core/arrange";
 import type { DrumHit } from "@/core/drums";
 import { drumForDeviceNote, getDrum, getInstrument } from "@/core/instruments";
+import { voiceFor } from "@/core/kits";
 import { type MidiDevice, type MidiStatus, midiPorts } from "@/core/midi";
 import { midiToName } from "@/core/pitch";
 import { type MidiOut, player } from "@/core/playback";
@@ -651,7 +652,7 @@ export const useMidiStore = defineStore("midi", {
 			const part = useScoreStore().score.parts.find(
 				(p) => p.id === take.partId,
 			);
-			const kind = getInstrument(part?.instrumentId ?? "").playback;
+			const voice = voiceFor(part?.instrumentId ?? "", part?.kitId);
 			player.unlock();
 			this.auditioning = true;
 			let endSec = 0;
@@ -659,12 +660,12 @@ export const useMidiStore = defineStore("midi", {
 				auditionTimers.push(window.setTimeout(fire, atSec * 1000));
 				endSec = Math.max(endSec, atSec);
 			};
-			if (kind === "drums") {
+			if (voice.kind === "drums") {
 				for (const hit of take.drums) {
 					const drum = getDrum(hit.drum);
 					schedule(hit.timeSec, () =>
 						player.preview(
-							"drums",
+							voice,
 							drum.gmMidi,
 							Math.max(20, Math.round(hit.strength * 127)),
 						),
@@ -674,7 +675,7 @@ export const useMidiStore = defineStore("midi", {
 				for (const note of take.notes) {
 					schedule(note.startSec, () =>
 						player.preview(
-							kind,
+							voice,
 							note.midi,
 							Math.max(20, Math.round(note.amplitude * 127)),
 							Math.max(0.15, note.endSec - note.startSec),
@@ -965,14 +966,14 @@ export const useMidiStore = defineStore("midi", {
 			// wanted only when it is asked for.
 			if (this.outputId && !this.alsoLocal) return;
 			const part = useScoreStore().currentPart;
-			const instr = getInstrument(part?.instrumentId ?? "");
-			if (instr.playback === "drums") {
+			const voice = voiceFor(part?.instrumentId ?? "", part?.kitId);
+			if (voice.kind === "drums") {
 				// A pad with no voice on the staff writes nothing, so it makes no
 				// sound either; hearing a hit that will not appear is a lie.
 				const drum = drumForDeviceNote(midi);
 				if (drum) {
 					player.preview(
-						"drums",
+						voice,
 						drum.gmMidi,
 						velocity,
 						undefined,
@@ -982,7 +983,7 @@ export const useMidiStore = defineStore("midi", {
 				return;
 			}
 			player.preview(
-				instr.playback,
+				voice,
 				this.writtenMidi(midi),
 				velocity,
 				undefined,

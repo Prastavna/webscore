@@ -28,6 +28,7 @@ import {
 	getInstrument,
 	gmChannels,
 } from "./instruments";
+import { programFor } from "./kits";
 import {
 	DURATION_TICKS,
 	PPQ,
@@ -137,7 +138,6 @@ interface RawEvent {
 }
 
 function partTrack(part: Part, channel: number): number[] {
-	const instrument = getInstrument(part.instrumentId);
 	const events: RawEvent[] = [];
 	let tick = 0;
 	for (const event of part.events) {
@@ -168,7 +168,10 @@ function partTrack(part: Part, channel: number): number[] {
 		...textMeta(0x03, part.name),
 		0x00,
 		0xc0 | channel,
-		(instrument.midiProgram - 1) & 0x7f,
+		// The kit, not just the instrument: a part switched to an upright bass
+		// should open in a DAW as an upright bass rather than as the fingered
+		// electric the instrument table names first.
+		(programFor(part.instrumentId, part.kitId) - 1) & 0x7f,
 	];
 	let last = 0;
 	for (const event of events) {

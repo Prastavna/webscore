@@ -8,11 +8,13 @@
 import { defineStore } from "pinia";
 
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
+import { BUILTIN_KIT_ID, kitFits } from "@/core/kits";
 
 import { useUiStore } from "./ui";
 
 const INSTRUMENT_STORAGE = "webscore.defaultInstrument";
 const RAIL_STORAGE = "webscore.railWidth";
+const KITS_STORAGE = "webscore.kitByInstrument";
 
 /** What a new score is written for before anyone has said otherwise. */
 export const FALLBACK_INSTRUMENT_ID = "guitar";
@@ -54,6 +56,44 @@ export function readDefaultInstrumentId(): string {
 		: FALLBACK_INSTRUMENT_ID;
 }
 
+/**
+ * The kit last chosen for each instrument.
+ *
+ * A preference rather than a fact about any one piece: whoever reaches for a
+ * bass and always wants it upright should get an upright the next time they
+ * add one, without that choice reaching back into scores already written.
+ * Entries that no longer fit their instrument — a kit dropped between versions
+ * — are discarded on read rather than handed to a part that cannot play them.
+ */
+function readKitByInstrument(): Record<string, string> {
+	let saved: unknown;
+	try {
+		saved = JSON.parse(localStorage.getItem(KITS_STORAGE) ?? "{}");
+	} catch {
+		return {};
+	}
+	if (!saved || typeof saved !== "object") return {};
+	const kept: Record<string, string> = {};
+	for (const [instrumentId, kitId] of Object.entries(
+		saved as Record<string, unknown>,
+	)) {
+		if (typeof kitId === "string" && kitFits(kitId, instrumentId)) {
+			kept[instrumentId] = kitId;
+		}
+	}
+	return kept;
+}
+
+/**
+ * The saved kit for an instrument, read straight from storage.
+ *
+ * The plain-function twin of `readDefaultInstrumentId`, and for the same
+ * reason: the first score is built before any store exists to ask.
+ */
+export function readKitFor(instrumentId: string): string {
+	return readKitByInstrument()[instrumentId] ?? BUILTIN_KIT_ID;
+}
+
 function readRailWidth(): number {
 	const saved = Number(localStorage.getItem(RAIL_STORAGE));
 	return Number.isFinite(saved) && saved > 0 ? clampRail(saved) : RAIL_DEFAULT;
@@ -64,16 +104,22 @@ interface SettingsState {
 	defaultInstrumentId: string;
 	/** Rail width in pixels, on screens wide enough for the rail to be a column. */
 	railWidth: number;
+	/** The kit a newly added part of each instrument starts on. */
+	kitByInstrument: Record<string, string>;
 }
 
 export const useSettingsStore = defineStore("settings", {
 	state: (): SettingsState => ({
 		defaultInstrumentId: readDefaultInstrumentId(),
 		railWidth: readRailWidth(),
+		kitByInstrument: readKitByInstrument(),
 	}),
 
 	getters: {
 		defaultInstrument: (state) => getInstrument(state.defaultInstrumentId),
+		/** The kit a new part of this instrument should start on. */
+		kitFor: (state) => (instrumentId: string) =>
+			state.kitByInstrument[instrumentId] ?? BUILTIN_KIT_ID,
 	},
 
 	actions: {
@@ -84,6 +130,19 @@ export const useSettingsStore = defineStore("settings", {
 			useUiStore().announce(
 				`New scores start as ${getInstrument(id).name}. Scores already open are unchanged.`,
 			);
+		},
+
+		/**
+		 * Remember a kit as this instrument's starting point.
+		 *
+		 * Called when a part's kit is changed rather than from a settings screen:
+		 * the choice you just made is the best evidence of the one you want next,
+		 * and asking for it twice would be asking twice.
+		 */
+		rememberKit(instrumentId: string, kitId: string) {
+			if (!kitFits(kitId, instrumentId)) return;
+			this.kitByInstrument = { ...this.kitByInstrument, [instrumentId]: kitId };
+			localStorage.setItem(KITS_STORAGE, JSON.stringify(this.kitByInstrument));
 		},
 
 		/**
