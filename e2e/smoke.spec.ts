@@ -145,3 +145,57 @@ test("import a two-staff piano score and write on either hand", async ({
 	await page.keyboard.press("Control+z");
 	await expect.poll(() => noteCount(page)).toBe(8);
 });
+
+test("keep voice 1 intact while writing on voice 2", async ({ page }) => {
+	page.on("dialog", (dialog) => void dialog.accept());
+
+	await page.goto("/");
+	await expect(page.locator(SCORE)).toBeVisible();
+	await dismissStartupUi(page);
+
+	await page.getByRole("button", { name: "Run a command" }).click();
+	const paletteSearch = page.getByRole("combobox", {
+		name: "Search commands",
+	});
+	await paletteSearch.fill("Import MusicXML");
+
+	const chooserPromise = page.waitForEvent("filechooser");
+	await page
+		.getByRole("option", { name: /Import MusicXML/ })
+		.first()
+		.click();
+	const chooser = await chooserPromise;
+	await chooser.setFiles("e2e/fixtures/twovoices.musicxml");
+
+	await expect(page.getByLabel("Score title")).toHaveValue("Two Voice Import");
+	// Two quarter notes in each of two voices.
+	await expect.poll(() => noteCount(page)).toBe(4);
+
+	// The rail names both voices. Writing now lands on voice 2.
+	await page.getByRole("button", { name: "Select voice 2" }).click();
+	await expect(page.getByText("Writing on voice 2 of 2.")).toBeVisible();
+	await page.locator(SCORE).focus();
+	await page.keyboard.press("End");
+	await page.keyboard.press("a");
+	await expect.poll(() => noteCount(page)).toBe(5);
+
+	// Export and read the file the way another program would: everything before
+	// the first backup is voice 1 of staff 1. It still has exactly the two
+	// imported notes, so the new note went to voice 2.
+	await page.getByRole("button", { name: "Run a command" }).click();
+	await paletteSearch.fill("Export MusicXML");
+	const downloadPromise = page.waitForEvent("download");
+	await page
+		.getByRole("option", { name: /Export MusicXML/ })
+		.first()
+		.click();
+	const download = await downloadPromise;
+	const xml = await readFile((await download.path()) as string, "utf8");
+	const voice1 = xml.slice(0, xml.indexOf("<backup>"));
+	// The two imported notes, plus the half rest that pads the short measure.
+	expect(voice1.match(/<pitch>/g)).toHaveLength(2);
+	expect(voice1).toContain("<step>C</step>");
+	expect(voice1).toContain("<step>D</step>");
+	expect(xml).toContain("<voice>2</voice>");
+	expect(xml).toContain("<backup>");
+});

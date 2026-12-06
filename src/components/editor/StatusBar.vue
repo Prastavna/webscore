@@ -39,9 +39,7 @@ const viewLabel = computed(() =>
 
 /** Bar and beat the cursor sits on, both counted from 1 the way players do. */
 const position = computed(() => {
-	const staff = store.currentStaff;
-	if (!staff) return { bar: 1, beat: 1 };
-	const starts = eventStartTicks(staff.events);
+	const starts = eventStartTicks(store.currentVoiceEvents);
 	const tick =
 		starts[Math.min(store.cursor.eventIndex, starts.length - 1)] ?? 0;
 	const perBar = measureTicks(store.score.timeSig);
@@ -51,6 +49,11 @@ const position = computed(() => {
 		beat: Math.floor((tick % perBar) / perBeat) + 1,
 	};
 });
+
+/** Which independent voice the caret is on, when the staff carries more than one. */
+const voiceLabel = computed(() =>
+	store.currentVoiceCount > 1 ? `voice ${store.cursor.voiceIndex + 1}` : "",
+);
 
 /** What is selected: a note, a rest, or the empty space after the last note. */
 const selection = computed(() => {
@@ -78,7 +81,7 @@ const armed = computed(() => {
 
 const readout = computed(
 	() =>
-		`${store.currentPart?.name ?? "No part"} · bar ${position.value.bar}, beat ${
+		`${store.currentPart?.name ?? "No part"}${voiceLabel.value ? ` (${voiceLabel.value})` : ""} · bar ${position.value.bar}, beat ${
 			position.value.beat
 		} · ${selection.value}${transposes.value ? ` · ${viewLabel.value}` : ""}`,
 );
@@ -114,6 +117,9 @@ watch(readout, (value) => ui.announce(value));
 			</span>
 			<span class="numeral shrink-0">
 				bar {{ position.bar }} · beat {{ position.beat }}
+			</span>
+			<span v-if="voiceLabel" class="numeral shrink-0 text-shell-ink/80">
+				{{ voiceLabel }}
 			</span>
 			<button
 				v-if="transposes"

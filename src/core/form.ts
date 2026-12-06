@@ -28,7 +28,7 @@ function marksByMeasure(score: Score): Map<number, MeasureMark> {
  * one-bar ending can carry both flags on the same mark.
  */
 function endingNumbers(score: Score, count: number): (number | undefined)[] {
-	const ends = new Array<number | undefined>(count);
+	const ends = Array.from<number | undefined>({ length: count });
 	const marks = [...(score.marks ?? [])].sort((a, b) => a.measure - b.measure);
 	for (let i = 0; i < marks.length; i++) {
 		const start = marks[i];
@@ -144,8 +144,14 @@ function applyJump(score: Score, base: number[]): number[] {
 	const bodyEnd = jumpEnd >= 0 ? jumpEnd + 1 : base.length;
 	// A D.S. instruction sitting after the Coda is part of the body, not of the
 	// coda itself; the jump has already happened, so do not play it again.
-	const codaTail = base.slice(codaIndex).filter((measure) => measure !== ds.measure);
-	return [...base.slice(0, cut + 1), ...base.slice(segnoIndex, bodyEnd), ...codaTail];
+	const codaTail = base
+		.slice(codaIndex)
+		.filter((measure) => measure !== ds.measure);
+	return [
+		...base.slice(0, cut + 1),
+		...base.slice(segnoIndex, bodyEnd),
+		...codaTail,
+	];
 }
 
 /** The measure numbers in performance order. */

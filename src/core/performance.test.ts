@@ -2,8 +2,11 @@
 
 import { describe, expect, it } from "vite-plus/test";
 
-import { performanceEventsForVoice, performanceNotesForStaff } from "./performance";
 import { type Duration, type Score, type ScoreEvent, newId } from "./model";
+import {
+	performanceEventsForVoice,
+	performanceNotesForStaff,
+} from "./performance";
 
 function event(duration: Duration = "w", midi = 60): ScoreEvent {
 	return {
@@ -31,9 +34,7 @@ function bars(count: number): Score {
 					{
 						id: newId(),
 						clef: "treble",
-						events: Array.from({ length: count }, (_, i) =>
-							event("w", 60 + i),
-						),
+						events: Array.from({ length: count }, (_, i) => event("w", 60 + i)),
 					},
 				],
 			},

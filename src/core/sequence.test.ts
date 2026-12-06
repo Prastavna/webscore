@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { PPQ, type ScoreEvent } from "./model";
+import { PPQ, type ScoreEvent, type Staff } from "./model";
 import {
 	DYNAMIC_VELOCITY,
 	type TimedNote,
+	timedNotesForStaff,
 	timedNotesForVoice,
 	velocityFor,
 } from "./sequence";
@@ -126,6 +127,44 @@ describe("sequence ties", () => {
 		]);
 		expect(timed).toHaveLength(1);
 		expect(timed[0].velocity).toBe(DYNAMIC_VELOCITY.p);
+	});
+});
+
+describe("sequence voices", () => {
+	it("merges voices as simultaneous timelines, each starting at tick 0", () => {
+		const staff: Staff = {
+			id: "s",
+			clef: "treble",
+			events: [note("one")],
+			voices: [[note("two", { notes: [{ midi: 64 }] })]],
+		};
+
+		const timed = timedNotesForStaff(staff);
+
+		expect(timed).toHaveLength(2);
+		expect(timed.map((entry) => entry.startTick)).toEqual([0, 0]);
+		expect(timed.map((entry) => entry.midi)).toEqual([60, 64]);
+	});
+
+	it("keeps a tie inside its own voice", () => {
+		const staff: Staff = {
+			id: "s",
+			clef: "treble",
+			events: [note("one")],
+			voices: [
+				[
+					note("two-a", { notes: [{ midi: 64 }], tieToNext: true }),
+					note("two-b", { notes: [{ midi: 64 }] }),
+				],
+			],
+		};
+
+		const timed = timedNotesForStaff(staff);
+		const voice2 = timed.filter((entry) => entry.midi === 64);
+
+		expect(voice2).toHaveLength(1);
+		expect(voice2[0].startTick).toBe(0);
+		expect(voice2[0].durTicks).toBe(2 * PPQ);
 	});
 });
 

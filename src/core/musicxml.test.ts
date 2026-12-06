@@ -14,8 +14,13 @@ import {
 } from "./musicxml";
 import { toSoundingMidi } from "./pitch";
 
-function staff(id: string, clef: Clef, events: ScoreEvent[]): Staff {
-	return { id, clef, events };
+function staff(
+	id: string,
+	clef: Clef,
+	events: ScoreEvent[],
+	voices?: ScoreEvent[][],
+): Staff {
+	return voices ? { id, clef, events, voices } : { id, clef, events };
 }
 
 function event(
@@ -91,6 +96,63 @@ describe("musicxml grand staff export", () => {
 		// The upper staff gets a dotted half rest, the empty lower a whole rest.
 		expect(xml).toContain("<rest/><duration>1440</duration>");
 		expect(xml).toContain("<rest/><duration>1920</duration>");
+	});
+});
+
+describe("musicxml voices export", () => {
+	it("writes each voice with its number and a backup between them", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-voice",
+					instrumentId: "flute",
+					name: "Flute",
+					staves: [
+						staff(
+							"flute-staff",
+							"treble",
+							[event("voice-one", "w", 72)],
+							[[event("voice-two", "w", 64)]],
+						),
+					],
+				},
+			]),
+		);
+
+		expect(xml).toContain("<voice>1</voice>");
+		expect(xml).toContain("<voice>2</voice>");
+		const backup = xml.indexOf("<backup><duration>1920</duration></backup>");
+		expect(backup).toBeGreaterThan(-1);
+		expect(xml.indexOf("<voice>1</voice>")).toBeLessThan(backup);
+		expect(xml.indexOf("<voice>2</voice>")).toBeGreaterThan(backup);
+	});
+
+	it("pairs a tie inside its voice instead of across voices", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-voice",
+					instrumentId: "flute",
+					name: "Flute",
+					staves: [
+						staff(
+							"flute-staff",
+							"treble",
+							[
+								{ ...event("one-a", "q", 72), tieToNext: true },
+								event("one-b", "q", 72),
+							],
+							[[event("two-a", "q", 72), event("two-b", "q", 72)]],
+						),
+					],
+				},
+			]),
+		);
+
+		// Only voice 1 wrote a tie; voice 2 has the same pitch twice but no tie,
+		// so it must not inherit the stop.
+		expect(xml.match(/<tie type="start"\/>/g)).toHaveLength(1);
+		expect(xml.match(/<tie type="stop"\/>/g)).toHaveLength(1);
 	});
 });
 

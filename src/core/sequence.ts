@@ -11,6 +11,7 @@ import {
 	type ScoreEvent,
 	type Staff,
 	eventTicks,
+	staffVoices,
 } from "./model";
 
 /** Written dynamics, softest first. */
@@ -180,11 +181,17 @@ export function timedNotesForVoice(events: ScoreEvent[]): TimedNote[] {
 }
 
 /**
- * Read one staff's voice 1 as timed notes.
+ * Read every voice of a staff as one sounding timeline.
  *
- * Additional voices are a later milestone; when they arrive this is the one
- * place that needs to know about them.
+ * Voices are simultaneous, not successive: each starts at tick 0 and the
+ * merged list is sorted by absolute start tick. Merging after the per-voice
+ * reading keeps each voice's ties and articulations to its own events.
  */
 export function timedNotesForStaff(staff: Staff): TimedNote[] {
-	return timedNotesForVoice(staff.events);
+	const notes = staffVoices(staff).flatMap((voice) =>
+		timedNotesForVoice(voice),
+	);
+	// A stable sort keeps graces ahead of the beat and voices in declared order
+	// when two notes start at the same tick.
+	return notes.sort((a, b) => a.startTick - b.startTick);
 }

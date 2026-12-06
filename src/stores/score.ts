@@ -30,6 +30,8 @@ import {
 	type Staff,
 	newId,
 	partEvents,
+	staffVoice,
+	staffVoices,
 } from "@/core/model";
 import {
 	findStringFret,
@@ -70,7 +72,12 @@ export interface Cursor {
 	 * instrument; piano is where it moves between the hands.
 	 */
 	staffIndex: number;
-	/** Index into the current staff's events. Equal to length = append position. */
+	/**
+	 * Which independent voice on the staff is being written. Voice 1 is 0;
+	 * additional voices live in `staff.voices` in the same order.
+	 */
+	voiceIndex: number;
+	/** Index into the current voice's events. Equal to length = append position. */
 	eventIndex: number;
 }
 
@@ -172,10 +179,28 @@ function nearestDrum(midi: number): DrumDef {
 	);
 }
 
+/**
+ * A copy of an event with a fresh identity.
+ *
+ * A duplicated part is its own passage: anything that tracks events by id (a
+ * recorded take, a later re-read) must not be able to rewrite both parts at
+ * once. Deep enough for every list an event carries, voices included.
+ */
+function cloneEvent(event: ScoreEvent): ScoreEvent {
+	return {
+		...event,
+		id: newId(),
+		notes: event.notes.map((note) => ({ ...note })),
+		graceNotes: event.graceNotes?.map((note) => ({ ...note })),
+		lyrics: event.lyrics?.map((lyric) => ({ ...lyric })),
+		articulations: event.articulations ? [...event.articulations] : undefined,
+	};
+}
+
 export const useScoreStore = defineStore("score", {
 	state: (): ScoreState => ({
 		score: makeDefaultScore(),
-		cursor: { partIndex: 0, staffIndex: 0, eventIndex: 0 },
+		cursor: { partIndex: 0, staffIndex: 0, eventIndex: 0, voiceIndex: 0 },
 		selectedDuration: "q",
 		dotted: false,
 		isPlaying: false,
@@ -202,34 +227,69 @@ export const useScoreStore = defineStore("score", {
 			const part = state.score.parts[state.cursor.partIndex];
 			return part?.staves[state.cursor.staffIndex] ?? null;
 		},
+		/**
+		 * The events of the voice being written.
+		 *
+		 * Voice 1 is the staff's own `events`; every edit reads and writes through
+		 * this getter so a second voice cannot quietly land in the first.
+		 */
+		currentVoiceEvents(state): ScoreEvent[] {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			return staff ? staffVoice(staff, state.cursor.voiceIndex) : [];
+		},
+		/** How many independent voices the current staff carries, voice 1 included. */
+		currentVoiceCount(state): number {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			return staff ? staffVoices(staff).length : 1;
+		},
 		currentEvent(state): ScoreEvent | null {
 			const part = state.score.parts[state.cursor.partIndex];
 			const staff = part?.staves[state.cursor.staffIndex];
-			return staff?.events[state.cursor.eventIndex] ?? null;
+			return staff
+				? (staffVoice(staff, state.cursor.voiceIndex)[
+						state.cursor.eventIndex
+					] ?? null)
+				: null;
 		},
 		/** The written dynamic on the note under the cursor, if it has one. */
 		currentDynamic(state): Dynamic | null {
 			const part = state.score.parts[state.cursor.partIndex];
 			const staff = part?.staves[state.cursor.staffIndex];
-			return staff?.events[state.cursor.eventIndex]?.dynamic ?? null;
+			if (!staff) return null;
+			return (
+				staffVoice(staff, state.cursor.voiceIndex)[state.cursor.eventIndex]
+					?.dynamic ?? null
+			);
 		},
 		/** The articulations on the note under the cursor, in written order. */
 		currentArticulations(state): Articulation[] {
 			const part = state.score.parts[state.cursor.partIndex];
 			const staff = part?.staves[state.cursor.staffIndex];
-			return [...(staff?.events[state.cursor.eventIndex]?.articulations ?? [])];
+			if (!staff) return [];
+			return [
+				...(staffVoice(staff, state.cursor.voiceIndex)[state.cursor.eventIndex]
+					?.articulations ?? []),
+			];
 		},
 		/** Whether the note under the cursor is written tied forward. */
 		hasTie(state): boolean {
 			const part = state.score.parts[state.cursor.partIndex];
 			const staff = part?.staves[state.cursor.staffIndex];
-			return staff?.events[state.cursor.eventIndex]?.tieToNext === true;
+			if (!staff) return false;
+			return (
+				staffVoice(staff, state.cursor.voiceIndex)[state.cursor.eventIndex]
+					?.tieToNext === true
+			);
 		},
 		/** Whether the note under the cursor starts or ends a slur. */
 		hasSlur(state): boolean {
 			const part = state.score.parts[state.cursor.partIndex];
 			const staff = part?.staves[state.cursor.staffIndex];
-			const event = staff?.events[state.cursor.eventIndex];
+			const event = staff
+				? staffVoice(staff, state.cursor.voiceIndex)[state.cursor.eventIndex]
+				: undefined;
 			return event?.slurStart === true || event?.slurEnd === true;
 		},
 		/**
@@ -391,7 +451,12 @@ export const useScoreStore = defineStore("score", {
 		restoreLocal(score: Score, id: string) {
 			this.score = normalizeScore(score);
 			this.normalizeKits();
-			this.cursor = { partIndex: 0, staffIndex: 0, eventIndex: 0 };
+			this.cursor = {
+				partIndex: 0,
+				staffIndex: 0,
+				eventIndex: 0,
+				voiceIndex: 0,
+			};
 			this.localId = id;
 			this.pendingRecovery = null;
 			// A local record is not a cloud row, and a recording belongs to the
@@ -405,7 +470,12 @@ export const useScoreStore = defineStore("score", {
 			this.snapshot("Open a score");
 			this.score = normalizeScore(score);
 			this.normalizeKits();
-			this.cursor = { partIndex: 0, staffIndex: 0, eventIndex: 0 };
+			this.cursor = {
+				partIndex: 0,
+				staffIndex: 0,
+				eventIndex: 0,
+				voiceIndex: 0,
+			};
 			this.cloudId = cloudId;
 			// A different piece earns its own record on the next autosave.
 			this.localId = null;
@@ -420,7 +490,12 @@ export const useScoreStore = defineStore("score", {
 				settings.defaultInstrumentId,
 				settings.kitFor(settings.defaultInstrumentId),
 			);
-			this.cursor = { partIndex: 0, staffIndex: 0, eventIndex: 0 };
+			this.cursor = {
+				partIndex: 0,
+				staffIndex: 0,
+				eventIndex: 0,
+				voiceIndex: 0,
+			};
 			this.cloudId = null;
 			this.localId = null;
 			this.setSourceAudio(null);
@@ -482,6 +557,7 @@ export const useScoreStore = defineStore("score", {
 				partIndex: this.score.parts.length - 1,
 				staffIndex: 0,
 				eventIndex: 0,
+				voiceIndex: 0,
 			};
 			// Fetch it now rather than at the downbeat: a part just added is about
 			// to be played, and the wait is less noticeable here than under Play.
@@ -582,16 +658,8 @@ export const useScoreStore = defineStore("score", {
 				staves: source.staves.map((staff) => ({
 					...staff,
 					id: newId(),
-					events: staff.events.map((event) => ({
-						...event,
-						id: newId(),
-						notes: event.notes.map((note) => ({ ...note })),
-						graceNotes: event.graceNotes?.map((note) => ({ ...note })),
-						lyrics: event.lyrics?.map((lyric) => ({ ...lyric })),
-						articulations: event.articulations
-							? [...event.articulations]
-							: undefined,
-					})),
+					events: staff.events.map(cloneEvent),
+					voices: staff.voices?.map((voice) => voice.map(cloneEvent)),
 				})),
 				tuning: source.tuning ? [...source.tuning] : undefined,
 			};
@@ -600,6 +668,7 @@ export const useScoreStore = defineStore("score", {
 				partIndex: partIndex + 1,
 				staffIndex: 0,
 				eventIndex: 0,
+				voiceIndex: 0,
 			};
 			if (copy.kitId) void soundbank.load(copy.kitId);
 		},
@@ -642,41 +711,43 @@ export const useScoreStore = defineStore("score", {
 
 			const strings = tuningFor(part);
 			for (const staff of part.staves) {
-				for (const event of staff.events) {
-					const notes = event.graceNotes
-						? [...event.notes, ...event.graceNotes]
-						: event.notes;
-					if (instr.playback === "drums") {
-						for (const note of notes) {
-							const drum =
-								(note.drum ? getDrum(note.drum) : undefined) ??
-								drumForDeviceNote(note.midi) ??
-								nearestDrum(note.midi);
-							note.drum = drum.key;
-							note.midi = drum.gmMidi;
-							note.string = undefined;
-							note.fret = undefined;
-						}
-					} else if (strings) {
-						// One pass per event so a chord takes distinct strings.
-						const used: number[] = [];
-						for (const note of notes) {
-							note.drum = undefined;
-							const pos = findStringFret(note.midi, strings, used);
-							if (pos) {
-								note.string = pos.string;
-								note.fret = pos.fret;
-								used.push(pos.string);
-							} else {
+				for (const voice of staffVoices(staff)) {
+					for (const event of voice) {
+						const notes = event.graceNotes
+							? [...event.notes, ...event.graceNotes]
+							: event.notes;
+						if (instr.playback === "drums") {
+							for (const note of notes) {
+								const drum =
+									(note.drum ? getDrum(note.drum) : undefined) ??
+									drumForDeviceNote(note.midi) ??
+									nearestDrum(note.midi);
+								note.drum = drum.key;
+								note.midi = drum.gmMidi;
 								note.string = undefined;
 								note.fret = undefined;
 							}
-						}
-					} else {
-						for (const note of notes) {
-							note.drum = undefined;
-							note.string = undefined;
-							note.fret = undefined;
+						} else if (strings) {
+							// One pass per event so a chord takes distinct strings.
+							const used: number[] = [];
+							for (const note of notes) {
+								note.drum = undefined;
+								const pos = findStringFret(note.midi, strings, used);
+								if (pos) {
+									note.string = pos.string;
+									note.fret = pos.fret;
+									used.push(pos.string);
+								} else {
+									note.string = undefined;
+									note.fret = undefined;
+								}
+							}
+						} else {
+							for (const note of notes) {
+								note.drum = undefined;
+								note.string = undefined;
+								note.fret = undefined;
+							}
 						}
 					}
 				}
@@ -696,10 +767,13 @@ export const useScoreStore = defineStore("score", {
 				Math.min(this.cursor.staffIndex, (part?.staves.length ?? 1) - 1),
 			);
 			const staff = part?.staves[this.cursor.staffIndex];
-			this.cursor.eventIndex = Math.min(
-				this.cursor.eventIndex,
-				staff ? staff.events.length : 0,
+			const voiceCount = staff ? staffVoices(staff).length : 1;
+			this.cursor.voiceIndex = Math.max(
+				0,
+				Math.min(this.cursor.voiceIndex, voiceCount - 1),
 			);
+			const events = staff ? staffVoice(staff, this.cursor.voiceIndex) : [];
+			this.cursor.eventIndex = Math.min(this.cursor.eventIndex, events.length);
 		},
 
 		/**
@@ -708,12 +782,34 @@ export const useScoreStore = defineStore("score", {
 		 * `staffIndex` is optional so the hundred places that think in terms of
 		 * one staff keep working: moving within a part stays on the hand you are
 		 * already on, and moving to another part starts on its upper staff.
+		 * `voiceIndex` is optional for the same reason: moving within the same
+		 * staff keeps the voice you were writing, while changing part or staff
+		 * starts on voice 1. Either is clamped to what the destination has.
 		 */
-		setCursor(partIndex: number, eventIndex: number, staffIndex?: number) {
+		setCursor(
+			partIndex: number,
+			eventIndex: number,
+			staffIndex?: number,
+			voiceIndex?: number,
+		) {
+			const sameStaff =
+				partIndex === this.cursor.partIndex &&
+				(staffIndex === undefined || staffIndex === this.cursor.staffIndex);
 			const staff =
 				staffIndex ??
 				(partIndex === this.cursor.partIndex ? this.cursor.staffIndex : 0);
-			this.cursor = { partIndex, staffIndex: staff, eventIndex };
+			const targetStaff = this.score.parts[partIndex]?.staves[staff] ?? null;
+			const voiceCount = targetStaff ? staffVoices(targetStaff).length : 1;
+			const wantedVoice =
+				voiceIndex ?? (sameStaff ? this.cursor.voiceIndex : 0);
+			const voice = Math.max(0, Math.min(wantedVoice, voiceCount - 1));
+			const length = targetStaff ? staffVoice(targetStaff, voice).length : 0;
+			this.cursor = {
+				partIndex,
+				staffIndex: staff,
+				voiceIndex: voice,
+				eventIndex: Math.max(0, Math.min(eventIndex, length)),
+			};
 			const event = this.currentEvent;
 			if (event) {
 				this.selectedDuration = event.duration;
@@ -725,19 +821,89 @@ export const useScoreStore = defineStore("score", {
 			const part = this.currentPart;
 			if (!part || staffIndex < 0 || staffIndex >= part.staves.length) return;
 			const staff = part.staves[staffIndex];
+			const voiceIndex = Math.min(
+				this.cursor.voiceIndex,
+				staffVoices(staff).length - 1,
+			);
 			this.cursor = {
 				partIndex: this.cursor.partIndex,
 				staffIndex,
-				eventIndex: Math.min(this.cursor.eventIndex, staff.events.length),
+				voiceIndex,
+				eventIndex: Math.min(
+					this.cursor.eventIndex,
+					staffVoice(staff, voiceIndex).length,
+				),
+			};
+		},
+		/** Write on another voice of the current staff. */
+		setVoice(index: number) {
+			const staff = this.currentStaff;
+			if (!staff) return;
+			const count = staffVoices(staff).length;
+			const voiceIndex = Math.max(0, Math.min(index, count - 1));
+			this.cursor = {
+				...this.cursor,
+				voiceIndex,
+				eventIndex: Math.min(
+					this.cursor.eventIndex,
+					staffVoice(staff, voiceIndex).length,
+				),
+			};
+		},
+		/**
+		 * Add an empty independent voice to the current staff.
+		 *
+		 * Four is the practical ceiling for a single staff: beyond that the
+		 * rhythmic layers are unreadable, so the rail says no rather than
+		 * drawing a pile. An empty voice is still a declared voice and will be
+		 * drawn as whole-measure rests until it is filled.
+		 */
+		addVoice() {
+			const staff = this.currentStaff;
+			if (!staff) return;
+			if (staffVoices(staff).length >= 4) {
+				useUiStore().announce("A staff carries at most four voices.");
+				return;
+			}
+			this.snapshot("Add a voice");
+			if (!staff.voices) staff.voices = [];
+			staff.voices.push([]);
+			this.cursor = {
+				...this.cursor,
+				voiceIndex: staffVoices(staff).length - 1,
+				eventIndex: 0,
+			};
+		},
+		/**
+		 * Remove the selected voice when it is empty.
+		 *
+		 * Voice 1 is the staff's own timeline and cannot be removed. A voice
+		 * with notes stays too: silently deleting music is never what a click on
+		 * a small cross should mean.
+		 */
+		removeVoice() {
+			const staff = this.currentStaff;
+			if (!staff) return;
+			const index = this.cursor.voiceIndex;
+			if (index <= 0) return;
+			if (staffVoice(staff, index).length > 0) return;
+			this.snapshot("Remove the voice");
+			staff.voices?.splice(index - 1, 1);
+			if (staff.voices && staff.voices.length === 0) {
+				staff.voices = undefined;
+			}
+			this.cursor = {
+				...this.cursor,
+				voiceIndex: Math.min(index, staffVoices(staff).length - 1),
+				eventIndex: 0,
 			};
 		},
 		moveCursor(delta: number) {
-			const staff = this.currentStaff;
-			if (!staff) return;
+			const events = this.currentVoiceEvents;
 			const next = this.cursor.eventIndex + delta;
 			this.setCursor(
 				this.cursor.partIndex,
-				Math.max(0, Math.min(staff.events.length, next)),
+				Math.max(0, Math.min(events.length, next)),
 				this.cursor.staffIndex,
 			);
 		},
@@ -772,9 +938,8 @@ export const useScoreStore = defineStore("score", {
 		 */
 		toggleTie() {
 			const event = this.currentEvent;
-			const staff = this.currentStaff;
-			if (!event || !staff || event.rest) return;
-			const next = staff.events[this.cursor.eventIndex + 1];
+			if (!event || event.rest) return;
+			const next = this.currentVoiceEvents[this.cursor.eventIndex + 1];
 			if (!event.tieToNext && (!next || next.rest)) {
 				useUiStore().announce("A tie needs a note after this one.");
 				return;
@@ -818,9 +983,8 @@ export const useScoreStore = defineStore("score", {
 		 */
 		slurToNext() {
 			const event = this.currentEvent;
-			const staff = this.currentStaff;
-			if (!event || !staff || event.rest) return;
-			const next = staff.events
+			if (!event || event.rest) return;
+			const next = this.currentVoiceEvents
 				.slice(this.cursor.eventIndex + 1)
 				.find((candidate) => !candidate.rest);
 			if (!next) {
@@ -863,11 +1027,12 @@ export const useScoreStore = defineStore("score", {
 			const part = this.currentPart;
 			const staff = this.currentStaff;
 			if (!part || !staff) return;
+			const events = staffVoice(staff, this.cursor.voiceIndex);
 			this.snapshot(event.rest ? "Write a rest" : "Write a note");
 			const idx = this.cursor.eventIndex;
 			if (chord && idx > 0 && !event.rest) {
 				// Merge into the previous event as a chord.
-				const target = staff.events[idx - 1];
+				const target = events[idx - 1];
 				if (target && !target.rest) {
 					const strings = tuningFor(part);
 					for (const n of event.notes) {
@@ -888,10 +1053,10 @@ export const useScoreStore = defineStore("score", {
 					return;
 				}
 			}
-			if (idx < staff.events.length) {
-				staff.events.splice(idx, 1, event);
+			if (idx < events.length) {
+				events.splice(idx, 1, event);
 			} else {
-				staff.events.push(event);
+				events.push(event);
 			}
 			this.cursor.eventIndex = idx + 1;
 		},
@@ -909,14 +1074,14 @@ export const useScoreStore = defineStore("score", {
 		/** Reference pitch for letter entry: previous note or instrument default. */
 		refMidi(): number {
 			const part = this.currentPart;
-			const staff = this.currentStaff;
-			if (!part || !staff) return 60;
+			if (!part) return 60;
+			const events = this.currentVoiceEvents;
 			for (
-				let i = Math.min(this.cursor.eventIndex, staff.events.length) - 1;
+				let i = Math.min(this.cursor.eventIndex, events.length) - 1;
 				i >= 0;
 				i--
 			) {
-				const e = staff.events[i];
+				const e = events[i];
 				if (!e.rest && e.notes.length > 0) return e.notes[0].midi;
 			}
 			return getInstrument(part.instrumentId).defaultMidi;
@@ -961,9 +1126,10 @@ export const useScoreStore = defineStore("score", {
 		insertEvents(events: ScoreEvent[]) {
 			const staff = this.currentStaff;
 			if (!staff || events.length === 0) return;
+			const voice = staffVoice(staff, this.cursor.voiceIndex);
 			this.snapshot("Insert the take");
-			const idx = Math.min(this.cursor.eventIndex, staff.events.length);
-			staff.events.splice(idx, 0, ...events);
+			const idx = Math.min(this.cursor.eventIndex, voice.length);
+			voice.splice(idx, 0, ...events);
 			this.cursor.eventIndex = idx + events.length;
 		},
 
@@ -987,25 +1153,35 @@ export const useScoreStore = defineStore("score", {
 			if (!part) return false;
 			const idSet = new Set(ids);
 			let staffIndex = -1;
+			let voiceIndex = 0;
 			let first = -1;
 			part.staves.some((staff, index) => {
-				const at = staff.events.findIndex((e) => idSet.has(e.id));
-				if (at === -1) return false;
-				staffIndex = index;
-				first = at;
-				return true;
+				return staffVoices(staff).some((voice, at) => {
+					const found = voice.findIndex((e) => idSet.has(e.id));
+					if (found === -1) return false;
+					staffIndex = index;
+					voiceIndex = at;
+					first = found;
+					return true;
+				});
 			});
 			if (staffIndex === -1) return false;
 			this.snapshot("Replace the take");
 			const staff = part.staves[staffIndex];
+			const voice = staffVoice(staff, voiceIndex);
 			// Everything before `first` survives the filter unmoved, so the new
 			// passage lands exactly where the old one began.
-			const kept = staff.events.filter((e) => !idSet.has(e.id));
+			const kept = voice.filter((e) => !idSet.has(e.id));
 			kept.splice(first, 0, ...events);
-			staff.events = kept;
+			if (voiceIndex === 0) {
+				staff.events = kept;
+			} else {
+				staff.voices![voiceIndex - 1] = kept;
+			}
 			this.cursor = {
 				partIndex,
 				staffIndex,
+				voiceIndex,
 				eventIndex: first + events.length,
 			};
 			return true;
@@ -1090,12 +1266,11 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		deleteAtCursor() {
-			const staff = this.currentStaff;
-			if (!staff) return;
-			const idx = Math.min(this.cursor.eventIndex, staff.events.length - 1);
+			const events = this.currentVoiceEvents;
+			const idx = Math.min(this.cursor.eventIndex, events.length - 1);
 			if (idx < 0) return;
 			this.snapshot("Delete the note");
-			staff.events.splice(idx, 1);
+			events.splice(idx, 1);
 			this.cursor.eventIndex = idx;
 		},
 
@@ -1163,20 +1338,22 @@ export const useScoreStore = defineStore("score", {
 			if (!strings) return;
 			const capo = part.capo ?? 0;
 			for (const staff of part.staves) {
-				for (const event of staff.events) {
-					const notes = event.graceNotes
-						? [...event.notes, ...event.graceNotes]
-						: event.notes;
-					const used: number[] = [];
-					for (const note of notes) {
-						const pos = findStringFret(note.midi, strings, used, capo);
-						if (pos) {
-							note.string = pos.string;
-							note.fret = pos.fret;
-							used.push(pos.string);
-						} else {
-							note.string = undefined;
-							note.fret = undefined;
+				for (const voice of staffVoices(staff)) {
+					for (const event of voice) {
+						const notes = event.graceNotes
+							? [...event.notes, ...event.graceNotes]
+							: event.notes;
+						const used: number[] = [];
+						for (const note of notes) {
+							const pos = findStringFret(note.midi, strings, used, capo);
+							if (pos) {
+								note.string = pos.string;
+								note.fret = pos.fret;
+								used.push(pos.string);
+							} else {
+								note.string = undefined;
+								note.fret = undefined;
+							}
 						}
 					}
 				}
@@ -1227,10 +1404,10 @@ export const useScoreStore = defineStore("score", {
 		 * editor commits a whole word, and undo should take the word back.
 		 */
 		setLyric(text: string, verse = 1, melisma = false, eventIndex?: number) {
-			const staff = this.currentStaff;
+			const events = this.currentVoiceEvents;
 			const index = eventIndex ?? this.cursor.eventIndex;
-			const event = staff?.events[index];
-			if (!staff || !event || event.rest) return;
+			const event = events[index];
+			if (!event || event.rest) return;
 			const trimmed = melisma ? text : text.trim();
 			const current = event.lyrics?.find((l) => l.verse === verse);
 			if (

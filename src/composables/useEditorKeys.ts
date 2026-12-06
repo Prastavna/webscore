@@ -101,6 +101,14 @@ export function useEditorKeys() {
 			return;
 		}
 
+		// Alt+1..4 switches the independent voice being written. Shift is left
+		// out so Alt+Shift+Arrow keeps its staff meaning above.
+		if (e.altKey && !e.shiftKey && /^Digit[1-4]$/.test(e.code)) {
+			e.preventDefault();
+			run(`voice-${e.code.slice(5)}`);
+			return;
+		}
+
 		if (mod) {
 			switch (e.key.toLowerCase()) {
 				case "z":

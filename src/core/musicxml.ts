@@ -28,6 +28,7 @@ import {
 	measureTicks,
 	newId,
 	sliceMeasures,
+	staffVoices,
 } from "./model";
 import { findStringFret, toSoundingMidi, writtenKeyFifths } from "./pitch";
 
@@ -111,6 +112,8 @@ interface NoteOptions {
 	isDrums: boolean;
 	/** 1-based staff number; only set on a part with more than one staff. */
 	staff?: number;
+	/** 1-based independent voice on that staff. */
+	voice?: number;
 	/** Part-list instrument id, for a drum note. */
 	instrumentId?: string;
 	/** Lyric markup, attached to the first note of a chord only. */
@@ -150,6 +153,9 @@ function noteXml(
 		parts.push(pitchXml(note.midi + (options.writtenTranspose ?? 0)));
 	}
 	parts.push(`<duration>${eventTicks(event)}</duration>`);
+	if (options.voice !== undefined) {
+		parts.push(`<voice>${options.voice}</voice>`);
+	}
 	if (note && options.isDrums && options.instrumentId) {
 		parts.push(`<instrument id="${options.instrumentId}"/>`);
 	}
@@ -227,12 +233,14 @@ function graceXml(
 	isDrums: boolean,
 	staff?: number,
 	writtenTranspose = 0,
+	voice?: number,
 ): string {
 	const body = isDrums
 		? unpitchedXml(note)
 		: pitchXml(note.midi + writtenTranspose);
 	const staffXml = staff === undefined ? "" : `<staff>${staff}</staff>`;
-	return `<note><grace slash="yes"/>${body}<type>eighth</type>${staffXml}</note>`;
+	const voiceXml = voice === undefined ? "" : `<voice>${voice}</voice>`;
+	return `<note><grace slash="yes"/>${body}${voiceXml}<type>eighth</type>${staffXml}</note>`;
 }
 
 function clefXml(clef: Clef, number?: number): string {
@@ -330,11 +338,13 @@ function drumInfo(part: Part, partNumber: number): DrumInfo {
 	}
 	const used = new Set<string>();
 	for (const staff of part.staves) {
-		for (const event of staff.events) {
-			const notes = [...event.notes, ...(event.graceNotes ?? [])];
-			for (const note of notes) {
-				const key = drumKeyOf(note);
-				if (key) used.add(key);
+		for (const voice of staffVoices(staff)) {
+			for (const event of voice) {
+				const notes = [...event.notes, ...(event.graceNotes ?? [])];
+				for (const note of notes) {
+					const key = drumKeyOf(note);
+					if (key) used.add(key);
+				}
 			}
 		}
 	}
@@ -456,12 +466,13 @@ export function exportMusicXml(score: Score): string {
 				? part.staves
 				: [{ id: newId(), clef: "treble", events: [] }];
 		const multi = staves.length > 1;
-		const sliced = staves.map((staff) =>
-			sliceMeasures(staff.events, score.timeSig),
+		const staffVoicesList = staves.map((staff) => staffVoices(staff));
+		const sliced = staffVoicesList.map((voices) =>
+			voices.map((events) => sliceMeasures(events, score.timeSig)),
 		);
 		const measureCount = Math.max(
 			1,
-			...sliced.map((measures) => measures.length),
+			...sliced.flatMap((voices) => voices.map((measures) => measures.length)),
 		);
 		const tuning = tuningFor(part);
 		// MusicXML always carries written pitch, whatever the screen is
@@ -469,9 +480,12 @@ export function exportMusicXml(score: Score): string {
 		// it. Drums have no transposition.
 		const writtenTranspose = isDrums ? 0 : writtenTransposeFor(part);
 		const keyFifths = writtenKeyFifths(score.keyFifths, writtenTranspose);
-		// Ties carry across barlines, so each staff remembers which pitches the
-		// previous event left hanging into this measure.
-		const tieCarry = staves.map(() => new Set<number>());
+		// Ties carry across barlines, so each staff and voice remembers which
+		// pitches the previous event left hanging into this measure. A tie never
+		// reaches from one voice into another.
+		const tieCarry = sliced.map((voices) =>
+			voices.map(() => new Set<number>()),
+		);
 		lines.push(`<part id="P${i + 1}">`);
 		for (let m = 0; m < measureCount; m++) {
 			lines.push(`<measure number="${m + 1}">`);
@@ -499,54 +513,72 @@ export function exportMusicXml(score: Score): string {
 						`</direction-type><sound tempo="${score.tempo}"/></direction>`,
 				);
 			}
-			staves.forEach((staff, s) => {
-				if (s > 0) {
-					lines.push(`<backup><duration>${barTicks}</duration></backup>`);
-				}
-				const events = paddedMeasure(sliced[s]?.[m] ?? [], barTicks);
-				const staffNumber = multi ? s + 1 : undefined;
-				const incomingTies = tieCarry[s];
-				for (const event of events) {
-					const lyricXml =
-						!event.rest && event.lyrics ? lyricsXml(event, staff.events) : "";
-					if (!event.rest && event.notes.length > 0 && event.dynamic) {
-						lines.push(dynamicsXml(event.dynamic));
+			// Voice 1 of staff 1 leads; every other lane rewinds the measure
+			// first. That is the shape MusicXML uses for simultaneous voices on
+			// one staff as well as for a grand staff.
+			let lane = 0;
+			staves.forEach((_staff, s) => {
+				staffVoicesList[s].forEach((voiceEvents, v) => {
+					if (lane > 0) {
+						lines.push(`<backup><duration>${barTicks}</duration></backup>`);
 					}
-					for (const grace of event.graceNotes ?? []) {
-						lines.push(graceXml(grace, isDrums, staffNumber, writtenTranspose));
-					}
-					if (event.rest || event.notes.length === 0) {
-						lines.push(
-							noteXml(event, null, false, {
-								isDrums,
-								staff: staffNumber,
-							}),
-						);
-					} else {
-						event.notes.forEach((note, n) => {
-							const key = isDrums ? drumKeyOf(note) : undefined;
-							const instrumentId = key ? info.idFor.get(key) : undefined;
+					lane++;
+					const events = paddedMeasure(sliced[s]?.[v]?.[m] ?? [], barTicks);
+					const staffNumber = multi ? s + 1 : undefined;
+					const voiceNumber = v + 1;
+					const incomingTies = tieCarry[s][v];
+					for (const event of events) {
+						const lyricXml =
+							!event.rest && event.lyrics ? lyricsXml(event, voiceEvents) : "";
+						if (!event.rest && event.notes.length > 0 && event.dynamic) {
+							lines.push(dynamicsXml(event.dynamic));
+						}
+						for (const grace of event.graceNotes ?? []) {
 							lines.push(
-								noteXml(event, note, n > 0, {
+								graceXml(
+									grace,
+									isDrums,
+									staffNumber,
+									writtenTranspose,
+									voiceNumber,
+								),
+							);
+						}
+						if (event.rest || event.notes.length === 0) {
+							lines.push(
+								noteXml(event, null, false, {
 									isDrums,
 									staff: staffNumber,
-									instrumentId,
-									writtenTranspose,
-									tieStart: event.tieToNext === true,
-									tieStop: incomingTies.has(note.midi),
-									slurStart: n === 0 && event.slurStart === true,
-									slurEnd: n === 0 && event.slurEnd === true,
-									articulations: n === 0 ? event.articulations : undefined,
-									lyricXml: n === 0 ? lyricXml : "",
+									voice: voiceNumber,
 								}),
 							);
-						});
+						} else {
+							event.notes.forEach((note, n) => {
+								const key = isDrums ? drumKeyOf(note) : undefined;
+								const instrumentId = key ? info.idFor.get(key) : undefined;
+								lines.push(
+									noteXml(event, note, n > 0, {
+										isDrums,
+										staff: staffNumber,
+										voice: voiceNumber,
+										instrumentId,
+										writtenTranspose,
+										tieStart: event.tieToNext === true,
+										tieStop: incomingTies.has(note.midi),
+										slurStart: n === 0 && event.slurStart === true,
+										slurEnd: n === 0 && event.slurEnd === true,
+										articulations: n === 0 ? event.articulations : undefined,
+										lyricXml: n === 0 ? lyricXml : "",
+									}),
+								);
+							});
+						}
+						incomingTies.clear();
+						if (!event.rest && event.tieToNext) {
+							for (const note of event.notes) incomingTies.add(note.midi);
+						}
 					}
-					incomingTies.clear();
-					if (!event.rest && event.tieToNext) {
-						for (const note of event.notes) incomingTies.add(note.midi);
-					}
-				}
+				});
 			});
 			lines.push("</measure>");
 		}
@@ -742,7 +774,26 @@ export function importMusicXml(xml: string): Score {
 		let hasUnpitched = false;
 		let declaredStaves = 1;
 		const clefs = new Map<number, Clef>();
-		const staffEvents = new Map<number, ScoreEvent[]>();
+		/** Events keyed by `${staff}:${voice}`, in encounter order. */
+		const voiceEvents = new Map<string, ScoreEvent[]>();
+		/** Voice numbers seen on each staff, first seen first. */
+		const staffVoiceOrder = new Map<number, number[]>();
+		const voiceKey = (staff: number, voice: number) => `${staff}:${voice}`;
+		const eventsFor = (staff: number, voice: number): ScoreEvent[] => {
+			const key = voiceKey(staff, voice);
+			let events = voiceEvents.get(key);
+			if (!events) {
+				events = [];
+				voiceEvents.set(key, events);
+				const order = staffVoiceOrder.get(staff);
+				if (order) {
+					if (!order.includes(voice)) order.push(voice);
+				} else {
+					staffVoiceOrder.set(staff, [voice]);
+				}
+			}
+			return events;
+		};
 		let tuning: number[] | undefined;
 		let capo: number | undefined;
 		/** Sounding -> written offset the file states, if it states one. */
@@ -753,14 +804,14 @@ export function importMusicXml(xml: string): Score {
 		const pendingTies = new Map<string, ScoreEvent>();
 
 		for (const measure of partEl.querySelectorAll(":scope > measure")) {
-			// A chord attaches within its own measure and its own staff, so each
-			// staff remembers where its current measure began.
-			const starts = new Map<number, number>();
-			for (const [number, events] of staffEvents) {
-				starts.set(number, events.length);
+			// A chord attaches within its own measure, staff and voice, so each
+			// lane remembers where its current measure began.
+			const starts = new Map<string, number>();
+			for (const [key, events] of voiceEvents) {
+				starts.set(key, events.length);
 			}
-			/** A dynamic direction applies to the next note on the same staff. */
-			const pendingDynamics = new Map<number, Dynamic>();
+			/** A dynamic direction applies to the next note on the same lane. */
+			const pendingDynamics = new Map<string, Dynamic>();
 			for (const el of measure.children) {
 				if (el.tagName === "attributes") {
 					const div = text(el, "divisions");
@@ -847,7 +898,14 @@ export function importMusicXml(xml: string): Score {
 					if (dynamic) {
 						const staffNumber =
 							Number.parseInt(text(el, "staff") ?? "1", 10) || 1;
-						pendingDynamics.set(staffNumber, dynamic);
+						const voiceText = text(el, "voice");
+						const voiceNumber = voiceText
+							? Number.parseInt(voiceText, 10) || 1
+							: null;
+						pendingDynamics.set(
+							`${staffNumber}:${voiceNumber ?? "any"}`,
+							dynamic,
+						);
 					}
 				} else if (el.tagName === "note") {
 					if (el.querySelector("grace") || el.querySelector("cue")) continue;
@@ -858,13 +916,11 @@ export function importMusicXml(xml: string): Score {
 					const isRest = el.querySelector("rest") !== null;
 					const staffNumber =
 						Number.parseInt(text(el, "staff") ?? "1", 10) || 1;
-					let events = staffEvents.get(staffNumber);
-					if (!events) {
-						events = [];
-						staffEvents.set(staffNumber, events);
-						starts.set(staffNumber, 0);
-					}
-					const measureStart = starts.get(staffNumber) ?? 0;
+					const voiceNumber =
+						Number.parseInt(text(el, "voice") ?? "1", 10) || 1;
+					const laneKey = voiceKey(staffNumber, voiceNumber);
+					const events = eventsFor(staffNumber, voiceNumber);
+					const measureStart = starts.get(laneKey) ?? 0;
 
 					let note: NotePitch | null = null;
 					const pitch = el.querySelector("pitch");
@@ -926,9 +982,15 @@ export function importMusicXml(xml: string): Score {
 					const articulations = readArticulations(el);
 					const dynamic = isChord
 						? undefined
-						: pendingDynamics.get(staffNumber);
-					if (dynamic) pendingDynamics.delete(staffNumber);
-					const tieKey = note ? `${staffNumber}:${note.midi}` : null;
+						: (pendingDynamics.get(`${staffNumber}:${voiceNumber}`) ??
+							pendingDynamics.get(`${staffNumber}:any`));
+					if (dynamic) {
+						pendingDynamics.delete(`${staffNumber}:${voiceNumber}`);
+						pendingDynamics.delete(`${staffNumber}:any`);
+					}
+					const tieKey = note
+						? `${staffNumber}:${voiceNumber}:${note.midi}`
+						: null;
 
 					if (isChord && note && events.length > measureStart) {
 						const target = events[events.length - 1];
@@ -967,9 +1029,10 @@ export function importMusicXml(xml: string): Score {
 					}
 					if (tieStart && tieKey) pendingTies.set(tieKey, event);
 					if (isRest || !note) {
-						// A rest breaks any tie that was waiting to be continued.
+						// A rest breaks any tie that was waiting in this voice.
+						const prefix = `${staffNumber}:${voiceNumber}:`;
 						for (const key of pendingTies.keys()) {
-							if (key.startsWith(`${staffNumber}:`)) pendingTies.delete(key);
+							if (key.startsWith(prefix)) pendingTies.delete(key);
 						}
 					}
 					if (slurStart) event.slurStart = true;
@@ -997,8 +1060,8 @@ export function importMusicXml(xml: string): Score {
 			score.keyFifths = declaredKeyFifths - writtenKeyFifths(0, writtenOffset);
 		}
 		let staffCount = declaredStaves;
-		for (const number of staffEvents.keys()) {
-			staffCount = Math.max(staffCount, number);
+		for (const key of voiceEvents.keys()) {
+			staffCount = Math.max(staffCount, Number(key.split(":")[0]) || 1);
 		}
 		const staves: Staff[] = [];
 		for (let number = 1; number <= staffCount; number++) {
@@ -1009,11 +1072,21 @@ export function importMusicXml(xml: string): Score {
 						? "bass"
 						: "treble";
 			const clef = clefs.get(number) ?? fallback;
-			staves.push({
+			// The file's voice 1 is our voice 1; if it never wrote voice 1, the
+			// first voice it did write becomes the staff's own timeline and the
+			// rest stay additional voices.
+			const order = staffVoiceOrder.get(number) ?? [];
+			const primary = order.includes(1) ? 1 : (order[0] ?? 1);
+			const staff: Staff = {
 				id: newId(),
 				clef,
-				events: staffEvents.get(number) ?? [],
-			});
+				events: voiceEvents.get(voiceKey(number, primary)) ?? [],
+			};
+			const extras = order
+				.filter((voice) => voice !== primary)
+				.map((voice) => voiceEvents.get(voiceKey(number, voice)) ?? []);
+			if (extras.length > 0) staff.voices = extras;
+			staves.push(staff);
 		}
 		const part: Part = {
 			id: newId(),
@@ -1036,9 +1109,11 @@ export function importMusicXml(xml: string): Score {
 		if (instr.playback !== "drums") {
 			if (writtenOffset !== 0) {
 				for (const staff of part.staves) {
-					for (const event of staff.events) {
-						for (const note of event.notes) {
-							note.midi = toSoundingMidi(note.midi, writtenOffset);
+					for (const voice of staffVoices(staff)) {
+						for (const event of voice) {
+							for (const note of event.notes) {
+								note.midi = toSoundingMidi(note.midi, writtenOffset);
+							}
 						}
 					}
 				}
@@ -1052,22 +1127,24 @@ export function importMusicXml(xml: string): Score {
 		const strings = tuningFor(part);
 		if (strings) {
 			for (const staff of part.staves) {
-				for (const event of staff.events) {
-					const used: number[] = [];
-					for (const note of event.notes) {
-						if (note.string === undefined) {
-							const position = findStringFret(
-								note.midi,
-								strings,
-								used,
-								part.capo ?? 0,
-							);
-							if (position) {
-								note.string = position.string;
-								note.fret = position.fret;
+				for (const voice of staffVoices(staff)) {
+					for (const event of voice) {
+						const used: number[] = [];
+						for (const note of event.notes) {
+							if (note.string === undefined) {
+								const position = findStringFret(
+									note.midi,
+									strings,
+									used,
+									part.capo ?? 0,
+								);
+								if (position) {
+									note.string = position.string;
+									note.fret = position.fret;
+								}
 							}
+							if (note.string !== undefined) used.push(note.string);
 						}
-						if (note.string !== undefined) used.push(note.string);
 					}
 				}
 			}

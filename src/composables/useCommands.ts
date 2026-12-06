@@ -106,12 +106,11 @@ export function useCommands(): ComputedRef<Command[]> {
 
 	/** Index of the first event in the bar the cursor is sitting in. */
 	function barBoundaries(): number[] {
-		const staff = store.currentStaff;
-		if (!staff) return [0];
+		const events = store.currentVoiceEvents;
 		const mTicks = measureTicks(store.score.timeSig);
 		const starts: number[] = [0];
 		let filled = 0;
-		staff.events.forEach((event, i) => {
+		events.forEach((event, i) => {
 			if (filled >= mTicks) {
 				starts.push(i);
 				filled = 0;
@@ -122,13 +121,12 @@ export function useCommands(): ComputedRef<Command[]> {
 	}
 
 	function jumpBar(direction: 1 | -1) {
-		const staff = store.currentStaff;
-		if (!staff) return;
+		const events = store.currentVoiceEvents;
 		const starts = barBoundaries();
 		const here = store.cursor.eventIndex;
 		const target =
 			direction === 1
-				? (starts.find((s) => s > here) ?? staff.events.length)
+				? (starts.find((s) => s > here) ?? events.length)
 				: ([...starts].reverse().find((s) => s < here) ?? 0);
 		store.setCursor(store.cursor.partIndex, target);
 	}
@@ -138,7 +136,7 @@ export function useCommands(): ComputedRef<Command[]> {
 		if (count < 2) return;
 		const next = (store.cursor.partIndex + direction + count) % count;
 		const part = store.score.parts[next];
-		// A different part opens on its upper staff.
+		// A different part opens on its upper staff, voice 1.
 		const length = part.staves[0]?.events.length ?? 0;
 		store.setCursor(next, Math.min(store.cursor.eventIndex, length));
 		ui.announce(`${part.name} selected.`);
@@ -486,11 +484,9 @@ export function useCommands(): ComputedRef<Command[]> {
 		if (!onDrums) {
 			const current = store.currentEvent;
 			const noteAtCursor = current && !current.rest ? current : null;
-			const staff = store.currentStaff;
-			const after =
-				noteAtCursor && staff
-					? (staff.events[store.cursor.eventIndex + 1] ?? null)
-					: null;
+			const after = noteAtCursor
+				? (store.currentVoiceEvents[store.cursor.eventIndex + 1] ?? null)
+				: null;
 			const nextNote = after && !after.rest ? after : null;
 
 			list.push(
@@ -614,7 +610,7 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () =>
 					store.setCursor(
 						store.cursor.partIndex,
-						store.currentStaff?.events.length ?? 0,
+						store.currentVoiceEvents.length,
 					),
 			},
 			{
@@ -665,6 +661,57 @@ export function useCommands(): ComputedRef<Command[]> {
 				},
 			);
 		}
+
+		// ---- Voices ----
+		// Independent voices on one staff: the cursor decides which timeline a
+		// keystroke lands on, so switching is a Move rather than a Write.
+		const voiceCount = store.currentVoiceCount;
+		for (let i = 0; i < 4; i++) {
+			list.push({
+				id: `voice-${i + 1}`,
+				title: `Select voice ${i + 1}`,
+				hint:
+					store.cursor.voiceIndex === i
+						? "Currently writing on this voice"
+						: i > 0 && i >= voiceCount
+							? "Add the voice first"
+							: undefined,
+				section: "Move",
+				keys: ["Alt", String(i + 1)],
+				disabled: i >= voiceCount,
+				keywords: "voice layer staff polyphony independent switch",
+				run: () => store.setVoice(i),
+			});
+		}
+		list.push(
+			{
+				id: "add-voice",
+				title: "Add a voice to this staff",
+				hint:
+					voiceCount >= 4
+						? "A staff carries at most four voices"
+						: "A second independent line on the same staff",
+				section: "Move",
+				disabled: voiceCount >= 4,
+				keywords: "voice layer staff polyphony independent add second",
+				run: () => store.addVoice(),
+			},
+			{
+				id: "remove-voice",
+				title: "Remove the selected voice",
+				hint:
+					store.cursor.voiceIndex === 0
+						? "Voice 1 is the staff itself and stays"
+						: store.currentVoiceEvents.length > 0
+							? "Empty the voice before removing it"
+							: "The empty voice is taken off the staff",
+				section: "Move",
+				disabled:
+					store.cursor.voiceIndex === 0 || store.currentVoiceEvents.length > 0,
+				keywords: "voice layer staff polyphony independent remove delete",
+				run: () => store.removeVoice(),
+			},
+		);
 
 		// ---- Parts ----
 		for (const instr of INSTRUMENTS) {

@@ -32,16 +32,6 @@ function event(duration: Duration = "q", midi = 60): ScoreEvent {
 	};
 }
 
-function rest(duration: Duration = "q"): ScoreEvent {
-	return {
-		id: newId(),
-		duration,
-		dotted: false,
-		rest: true,
-		notes: [],
-	};
-}
-
 function score(events: ScoreEvent[]): Score {
 	return {
 		title: "Test",
@@ -121,14 +111,7 @@ describe("bars", () => {
 	});
 
 	it("finds the measure an event starts in", () => {
-		const s = score([
-			event(),
-			event(),
-			event(),
-			event(),
-			event(),
-			event(),
-		]);
+		const s = score([event(), event(), event(), event(), event(), event()]);
 		expect(measureOfEvent(s.parts[0].staves[0].events, s.timeSig, 0)).toBe(0);
 		expect(measureOfEvent(s.parts[0].staves[0].events, s.timeSig, 5)).toBe(1);
 	});
@@ -142,7 +125,13 @@ describe("bars", () => {
 	});
 
 	it("joins only an empty next bar", () => {
-		const s = score([event(), event(), event(), event(), ...restsForTicks(4 * PPQ)]);
+		const s = score([
+			event(),
+			event(),
+			event(),
+			event(),
+			...restsForTicks(4 * PPQ),
+		]);
 		expect(barIsEmpty(s, 1)).toBe(true);
 		expect(joinNextBar(s, 0)).toBe(true);
 		expect(barCount(s)).toBe(1);

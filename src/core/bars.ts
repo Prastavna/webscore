@@ -157,10 +157,7 @@ export function restsForTicks(ticks: number): ScoreEvent[] {
 	return rests;
 }
 
-function setVoiceEvents(
-	staff: Staff,
-	slicesByVoice: ScoreEvent[][][],
-): void {
+function setVoiceEvents(staff: Staff, slicesByVoice: ScoreEvent[][][]): void {
 	staff.events = slicesByVoice[0]?.flat() ?? [];
 	if (slicesByVoice.length > 1) {
 		staff.voices = slicesByVoice.slice(1).map((slices) => slices.flat());

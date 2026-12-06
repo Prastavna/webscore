@@ -100,12 +100,15 @@ export function stavesForPart(part: Part, instrumentId: string): Staff[] {
 			id: old?.id ?? newId(),
 			clef: clefFor,
 			events: old?.events ?? [],
+			voices: old?.voices,
 		});
 	}
 	// Drop trailing staves that are empty and not part of the new instrument.
 	while (
 		staves.length > clefs.length &&
-		staves[staves.length - 1].events.length === 0
+		staves[staves.length - 1].events.length === 0 &&
+		(staves[staves.length - 1].voices?.every((voice) => voice.length === 0) ??
+			true)
 	) {
 		staves.pop();
 	}

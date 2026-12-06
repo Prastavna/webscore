@@ -16,6 +16,7 @@ import {
 	StaveConnector,
 	StaveNote,
 	StaveTie,
+	Stem,
 	type StemmableNote,
 	TabNote,
 	TabStave,
@@ -50,6 +51,7 @@ import {
 	measureTicks,
 	partEvents,
 	sliceMeasures,
+	staffVoices,
 } from "@/core/model";
 import { midiToVexKey, vexKeySignature, writtenKeyFifths } from "@/core/pitch";
 import { useScoreStore } from "@/stores/score";
@@ -79,6 +81,7 @@ const LYRIC_LINE_H = 14;
 interface EventBox {
 	partIndex: number;
 	staffIndex: number;
+	voiceIndex: number;
 	eventIndex: number;
 	x: number;
 	y0: number;
@@ -92,7 +95,8 @@ interface MeasureBox {
 	x1: number;
 	y0: number;
 	y1: number;
-	appendIndex: number; // cursor position for clicks on empty space
+	/** Cursor position for empty-space clicks, one per declared voice. */
+	appendIndex: number[];
 }
 interface TickSpan {
 	startTick: number;
@@ -102,7 +106,7 @@ interface TickSpan {
 	y0: number;
 	y1: number;
 }
-/** An event together with its index in its own staff's flat event list. */
+/** An event together with its index in its own voice's flat event list. */
 interface IndexedEvent {
 	event: ScoreEvent;
 	index: number;
@@ -116,6 +120,16 @@ interface IndexedEvent {
 interface DrawnNote {
 	note: StaveNote;
 	system: number;
+}
+
+/** One voice's notes drawn inside a measure, ready to be formatted together. */
+interface VoiceLayer {
+	voiceIndex: number;
+	slice: IndexedEvent[];
+	staveNotes: StaveNote[];
+	voice: Voice;
+	beams: Beam[];
+	tuplets: Tuplet[];
 }
 
 let eventBoxes: EventBox[] = [];
@@ -157,6 +171,7 @@ function buildStaveNote(
 	isDrums: boolean,
 	writtenOffset: number,
 	keyFifths: number,
+	stemDirection?: number,
 ): StaveNote {
 	let keys: string[];
 	let accidentals: (string | undefined)[] = [];
@@ -179,8 +194,9 @@ function buildStaveNote(
 		keys,
 		duration: event.duration + (isRest ? "r" : ""),
 		clef: vexNoteClef(clef),
-		autoStem: true,
+		autoStem: stemDirection === undefined,
 	});
+	if (stemDirection !== undefined) note.setStemDirection(stemDirection);
 	accidentals.forEach((acc, i) => {
 		if (acc) note.addModifier(new Accidental(acc), i);
 	});
@@ -272,12 +288,15 @@ function drawLyrics(
 	staveNotes: StaveNote[],
 	bottomY: number,
 	hasDynamics = false,
+	voiceIndex = 0,
 ) {
 	// `getBottomY` includes VexFlow's below-staff margin, which would push the
 	// first verse into the next staff of a grand staff. Anchor to the last line
 	// instead and keep the stacking tight. A dynamic sits immediately below the
-	// staff, so the words move down one line when both are present.
-	const baseline = bottomY + (hasDynamics ? 28 : 12);
+	// staff, so the words move down one line when both are present. A second
+	// voice's words move further down so the two lines do not sit on each other.
+	const baseline =
+		bottomY + (hasDynamics ? 28 : 12) + voiceIndex * LYRIC_LINE_H * 2;
 	ctx.save();
 	ctx.setFont("IBM Plex Sans, system-ui", 11, "normal");
 	ctx.setFillStyle(INK);
@@ -310,6 +329,7 @@ function drawDynamics(
 	slice: IndexedEvent[],
 	staveNotes: StaveNote[],
 	stave: Stave,
+	voiceIndex = 0,
 ) {
 	const padding = Metrics.get("Stave.padding", 0);
 	slice.forEach(({ event }, i) => {
@@ -317,7 +337,7 @@ function drawDynamics(
 		const dynamics = new TextDynamics({
 			duration: "q",
 			text: event.dynamic,
-		}).setLine(9);
+		}).setLine(9 + voiceIndex * 4);
 		dynamics.setStave(stave);
 		const tickContext = new TickContext();
 		tickContext.setX(
@@ -340,39 +360,43 @@ function drawDynamics(
 function drawTies(ctx: RenderContext, score: Score) {
 	score.parts.forEach((part) => {
 		part.staves.forEach((staff) => {
-			staff.events.forEach((event, i) => {
-				if (!event.tieToNext || event.rest || event.notes.length === 0) return;
-				const next = staff.events[i + 1];
-				if (!next || next.rest) return;
-				const from = drawnNotes.get(event.id);
-				const to = drawnNotes.get(next.id);
-				if (!from || !to || from.system !== to.system) return;
-
-				const firstIndexes: number[] = [];
-				const lastIndexes: number[] = [];
-				event.notes.forEach((note, index) => {
-					const match = next.notes.findIndex(
-						(candidate) => candidate.midi === note.midi,
-					);
-					if (match !== -1) {
-						firstIndexes.push(index);
-						lastIndexes.push(match);
+			staffVoices(staff).forEach((voice) => {
+				voice.forEach((event, i) => {
+					if (!event.tieToNext || event.rest || event.notes.length === 0) {
+						return;
 					}
-				});
-				if (firstIndexes.length === 0) return;
+					const next = voice[i + 1];
+					if (!next || next.rest) return;
+					const from = drawnNotes.get(event.id);
+					const to = drawnNotes.get(next.id);
+					if (!from || !to || from.system !== to.system) return;
 
-				ctx.save();
-				ctx.setStrokeStyle(INK);
-				ctx.setFillStyle(INK);
-				new StaveTie({
-					firstNote: from.note,
-					lastNote: to.note,
-					firstIndexes,
-					lastIndexes,
-				})
-					.setContext(ctx)
-					.draw();
-				ctx.restore();
+					const firstIndexes: number[] = [];
+					const lastIndexes: number[] = [];
+					event.notes.forEach((note, index) => {
+						const match = next.notes.findIndex(
+							(candidate) => candidate.midi === note.midi,
+						);
+						if (match !== -1) {
+							firstIndexes.push(index);
+							lastIndexes.push(match);
+						}
+					});
+					if (firstIndexes.length === 0) return;
+
+					ctx.save();
+					ctx.setStrokeStyle(INK);
+					ctx.setFillStyle(INK);
+					new StaveTie({
+						firstNote: from.note,
+						lastNote: to.note,
+						firstIndexes,
+						lastIndexes,
+					})
+						.setContext(ctx)
+						.draw();
+					ctx.restore();
+				});
 			});
 		});
 	});
@@ -388,51 +412,55 @@ function drawTies(ctx: RenderContext, score: Score) {
 function drawSlurs(ctx: RenderContext, score: Score) {
 	score.parts.forEach((part) => {
 		part.staves.forEach((staff) => {
-			staff.events.forEach((event, i) => {
-				if (!event.slurStart || event.rest || event.notes.length === 0) return;
-				const end = staff.events
-					.slice(i + 1)
-					.find((candidate) => candidate.slurEnd && !candidate.rest);
-				if (!end) return;
-				const from = drawnNotes.get(event.id);
-				const to = drawnNotes.get(end.id);
-				if (!from || !to || from.system !== to.system) return;
+			staffVoices(staff).forEach((voice) => {
+				voice.forEach((event, i) => {
+					if (!event.slurStart || event.rest || event.notes.length === 0) {
+						return;
+					}
+					const end = voice
+						.slice(i + 1)
+						.find((candidate) => candidate.slurEnd && !candidate.rest);
+					if (!end) return;
+					const from = drawnNotes.get(event.id);
+					const to = drawnNotes.get(end.id);
+					if (!from || !to || from.system !== to.system) return;
 
-				ctx.save();
-				ctx.setStrokeStyle(INK);
-				ctx.setFillStyle(INK);
-				if (from.note.hasStem() && to.note.hasStem()) {
-					new Curve(from.note, to.note, {
-						thickness: 2,
-						cps: [
-							{ x: 0, y: 10 },
-							{ x: 0, y: 10 },
-						],
-					})
-						.setContext(ctx)
-						.draw();
-				} else {
-					// A whole note has no stem, so VexFlow's curve has no stem
-					// extent to hang from. Draw the same arc from the noteheads.
-					const firstX = from.note.getTieRightX();
-					const lastX = to.note.getTieLeftX();
-					const firstY = Math.min(...from.note.getYs()) - 10;
-					const lastY = Math.min(...to.note.getYs()) - 10;
-					const reach = Math.max(16, (lastX - firstX) * 0.35);
-					ctx.beginPath();
-					ctx.moveTo(firstX, firstY);
-					ctx.bezierCurveTo(
-						firstX + reach,
-						firstY - 12,
-						lastX - reach,
-						lastY - 12,
-						lastX,
-						lastY,
-					);
-					ctx.stroke();
-					ctx.closePath();
-				}
-				ctx.restore();
+					ctx.save();
+					ctx.setStrokeStyle(INK);
+					ctx.setFillStyle(INK);
+					if (from.note.hasStem() && to.note.hasStem()) {
+						new Curve(from.note, to.note, {
+							thickness: 2,
+							cps: [
+								{ x: 0, y: 10 },
+								{ x: 0, y: 10 },
+							],
+						})
+							.setContext(ctx)
+							.draw();
+					} else {
+						// A whole note has no stem, so VexFlow's curve has no stem
+						// extent to hang from. Draw the same arc from the noteheads.
+						const firstX = from.note.getTieRightX();
+						const lastX = to.note.getTieLeftX();
+						const firstY = Math.min(...from.note.getYs()) - 10;
+						const lastY = Math.min(...to.note.getYs()) - 10;
+						const reach = Math.max(16, (lastX - firstX) * 0.35);
+						ctx.beginPath();
+						ctx.moveTo(firstX, firstY);
+						ctx.bezierCurveTo(
+							firstX + reach,
+							firstY - 12,
+							lastX - reach,
+							lastY - 12,
+							lastX,
+							lastY,
+						);
+						ctx.stroke();
+						ctx.closePath();
+					}
+					ctx.restore();
+				});
 			});
 		});
 	});
@@ -453,30 +481,36 @@ function render() {
 	const measuresPerSystem = Math.max(1, Math.floor(usable / 300));
 	const measureW = Math.floor(usable / measuresPerSystem);
 
-	// Slice every staff of every part into measures, keeping each event's
-	// index within its own staff so the cursor and click handling stay local
-	// to the hand being edited.
-	const partMeasures: IndexedEvent[][][][] = score.parts.map((part) =>
-		part.staves.map((staff) => {
-			let idx = 0;
-			return sliceMeasures(staff.events, score.timeSig).map((events) =>
-				events.map((event) => ({ event, index: idx++ })),
-			);
-		}),
+	// Slice every voice of every staff into measures, keeping each event's index
+	// within its own voice so the cursor and click handling stay local to the
+	// line being edited. Shape: part -> staff -> voice -> measure -> events.
+	const partMeasures: IndexedEvent[][][][][] = score.parts.map((part) =>
+		part.staves.map((staff) =>
+			staffVoices(staff).map((events) => {
+				let idx = 0;
+				return sliceMeasures(events, score.timeSig).map((measure) =>
+					measure.map((event) => ({ event, index: idx++ })),
+				);
+			}),
+		),
 	);
 
-	// The whole score is as long as its longest staff; every other staff is
+	// The whole score is as long as its longest voice; every other voice is
 	// padded so systems align. One extra empty measure is room to append into.
 	let measureCount = 1;
 	for (const staves of partMeasures) {
-		for (const staffMeasures of staves) {
-			measureCount = Math.max(measureCount, staffMeasures.length);
+		for (const staffVoicesMeasures of staves) {
+			for (const voiceMeasures of staffVoicesMeasures) {
+				measureCount = Math.max(measureCount, voiceMeasures.length);
+			}
 		}
 	}
 	measureCount += 1;
 	for (const staves of partMeasures) {
-		for (const staffMeasures of staves) {
-			while (staffMeasures.length < measureCount) staffMeasures.push([]);
+		for (const staffVoicesMeasures of staves) {
+			for (const voiceMeasures of staffVoicesMeasures) {
+				while (voiceMeasures.length < measureCount) voiceMeasures.push([]);
+			}
 		}
 	}
 
@@ -503,25 +537,32 @@ function render() {
 
 	const mTicks = measureTicks(score.timeSig);
 
-	// Playback follows one timeline, so pick the staff with the most events as
+	// Playback follows one timeline, so pick the voice with the most events as
 	// the reference for mapping a tick to an x position. In the common case
-	// every staff starts at the same downbeat, so this is the whole score.
+	// every voice starts at the same downbeat, so this is the whole score.
 	let refPartIndex = 0;
 	let refStaffIndex = 0;
+	let refVoiceIndex = 0;
 	let refEventCount = -1;
 	score.parts.forEach((part, partIndex) => {
 		part.staves.forEach((staff, staffIndex) => {
-			if (staff.events.length > refEventCount) {
-				refEventCount = staff.events.length;
-				refPartIndex = partIndex;
-				refStaffIndex = staffIndex;
-			}
+			staffVoices(staff).forEach((voice, voiceIndex) => {
+				if (voice.length > refEventCount) {
+					refEventCount = voice.length;
+					refPartIndex = partIndex;
+					refStaffIndex = staffIndex;
+					refVoiceIndex = voiceIndex;
+				}
+			});
 		});
 	});
 	const refEvents =
-		score.parts[refPartIndex]?.staves[refStaffIndex]?.events ?? [];
+		partMeasures[refPartIndex]?.[refStaffIndex]?.[refVoiceIndex]
+			?.flat()
+			.map(({ event }) => event) ?? [];
 	const refStarts = eventStartTicks(refEvents);
-	const refSlices = partMeasures[refPartIndex]?.[refStaffIndex] ?? [];
+	const refSlices =
+		partMeasures[refPartIndex]?.[refStaffIndex]?.[refVoiceIndex] ?? [];
 
 	for (let sys = 0; sys < systemCount; sys++) {
 		const firstMeasure = sys * measuresPerSystem;
@@ -595,7 +636,8 @@ function render() {
 						tabStave.setContext(ctx).draw();
 					}
 
-					const slice = partMeasures[partIndex][staffIndex][m];
+					const voiceMeasures = partMeasures[partIndex][staffIndex];
+					const slices = voiceMeasures.map((measures) => measures[m] ?? []);
 					measureBoxes.push({
 						partIndex,
 						staffIndex,
@@ -604,14 +646,16 @@ function render() {
 						x1: x + measureW,
 						y0: staffTop,
 						y1: staffTop + staffHeight,
-						appendIndex:
+						appendIndex: slices.map((slice, voiceIndex) =>
 							slice.length > 0
 								? slice[slice.length - 1].index + 1
-								: staff.events.length,
+								: (staffVoices(staff)[voiceIndex]?.length ?? 0),
+						),
 					});
 
-					if (slice.length === 0) {
-						// Whole-measure rest.
+					if (slices.every((slice) => slice.length === 0)) {
+						// Nothing is written on any voice: one whole-measure rest is
+						// the whole measure.
 						const rest = new StaveNote({
 							keys: [restKey(clef)],
 							duration: "wr",
@@ -633,36 +677,93 @@ function render() {
 					const selectedStaff =
 						partIndex === store.cursor.partIndex &&
 						staffIndex === store.cursor.staffIndex;
-					const staveNotes = slice.map(({ event, index }) => {
-						const note = buildStaveNote(
-							event,
-							clef,
-							isDrums,
-							displayOffset,
-							partKeyFifths,
-						);
-						if (selectedStaff && index === store.cursor.eventIndex) {
-							note.setStyle(SELECTED_STYLE);
-						}
-						return note;
-					});
-					// Before formatting: the bracket rescales its notes' ticks, which is
-					// what makes three triplet eighths take one beat of width.
-					const tuplets = buildTuplets(slice, staveNotes);
-					const voice = new Voice({
-						numBeats: score.timeSig.beats,
-						beatValue: score.timeSig.beatValue,
-					});
-					voice.setMode(Voice.Mode.SOFT);
-					voice.addTickables(staveNotes);
+					// Two or more declared voices share the staff; stems then have
+					// to point apart so the lines read as separate parts.
+					const multiVoice = voiceMeasures.length > 1;
+					const layers: VoiceLayer[] = [];
 
+					slices.forEach((slice, voiceIndex) => {
+						const voice = new Voice({
+							numBeats: score.timeSig.beats,
+							beatValue: score.timeSig.beatValue,
+						});
+						voice.setMode(Voice.Mode.SOFT);
+						if (slice.length === 0) {
+							// A declared voice with nothing written here still owns its
+							// timeline: a whole rest says so without pretending it is
+							// the only line on the staff.
+							const rest = new StaveNote({
+								keys: [restKey(clef)],
+								duration: "wr",
+								clef: vexNoteClef(clef),
+								autoStem: !multiVoice,
+							});
+							if (multiVoice) {
+								rest.setStemDirection(voiceIndex === 0 ? Stem.UP : Stem.DOWN);
+							}
+							voice.addTickables([rest]);
+							layers.push({
+								voiceIndex,
+								slice,
+								staveNotes: [rest],
+								voice,
+								beams: [],
+								tuplets: [],
+							});
+							return;
+						}
+
+						const stemDirection = multiVoice
+							? voiceIndex === 0
+								? Stem.UP
+								: Stem.DOWN
+							: undefined;
+						const staveNotes = slice.map(({ event, index }) => {
+							const note = buildStaveNote(
+								event,
+								clef,
+								isDrums,
+								displayOffset,
+								partKeyFifths,
+								stemDirection,
+							);
+							if (
+								selectedStaff &&
+								voiceIndex === store.cursor.voiceIndex &&
+								index === store.cursor.eventIndex
+							) {
+								note.setStyle(SELECTED_STYLE);
+							}
+							return note;
+						});
+						// Before formatting: the bracket rescales its notes' ticks, which
+						// is what makes three triplet eighths take one beat of width.
+						const tuplets = buildTuplets(slice, staveNotes);
+						voice.addTickables(staveNotes);
+						layers.push({
+							voiceIndex,
+							slice,
+							staveNotes,
+							voice,
+							beams: Beam.generateBeams(
+								staveNotes.filter(
+									(n, i) =>
+										!slice[i].event.rest && slice[i].event.notes.length > 0,
+								) as StemmableNote[],
+							),
+							tuplets,
+						});
+					});
+
+					// Tab belongs to voice 1 only; other voices still draw on the
+					// notation staff, which is what the docs say.
 					let tabVoice: Voice | null = null;
-					let tabNotes: (TabNote | GhostNote)[] = [];
-					if (isTabStaff && tabStave) {
-						tabNotes = slice.map(({ event, index }) => {
+					if (isTabStaff && tabStave && slices[0].length > 0) {
+						const tabNotes = slices[0].map(({ event, index }) => {
 							const note = buildTabNote(event);
 							if (
 								selectedStaff &&
+								store.cursor.voiceIndex === 0 &&
 								index === store.cursor.eventIndex &&
 								note instanceof TabNote
 							) {
@@ -678,62 +779,74 @@ function render() {
 						tabVoice.addTickables(tabNotes);
 					}
 
+					const formatVoices = layers.map((layer) => layer.voice);
+					if (tabVoice) formatVoices.push(tabVoice);
 					const formatter = new Formatter();
-					formatter.joinVoices([voice]);
-					if (tabVoice) formatter.joinVoices([tabVoice]);
+					formatter.joinVoices(formatVoices);
 					const formatWidth = measureW - (stave.getNoteStartX() - x) - 20;
-					formatter.format(
-						tabVoice ? [voice, tabVoice] : [voice],
-						Math.max(40, formatWidth),
-					);
+					formatter.format(formatVoices, Math.max(40, formatWidth));
 
-					const beams = Beam.generateBeams(
-						staveNotes.filter(
-							(n, i) => !slice[i].event.rest && slice[i].event.notes.length > 0,
-						) as StemmableNote[],
-					);
-					voice.draw(ctx, stave);
-					for (const beam of beams) beam.setContext(ctx).draw();
-					for (const tuplet of tuplets) tuplet.setContext(ctx).draw();
+					for (const layer of layers) {
+						layer.voice.draw(ctx, stave);
+						for (const beam of layer.beams) beam.setContext(ctx).draw();
+						for (const tuplet of layer.tuplets) {
+							tuplet.setContext(ctx).draw();
+						}
+					}
 					if (tabVoice && tabStave) tabVoice.draw(ctx, tabStave);
 
 					// A fretted staff's words sit under the tab line, which is the
 					// bottom of that staff's block. Dynamics go immediately below the
 					// staff and lyrics move down a line so the two do not collide.
+					// A second voice stacks below the first rather than sharing a line.
 					const lyricStave = tabStave ?? stave;
-					const hasDynamics = slice.some(
-						({ event }) => !event.rest && !!event.dynamic,
-					);
-					drawDynamics(ctx, slice, staveNotes, lyricStave);
-					drawLyrics(
-						ctx,
-						slice,
-						staveNotes,
-						lyricStave.getBottomLineY(),
-						hasDynamics,
-					);
+					for (const layer of layers) {
+						const hasDynamics = layer.slice.some(
+							({ event }) => !event.rest && !!event.dynamic,
+						);
+						drawDynamics(
+							ctx,
+							layer.slice,
+							layer.staveNotes,
+							lyricStave,
+							layer.voiceIndex,
+						);
+						drawLyrics(
+							ctx,
+							layer.slice,
+							layer.staveNotes,
+							lyricStave.getBottomLineY(),
+							hasDynamics,
+							layer.voiceIndex,
+						);
+					}
 
-					slice.forEach(({ event, index }, i) => {
-						eventBoxes.push({
-							partIndex,
-							staffIndex,
-							eventIndex: index,
-							x: staveNotes[i].getAbsoluteX(),
-							y0: staffTop,
-							y1: staffTop + staffHeight,
+					for (const layer of layers) {
+						layer.slice.forEach(({ event, index }, i) => {
+							eventBoxes.push({
+								partIndex,
+								staffIndex,
+								voiceIndex: layer.voiceIndex,
+								eventIndex: index,
+								x: layer.staveNotes[i].getAbsoluteX(),
+								y0: staffTop,
+								y1: staffTop + staffHeight,
+							});
+							drawnNotes.set(event.id, {
+								note: layer.staveNotes[i],
+								system: sys,
+							});
 						});
-						drawnNotes.set(event.id, {
-							note: staveNotes[i],
-							system: sys,
-						});
-					});
+					}
 
-					if (
-						partIndex === refPartIndex &&
-						staffIndex === refStaffIndex &&
-						staveNotes.length > 0
-					) {
-						refXs.set(m, staveNotes[0].getAbsoluteX());
+					if (partIndex === refPartIndex && staffIndex === refStaffIndex) {
+						const refLayer = layers.find(
+							(layer) =>
+								layer.voiceIndex === refVoiceIndex && layer.slice.length > 0,
+						);
+						if (refLayer) {
+							refXs.set(m, refLayer.staveNotes[0].getAbsoluteX());
+						}
 					}
 				}
 
@@ -808,7 +921,7 @@ function updateCaret() {
 	const part = store.currentPart;
 	const staff = store.currentStaff;
 	if (!part || !staff) return;
-	if (store.cursor.eventIndex < staff.events.length) return;
+	if (store.cursor.eventIndex < store.currentVoiceEvents.length) return;
 
 	let x: number;
 	let y0: number;
@@ -816,7 +929,8 @@ function updateCaret() {
 	const boxes = eventBoxes.filter(
 		(b) =>
 			b.partIndex === store.cursor.partIndex &&
-			b.staffIndex === store.cursor.staffIndex,
+			b.staffIndex === store.cursor.staffIndex &&
+			b.voiceIndex === store.cursor.voiceIndex,
 	);
 	if (boxes.length > 0) {
 		const last = boxes[boxes.length - 1];
@@ -864,7 +978,12 @@ function onClick(e: MouseEvent) {
 			b.x <= measure.x1,
 	);
 	if (candidates.length === 0) {
-		store.setCursor(measure.partIndex, measure.appendIndex, measure.staffIndex);
+		// Empty space belongs to the voice being written, unless that voice has
+		// nothing anywhere yet — then voice 1 is the sensible landing place.
+		const voice =
+			store.currentVoiceEvents.length > 0 ? store.cursor.voiceIndex : 0;
+		const append = measure.appendIndex[voice] ?? measure.appendIndex[0] ?? 0;
+		store.setCursor(measure.partIndex, append, measure.staffIndex, voice);
 		return;
 	}
 	let best = candidates[0];
@@ -872,10 +991,21 @@ function onClick(e: MouseEvent) {
 		if (Math.abs(c.x - x) < Math.abs(best.x - x)) best = c;
 	}
 	// Clicking well past the last note selects the append position.
-	if (x > best.x + 30 && best.eventIndex === measure.appendIndex - 1) {
-		store.setCursor(measure.partIndex, measure.appendIndex, measure.staffIndex);
+	const append = measure.appendIndex[best.voiceIndex] ?? 0;
+	if (x > best.x + 30 && best.eventIndex === append - 1) {
+		store.setCursor(
+			measure.partIndex,
+			append,
+			measure.staffIndex,
+			best.voiceIndex,
+		);
 	} else {
-		store.setCursor(best.partIndex, best.eventIndex, best.staffIndex);
+		store.setCursor(
+			best.partIndex,
+			best.eventIndex,
+			best.staffIndex,
+			best.voiceIndex,
+		);
 	}
 }
 

@@ -12,7 +12,12 @@
 
 import { type PlaybackKind, gmChannels } from "./instruments";
 import { type Voice, programFor, voiceFor } from "./kits";
-import { PPQ, type Score, totalTicks as scoreTicks } from "./model";
+import {
+	PPQ,
+	type Score,
+	staffVoices,
+	totalTicks as scoreTicks,
+} from "./model";
 import { timedNotesForStaff } from "./sequence";
 import { soundbank } from "./soundbank";
 
@@ -577,7 +582,10 @@ export class Player {
 						channel,
 					});
 				}
-				totalTicks = Math.max(totalTicks, scoreTicks(staff.events));
+				totalTicks = Math.max(
+					totalTicks,
+					...staffVoices(staff).map((voice) => scoreTicks(voice)),
+				);
 			}
 		});
 		pending.sort((a, b) => a.startTick - b.startTick);

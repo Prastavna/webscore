@@ -37,13 +37,14 @@ import {
 	writtenTransposeFor,
 } from "@/core/instruments";
 import { getKit, kitsFor, voiceFor } from "@/core/kits";
-import type {
-	Articulation,
-	DrumKey,
-	Duration,
-	Dynamic,
-	Part,
-	Staff,
+import {
+	staffVoices,
+	type Articulation,
+	type DrumKey,
+	type Duration,
+	type Dynamic,
+	type Part,
+	type Staff,
 } from "@/core/model";
 import {
 	KEY_SIGNATURES,
@@ -208,7 +209,9 @@ function setInstrument(event: Event) {
 		consequences.push("a bass staff is added for the left hand");
 	} else if (next.clefs.length < part.staves.length) {
 		const extra = part.staves.slice(next.clefs.length);
-		const hasNotes = extra.some((staff) => staff.events.length > 0);
+		const hasNotes = extra.some((staff) =>
+			staffVoices(staff).some((voice) => voice.length > 0),
+		);
 		consequences.push(
 			hasNotes
 				? "its extra staff is kept, with its notes"
@@ -270,9 +273,16 @@ const onTab = computed(() =>
 	store.currentPart ? tuningFor(store.currentPart) !== null : false,
 );
 
-/** Notes written in the part, across every staff it has. */
+/** Notes written in the part, across every staff and every voice. */
 function eventCount(part: Part): number {
-	return part.staves.reduce((count, staff) => count + staff.events.length, 0);
+	return part.staves.reduce(
+		(count, staff) =>
+			count +
+			staffVoices(staff).reduce((voiceCount, voice) => {
+				return voiceCount + voice.length;
+			}, 0),
+		0,
+	);
 }
 
 /** A hand's short name, read off the clef that staff draws in. */
@@ -286,14 +296,21 @@ function selectPart(index: number) {
 	const part = store.score.parts[index];
 	if (!part) return;
 	const samePart = index === store.cursor.partIndex;
-	// A different part opens on its upper staff; the same part stays on the
-	// hand it was on.
+	// A different part opens on its upper staff, voice 1; the same part stays
+	// on the hand and voice it was on.
 	const length = samePart
-		? (store.currentStaff?.events.length ?? 0)
+		? store.currentVoiceEvents.length
 		: (part.staves[0]?.events.length ?? 0);
 	store.setCursor(index, Math.min(store.cursor.eventIndex, length));
 	ui.announce(`${part.name} selected.`);
 }
+
+/** Independent voices on the staff being edited, voice 1 included. */
+const voiceCount = computed(() => store.currentVoiceCount);
+const canAddVoice = computed(() => voiceCount.value < 4);
+const canRemoveVoice = computed(
+	() => store.cursor.voiceIndex > 0 && store.currentVoiceEvents.length === 0,
+);
 
 /** The part's fretboard, factory or overridden, or null on a non-fretted part. */
 const tuning = computed(() =>
@@ -431,9 +448,8 @@ const expressionEvent = computed(() => {
 
 /** The next pitched note, which a tie or slur can reach. */
 const expressionNext = computed(() => {
-	const staff = store.currentStaff;
-	if (!staff || !expressionEvent.value) return null;
-	const next = staff.events[store.cursor.eventIndex + 1];
+	if (!expressionEvent.value) return null;
+	const next = store.currentVoiceEvents[store.cursor.eventIndex + 1];
 	return next && !next.rest ? next : null;
 });
 
@@ -720,6 +736,70 @@ function onTimeSigChange(e: Event) {
 					</button>
 				</div>
 			</div>
+
+			<!-- Independent voices share a staff's timeline. The cursor decides
+			     which one a keystroke lands on, so the selected voice is named. -->
+			<div
+				v-if="store.currentStaff && (voiceCount > 1 || canAddVoice)"
+				class="mt-2 flex items-center gap-1.5"
+			>
+				<span class="field-label shrink-0">Voice</span>
+				<div
+					role="group"
+					aria-label="Voice of the selected staff"
+					class="flex gap-0.5"
+				>
+					<button
+						v-for="n in voiceCount"
+						:key="n"
+						class="rounded-[3px] border px-1.5 py-0.5 text-[10.5px]"
+						:class="
+							n - 1 === store.cursor.voiceIndex
+								? 'border-rubric-ring bg-rubric-soft text-rubric-2'
+								: 'border-rule-2 bg-paper text-ink-2 hover:border-ink-3'
+						"
+						:aria-pressed="n - 1 === store.cursor.voiceIndex"
+						:aria-label="`Select voice ${n}`"
+						:title="`Write on voice ${n}`"
+						@click="store.setVoice(n - 1)"
+					>
+						{{ n }}
+					</button>
+				</div>
+				<button
+					class="btn btn-quiet btn-icon h-5 w-5"
+					:disabled="!canAddVoice"
+					aria-label="Add a voice"
+					:title="
+						canAddVoice
+							? 'Add an independent voice to this staff'
+							: 'A staff carries at most four voices'
+					"
+					@click="store.addVoice()"
+				>
+					<Plus class="h-3 w-3" />
+				</button>
+				<button
+					v-if="voiceCount > 1"
+					class="btn btn-quiet btn-danger btn-icon h-5 w-5"
+					:disabled="!canRemoveVoice"
+					:aria-label="`Remove voice ${store.cursor.voiceIndex + 1}`"
+					:title="
+						canRemoveVoice
+							? 'Take this empty voice off the staff'
+							: 'Only an empty voice after voice 1 can be removed'
+					"
+					@click="store.removeVoice()"
+				>
+					<X class="h-3 w-3" />
+				</button>
+			</div>
+			<p
+				v-if="voiceCount > 1"
+				class="mt-1 text-[10.5px] leading-snug text-ink-3"
+			>
+				Writing on voice {{ store.cursor.voiceIndex + 1 }} of {{ voiceCount }}.
+			</p>
 
 			<label v-if="store.currentPart" class="mt-2 block">
 				<span class="field-label">Instrument</span>

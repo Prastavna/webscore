@@ -11,6 +11,7 @@ import {
 	type Part,
 	type Score,
 	type ScoreEvent,
+	type Staff,
 	eventTicks,
 	sliceMeasures,
 	staffVoices,
@@ -43,11 +44,13 @@ export function performanceEventsForVoice(
 
 /** A staff's timed notes in performance order, every voice included. */
 export function performanceNotesForStaff(
-	staff: { events: ScoreEvent[]; voices?: ScoreEvent[][] },
+	staff: Staff,
 	score: Score,
 ): TimedNote[] {
 	return staffVoices(staff)
-		.flatMap((events) => timedNotesForVoice(performanceEventsForVoice(events, score)))
+		.flatMap((events) =>
+			timedNotesForVoice(performanceEventsForVoice(events, score)),
+		)
 		.sort((a, b) => a.startTick - b.startTick);
 }
 

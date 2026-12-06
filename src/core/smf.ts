@@ -39,6 +39,7 @@ import {
 	type TimeSignature,
 	measureTicks,
 	newId,
+	staffVoices,
 	totalTicks,
 } from "./model";
 import { timedNotesForStaff } from "./sequence";
@@ -156,7 +157,10 @@ function partTrack(part: Part, channel: number): number[] {
 				velocity: note.velocity,
 			});
 		}
-		endTick = Math.max(endTick, totalTicks(staff.events));
+		endTick = Math.max(
+			endTick,
+			...staffVoices(staff).map((voice) => totalTicks(voice)),
+		);
 	}
 	timed.sort((a, b) => a.tick - b.tick);
 	for (const note of timed) {
