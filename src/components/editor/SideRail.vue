@@ -1141,6 +1141,12 @@ function setPageNumbers(e: Event) {
 					<Plus class="h-3.5 w-3.5" /> Add
 				</button>
 			</div>
+			<button
+				class="btn btn-quiet mt-2 w-full"
+				@click="ui.openOverlay('templates')"
+			>
+				Start from a template
+			</button>
 		</section>
 
 		<!-- Score settings -->

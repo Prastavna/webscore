@@ -26,6 +26,7 @@ import ScoreLibrary from "./components/editor/ScoreLibrary.vue";
 import SettingsDialog from "./components/editor/SettingsDialog.vue";
 import SideRail from "./components/editor/SideRail.vue";
 import StatusBar from "./components/editor/StatusBar.vue";
+import TemplateGallery from "./components/editor/TemplateGallery.vue";
 
 const authStore = useAuthStore();
 const scoreStore = useScoreStore();
@@ -119,6 +120,10 @@ onMounted(() => {
 
 		<CommandPalette v-if="ui.overlay === 'palette'" @close="closeOverlay()" />
 		<ScoreLibrary v-if="ui.overlay === 'library'" @close="closeOverlay()" />
+		<TemplateGallery
+			v-if="ui.overlay === 'templates'"
+			@close="closeOverlay()"
+		/>
 		<AudioImportDialog v-if="ui.overlay === 'audio'" @close="closeOverlay()" />
 		<AiComposeDialog v-if="ui.overlay === 'compose'" @close="closeOverlay()" />
 		<SettingsDialog v-if="ui.overlay === 'settings'" @close="closeOverlay()" />

@@ -16,6 +16,7 @@ import {
 	type InstrumentFamily,
 } from "@/core/instruments";
 import { midiToName } from "@/core/pitch";
+import { buildTemplate, TEMPLATES } from "@/core/templates";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -104,6 +105,17 @@ const families = FAMILY_ORDER.map((family) => ({
 	),
 })).filter((family) => family.cards.length > 0);
 
+/** Four real starting points, so the first run is not only a clef question. */
+const QUICK_TEMPLATE_IDS = [
+	"piano-grand",
+	"drum-groove",
+	"lead-sheet",
+	"quartet",
+];
+const quickTemplates = QUICK_TEMPLATE_IDS.map((id) =>
+	TEMPLATES.find((template) => template.id === id),
+).filter((template): template is (typeof TEMPLATES)[number] => !!template);
+
 /** The fallback is already what the blank score is written for, so it starts selected. */
 const selectedId = ref(settings.defaultInstrumentId);
 
@@ -142,12 +154,35 @@ function skip() {
 	settings.markInstrumentChosen();
 	emit("close");
 }
+
+/**
+ * Start on a real page instead of the instrument question.
+ *
+ * A template already names its own instruments, so the default instrument is
+ * only marked as answered; it is not applied over the template's parts.
+ */
+function chooseTemplate(id: string) {
+	const score = buildTemplate(id);
+	if (!score) return;
+	if (
+		store.hasNotes &&
+		!confirm(
+			`Replace the current score with "${score.title}"? (Undo restores it.)`,
+		)
+	) {
+		return;
+	}
+	settings.markInstrumentChosen();
+	store.loadScore(score);
+	ui.announce(`Started from "${score.title}".`);
+	emit("close");
+}
 </script>
 
 <template>
 	<DialogShell
 		title="What do you play?"
-		subtitle="New scores start with this instrument's clef, range and tuning. Change it any time in Settings."
+		subtitle="New scores start with this instrument's clef, range and tuning. Or skip the question and start from a template below."
 		width="max-w-2xl"
 		@keydown="containKeys"
 		@close="skip"
@@ -189,6 +224,27 @@ function skip() {
 				Every instrument is still one click away in the rail — this only decides
 				what a new score starts as.
 			</p>
+
+			<div class="border-t border-rule pt-4">
+				<p class="stamp mb-1.5">Or start from a template</p>
+				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+					<button
+						v-for="template in quickTemplates"
+						:key="template.id"
+						type="button"
+						class="flex flex-col items-start rounded-[3px] border border-rule-2 bg-paper p-3 text-left transition-colors hover:border-ink-3 hover:bg-plate"
+						@click="chooseTemplate(template.id)"
+					>
+						<span class="font-medium">{{ template.name }}</span>
+						<span class="mt-0.5 text-[11.5px] leading-snug text-ink-2">
+							{{ template.description }}
+						</span>
+					</button>
+				</div>
+				<p class="mt-1.5 text-[10.5px] text-ink-3">
+					The full shelf is under File → Start from a template, any time.
+				</p>
+			</div>
 		</div>
 
 		<template #footer>

@@ -1241,6 +1241,16 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: actions.newScore,
 			},
 			{
+				id: "templates",
+				title: "Start from a template",
+				hint: "A grand staff, a groove, a lead sheet, a quartet or a band sketch",
+				section: "File",
+				primary: true,
+				keywords:
+					"template starter example quartet band lead sheet groove blank",
+				run: () => ui.openOverlay("templates"),
+			},
+			{
 				id: "save",
 				title: "Save now",
 				hint: "Saved automatically on this device",
