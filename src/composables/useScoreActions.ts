@@ -9,8 +9,6 @@ import { saveStoreToLocal } from "@/composables/useAutosave";
 import { EXAMPLES } from "@/core/examples";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
 import { exportMidi, importMidi } from "@/core/smf";
-import { isCloudConfigured } from "@/lib/supabase";
-import { useAuthStore } from "@/stores/auth";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -26,7 +24,6 @@ function download(filename: string, content: BlobPart, type: string) {
 
 export function useScoreActions() {
 	const store = useScoreStore();
-	const auth = useAuthStore();
 	const ui = useUiStore();
 
 	function hasContent(): boolean {
@@ -157,13 +154,9 @@ export function useScoreActions() {
 	}
 
 	function openLibrary() {
-		// The library is cloud-only today. With no backend there is no account
-		// to sign in to, so open the dialog and let it explain the situation
-		// instead of blocking with a sign-in error.
-		if (isCloudConfigured && !auth.user) {
-			toast.error("Sign in with Google to open your saved scores");
-			return;
-		}
+		// Every score autosaves on this device, so the library is useful before
+		// anyone has an account. The dialog explains and offers the cloud copy
+		// when a backend is configured; no sign-in gate belongs here.
 		ui.openOverlay("library");
 	}
 

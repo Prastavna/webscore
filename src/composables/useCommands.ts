@@ -555,9 +555,10 @@ export function useCommands(): ComputedRef<Command[]> {
 			{
 				id: "library",
 				title: "Open a saved score",
+				hint: "Scores kept on this device, and in the cloud when set up",
 				section: "File",
 				primary: true,
-				keywords: "library my scores cloud list",
+				keywords: "library my scores local device autosave recent cloud list",
 				run: actions.openLibrary,
 			},
 			{

@@ -31,6 +31,19 @@ const DEBOUNCE_MS = 800;
 /** One warning per failed streak; a broken store should not toast per edit. */
 let failureNotified = false;
 
+/**
+ * Stop the debounced write that belongs to the live autosave instance.
+ *
+ * Deleting the open record is not an edit, but a timer already scheduled would
+ * land after the delete and quietly create the record again. The library asks
+ * for that one pending write to be dropped before it removes the record.
+ */
+let cancelPending: (() => void) | null = null;
+
+export function cancelPendingAutosave() {
+	cancelPending?.();
+}
+
 function readStorage(key: string): string | null {
 	if (typeof localStorage === "undefined") return null;
 	try {
@@ -120,6 +133,9 @@ export function useAutosave() {
 			timer = null;
 		}
 	}
+	// The library needs this handle to drop a write queued for a record it is
+	// about to delete; every other caller keeps using the composable's return.
+	cancelPending = cancelTimer;
 
 	async function restoreRecord(record: LocalScoreRecord) {
 		restoring = true;
@@ -251,6 +267,7 @@ export function useAutosave() {
 
 	onBeforeUnmount(() => {
 		cancelTimer();
+		if (cancelPending === cancelTimer) cancelPending = null;
 		document.removeEventListener("visibilitychange", onVisibilityChange);
 		window.removeEventListener("beforeunload", onBeforeUnload);
 	});
