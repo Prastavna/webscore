@@ -1,8 +1,123 @@
-# Vue 3 + TypeScript + Vite
+# WebScore
 
-This template should help get you started developing with Vue 3 and TypeScript in Vite. The template uses Vue 3 `<script setup>` SFCs, check out the [script setup docs](https://v3.vuejs.org/api/sfc-script-setup.html#sfc-script-setup) to learn more.
+WebScore is a notation and tab editor that runs in a browser tab. Open it, pick
+an instrument, write with the keyboard, hear it back, and take the score away as
+a file. There is no install, no account and no upload in the path from a blank
+page to a saved piece.
 
-Learn more about the recommended Project Setup and IDE Support in the [Vue Docs TypeScript Guide](https://vuejs.org/guide/typescript/overview.html#project-setup).
+It is built for the first ten minutes of an idea rather than for engraving:
+guitar and bass with linked tab, a percussion staff, and simple melodic parts
+for piano, violin and flute. Write a riff, a groove or a short etude, hear it
+played back, play it in from a MIDI keyboard, or hand it to another program as
+MusicXML. The editor is deliberately smaller than a desktop notation suite, and
+[the roadmap](ROADMAP.md) is honest about what is still missing.
+
+## The shape of the thing
+
+The first time you open the app it asks what you play, then writes the first
+score for that instrument's clef, range and tuning. Every instrument is still
+one click away in the rail; the answer only decides where a new score starts.
+
+Today that means six instruments, one staff per part:
+
+| Instrument | Staff | Entry |
+| --- | --- | --- |
+| Guitar | Treble + tab | Letters, tab frets, chords |
+| Bass Guitar | Bass + tab | Letters, tab frets, chords |
+| Piano | Treble for now | Letters, chords |
+| Violin | Treble | Letters, chords |
+| Flute | Treble | Letters, chords |
+| Drum Kit | Percussion, nine voices | Drum letters, chords |
+
+There is no grand staff, no transposing instrument, and no second voice on a
+staff. Those are roadmap items, not hidden settings. A part also has no ties,
+slurs, dynamics or articulations yet, so the model can express a single
+rhythmic line (with chords) and a small set of ornaments carried by imports
+and takes.
+
+## Writing
+
+Writing is keyboard-first. `A`–`G` write notes in the nearest octave;
+`Shift`+letter adds one to the previous event as a chord; `2`–`7` choose the
+length; `.` makes it dotted; `R` writes a rest. Guitar and bass add a tab stave,
+where digits are frets and `Shift` + a digit is a length. A drum part uses
+letters for its nine voices. Arrow keys move, `PageUp`/`PageDown` change bar,
+`[`/`]` change part, and `?` opens a live keyboard map labelled for whatever
+part is selected.
+
+Every part can be renamed (double-click), reordered (row buttons, `Alt+↑/↓` on
+a focused row, or the palette), duplicated, given a different instrument with a
+warning about range and re-fingering, or removed. Each part picks its own sound
+kit. All of it is undoable, and the undo label says what it will take back —
+“Undo: Move the part” rather than “Undo”.
+
+Actions that are not worth a permanent button live in the command palette:
+`Ctrl/Cmd+K`, then type what you want to do. The palette, the keyboard and the
+rail read the same command registry, which is why a shortcut and its menu entry
+cannot drift apart.
+
+## It keeps your work
+
+The score is saved on this device, not in a tab that a crash can erase. Edits
+mark the score **Unsaved**, then autosave to IndexedDB after a short pause;
+`Ctrl/Cmd+S` writes immediately, and the masthead says **Saved**, **Saving…** or
+**Unsaved**. A clean close is remembered, so the next load is silent. An
+unclean one leaves the record alone and offers **Restore** or **Discard** the
+next time you open the app.
+
+`Ctrl/Cmd+K → Open a saved score` is the local library: open, rename, duplicate
+or delete the scores kept in this browser. No account is involved. Export a
+`.webscore` file to back one up or move it to another device; the local library
+is not a sync service.
+
+Cloud is optional. A build with Supabase configured offers Google sign-in, an
+explicit **Save to your account** command in the file palette, and a cloud tab
+in the library for scores saved to that account. **Save to your account** copies
+the current score to Supabase and is separate from `Ctrl/Cmd+S`, which stays
+local; it is disabled with an explanation when cloud is not configured or you
+are signed out. A build without Supabase keeps every local feature and says
+“cloud sync is not configured” rather than failing to boot. The local copy is
+always the primary save, and local autosave is the only automatic one.
+
+Crash recovery is not the only safety net. A component error, an uncaught
+promise or a failed module load swaps the editor for a recovery screen with
+**Export draft**, **Reload** and **Copy error details**, instead of leaving a
+white page. The draft is JSON that the `.webscore` import accepts.
+
+## Files and output
+
+| Format | Use it for |
+| --- | --- |
+| `.webscore` | The exact project: parts, kits, triplets, graces, tremolo, drum voices, tab positions |
+| MusicXML | Opening the score in a notation program |
+| MIDI | A DAW, sequencer or hardware module |
+| SVG / PNG | A scalable or high-resolution picture of the drawn staves |
+| Print / Save as PDF | Paper or a PDF, via the browser's print dialog |
+
+`.webscore` is the native file and the only lossless one. MusicXML and MIDI are
+interchange formats: they preserve what those formats and this model have in
+common, not the whole project. SVG/PNG capture the score drawing, not the
+masthead; print adds the title/composer block and hides the editor. There is no
+audio export, no PDF layout engine and no share link — the file is the
+distribution path. The [user guide](docs/user-guide.md) has the detail on what
+each format preserves.
+
+## Documentation
+
+- [User guide](docs/user-guide.md) — how to write, save, export and troubleshoot.
+- [Architecture](docs/architecture.md) — how the model, renderer, persistence,
+  AI boundary and CI fit together.
+- [Contributing](CONTRIBUTING.md) — setup, checks, style and invariants.
+- [Privacy](docs/privacy.md) — what stays in the browser and what does not.
+- [Roadmap](ROADMAP.md) — where the product is going, and what is deliberately
+  not here yet.
+
+The rest of this README is a set of essays on the parts that were hardest to get
+right: transcription, sound, MIDI, settings and the bring-your-own-key AI.
+
+CI runs `vp check`, the unit tests, a production build and a Playwright smoke
+path on every pull request, and deploys only from `main`. `CONTRIBUTING.md` has
+the commands and the invariants.
 
 ## Audio transcription
 
@@ -72,9 +187,11 @@ and every part is that long.
 
 Two limits sit behind that. The prompt's note budget scales with the bar count,
 so a long recording is not starved of its later bars; and the whole thing is
-capped at `MAX_AUTO_BARS` (96), because past that the notation outgrows
-`max_tokens` and the reply gets cut off mid-bar. The dialog says when a recording
-hits the cap, and fixed "first N bars" options are still there for a cheaper run.
+capped at `MAX_AUTO_BARS` (560), a sanity ceiling for a ten-minute file at 220
+BPM. That is not one impossible reply: a long recording is split into
+bar-aligned segments, each sent as its own request and joined afterwards. The
+dialog says when a recording hits the cap, and fixed "first N bars" options are
+still there for a cheaper run.
 
 The bar count is the one thing `parseNotation` cannot enforce — a part that stops
 early is well-formed, just short — so `aiTranscribe` compares what came back
@@ -88,7 +205,9 @@ ticks and no ties, which shapes the output:
 - Simultaneous pitches in one part become a **chord**, not independent voices.
 - A span no single legal duration covers is written as the **longest duration
   that fits plus rests**, so later notes stay on the beat instead of drifting.
-- Grids are straight only (1/8, 1/16, 1/32) — there is no tuplet support.
+- Grids are straight only (1/8, 1/16, 1/32); the notation grammar the model
+  writes has no tuplets. The score model itself can carry triplets from a take
+  or an import, and `.webscore` preserves them.
 - Drum events are capped at one beat, since a drum part reads as rhythm and a
   held whole-note kick before a long gap is misleading.
 
@@ -138,9 +257,11 @@ with, independently of every other part. Two guitar parts in one score can be a
 nylon acoustic and a distorted electric.
 
 The choice belongs to the piece, so it is stored on the part (`Part.kitId`),
-travels with the score through save, export and import, and is undoable. What
-gets remembered *about you* is only the last kit chosen per instrument, which
-seeds the next part you add: `webscore.kitByInstrument` in `localStorage`.
+travels with the score through local save and `.webscore`, and is undoable.
+MusicXML and MIDI carry the General MIDI program the kit stands for instead;
+the sample set itself is a WebScore choice. What gets remembered *about you* is
+only the last kit chosen per instrument, which seeds the next part you add:
+`webscore.kitByInstrument` in `localStorage`.
 
 | Instrument | Kits |
 | --- | --- |
@@ -363,18 +484,20 @@ header, no timebase, and no notes.
 
 ## Settings
 
-**Ctrl+, — or the gear in the masthead, or `Ctrl+K → "Open settings"`.**
+**Ctrl/Cmd+, — or the gear in the masthead, or `Ctrl+K → "Open settings"`.**
 
 The dividing line is what travels. A score's key, tempo and parts belong to the
 music, so they stay on the rail and go into the file. What is left describes the
 person rather than the piece, lives in `localStorage`, and is never written into
-a score or sent anywhere: `src/stores/settings.ts`.
+a score: `src/stores/settings.ts`. (The AI key is the exception that is sent on
+AI requests, directly to the endpoint; see below.)
 
 | Setting | What it changes |
 | --- | --- |
 | Default instrument | The part a new score starts with, and what the rail's **Add** picker opens on |
 | Side rail width | The rail, on screens wide enough for it to be a column |
-| API key and base URL | The same panel the AI dialogs use — see below |
+| Cloud account | Optional Google sign-in, the **Save to your account** command, and the cloud score list; local scores are unaffected |
+| AI key and base URL | The same panel the AI dialogs use — see below |
 
 Changing the default instrument leaves open scores alone; it is the starting
 point for the next one, not a conversion.
@@ -398,12 +521,12 @@ wrap instead of clipping.
 **Ctrl+K → "Write a score with AI".** Describe the music, optionally pick instruments
 and a length, and Claude writes the score.
 
-This path has **no server component**. The key is entered in the dialog and put
-directly on the request to the API — it never reaches a WebScore backend, no
-hosted function holds an Anthropic key, and nothing is proxied. That is the
-whole point of the feature, and it is also its main caveat: browser storage is
-readable by any script running on the origin, so use a key you are willing to
-revoke. The dialog says so, and offers **Forget key**.
+This path has **no server component**. The key is entered in the dialog, or in
+**Settings → AI**, and put directly on the request to the API — it never reaches
+a WebScore backend, no hosted function holds an Anthropic key, and nothing is
+proxied. That is the whole point of the feature, and it is also its main caveat:
+browser storage is readable by any script running on the origin, so use a key
+you are willing to revoke. The dialog says so, and offers **Forget key**.
 
 By default the key is remembered in `localStorage`. Ticking **Keep the key only
 for this tab** moves it (and the base URL) to `sessionStorage` instead, which the
