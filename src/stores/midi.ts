@@ -545,9 +545,10 @@ export const useMidiStore = defineStore("midi", {
 			}
 
 			score.insertEvents(take.events);
-			// After the insert, so the take's own snapshot holds the tempo it was
-			// played at and one undo puts both back.
-			if (detectTempo) score.setTempo(take.tempo);
+			// After the insert, and without a second snapshot: the insert's
+			// entry already holds the old notes and tempo, so one undo puts
+			// both back.
+			if (detectTempo) score.setTempo(take.tempo, false);
 
 			// The raw performance moves into the card rather than being dropped,
 			// which is what lets a wrong reading be fixed without a replay.
@@ -615,9 +616,11 @@ export const useMidiStore = defineStore("midi", {
 				ui.announce("The take has been edited, so it can't be re-read.");
 				return;
 			}
-			// After the swap, so its snapshot holds the old tempo and one undo
-			// puts both back — same order as the original insert.
-			if (tempo !== undefined && take.tempoDetected) score.setTempo(tempo);
+			// After the swap, without a second snapshot: the swap's entry holds
+			// the old notes and tempo, so one undo puts both back.
+			if (tempo !== undefined && take.tempoDetected) {
+				score.setTempo(tempo, false);
+			}
 			take.eventIds = reading.events.map((e) => e.id);
 			take.tempo = reading.tempo;
 			take.grid = reading.grid;

@@ -29,6 +29,7 @@ import {
 	readKitFor,
 	useSettingsStore,
 } from "@/stores/settings";
+import { useUiStore } from "@/stores/ui";
 
 /**
  * The recording a transcription came from, kept so it can be played under the
@@ -59,6 +60,18 @@ export interface PendingRecovery {
 /** How the current score stands with the copy on this device. */
 export type SaveState = "saved" | "saving" | "unsaved";
 
+/**
+ * One undo step: the score before an edit, plus what the edit was.
+ *
+ * The label travels with the snapshot rather than being looked up when the
+ * command is built, so the palette can say what Undo will actually take back
+ * even after a dozen edits have pushed the original action out of reach.
+ */
+export interface HistoryEntry {
+	snapshot: string;
+	label: string;
+}
+
 interface ScoreState {
 	score: Score;
 	cursor: Cursor;
@@ -66,8 +79,8 @@ interface ScoreState {
 	dotted: boolean;
 	isPlaying: boolean;
 	playbackTick: number;
-	undoStack: string[];
-	redoStack: string[];
+	undoStack: HistoryEntry[];
+	redoStack: HistoryEntry[];
 	/** Pending multi-digit fret entry on tab. */
 	fretBuffer: string;
 	fretBufferAt: number;
@@ -117,6 +130,19 @@ function makeDefaultScore(
 const MAX_UNDO = 100;
 const FRET_BUFFER_MS = 600;
 
+/**
+ * The drum voice closest to a pitch, for turning a melody into a kit part.
+ *
+ * There is no right answer here — a pitch is not a drum — but dropping the
+ * notes would be worse than reading them as the voice that sits nearest on the
+ * staff. An exact or aliased device note wins before this is consulted.
+ */
+function nearestDrum(midi: number): DrumDef {
+	return DRUMS.reduce((best, drum) =>
+		Math.abs(drum.gmMidi - midi) < Math.abs(best.gmMidi - midi) ? drum : best,
+	);
+}
+
 export const useScoreStore = defineStore("score", {
 	state: (): ScoreState => ({
 		score: makeDefaultScore(),
@@ -164,28 +190,76 @@ export const useScoreStore = defineStore("score", {
 			if (state.saveState === "unsaved") return "Unsaved";
 			return "Saved";
 		},
+		/** What Ctrl+Z would take back, or null when there is nothing to undo. */
+		undoLabel(state): string | null {
+			return state.undoStack[state.undoStack.length - 1]?.label ?? null;
+		},
+		/** What Ctrl+Y would put back, or null when there is nothing to redo. */
+		redoLabel(state): string | null {
+			return state.redoStack[state.redoStack.length - 1]?.label ?? null;
+		},
+		/**
+		 * How many notes in a part fall outside another instrument's range.
+		 *
+		 * A warning rather than a gate: a part can be moved to a smaller
+		 * instrument without losing notes, and the rail says what will not sound
+		 * before the change is made. Grace notes count too — they are played, so
+		 * a range that excludes them should say so.
+		 */
+		outOfRangeCount:
+			(state) =>
+			(partIndex: number, instrumentId: string): number => {
+				const part = state.score.parts[partIndex];
+				if (!part) return 0;
+				const [low, high] = getInstrument(instrumentId).range;
+				let count = 0;
+				for (const event of part.events) {
+					const notes = event.graceNotes
+						? [...event.notes, ...event.graceNotes]
+						: event.notes;
+					for (const note of notes) {
+						if (note.midi < low || note.midi > high) count++;
+					}
+				}
+				return count;
+			},
 	},
 
 	actions: {
 		// ----- history -----
-		snapshot() {
-			this.undoStack.push(JSON.stringify(this.score));
+		/**
+		 * Remember the score as it stands, under a name for what comes next.
+		 *
+		 * `label` is active voice and starts with a verb — "Change the tempo" —
+		 * because it is read as "Undo: Change the tempo" in the palette and as
+		 * the answer to what a press of Ctrl+Z will take back.
+		 */
+		snapshot(label = "Edit") {
+			this.undoStack.push({ snapshot: JSON.stringify(this.score), label });
 			if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
 			this.redoStack = [];
 		},
 		undo() {
-			const prev = this.undoStack.pop();
-			if (!prev) return;
-			this.redoStack.push(JSON.stringify(this.score));
-			this.score = JSON.parse(prev);
+			const entry = this.undoStack.pop();
+			if (!entry) return;
+			this.redoStack.push({
+				snapshot: JSON.stringify(this.score),
+				label: entry.label,
+			});
+			this.score = JSON.parse(entry.snapshot);
 			this.clampCursor();
+			useUiStore().announce(`Undo: ${entry.label}`);
 		},
 		redo() {
-			const next = this.redoStack.pop();
-			if (!next) return;
-			this.undoStack.push(JSON.stringify(this.score));
-			this.score = JSON.parse(next);
+			const entry = this.redoStack.pop();
+			if (!entry) return;
+			this.undoStack.push({
+				snapshot: JSON.stringify(this.score),
+				label: entry.label,
+			});
+			this.score = JSON.parse(entry.snapshot);
 			this.clampCursor();
+			useUiStore().announce(`Redo: ${entry.label}`);
 		},
 
 		// ----- local autosave -----
@@ -227,7 +301,7 @@ export const useScoreStore = defineStore("score", {
 
 		// ----- score / parts -----
 		loadScore(score: Score, cloudId: string | null = null) {
-			this.snapshot();
+			this.snapshot("Open a score");
 			this.score = score;
 			this.normalizeKits();
 			this.cursor = { partIndex: 0, eventIndex: 0 };
@@ -239,7 +313,7 @@ export const useScoreStore = defineStore("score", {
 			this.setSourceAudio(null);
 		},
 		newScore() {
-			this.snapshot();
+			this.snapshot("Start a new score");
 			const settings = useSettingsStore();
 			this.score = makeDefaultScore(
 				settings.defaultInstrumentId,
@@ -283,7 +357,7 @@ export const useScoreStore = defineStore("score", {
 			}
 		},
 		addPart(instrumentId: string) {
-			this.snapshot();
+			this.snapshot("Add a part");
 			const instr = getInstrument(instrumentId);
 			const count = this.score.parts.filter(
 				(p) => p.instrumentId === instrumentId,
@@ -314,7 +388,7 @@ export const useScoreStore = defineStore("score", {
 			const part = this.score.parts[partIndex];
 			if (!part || part.kitId === kitId) return;
 			if (!kitFits(kitId, part.instrumentId)) return;
-			this.snapshot();
+			this.snapshot("Change the sound");
 			part.kitId = kitId;
 			useSettingsStore().rememberKit(part.instrumentId, kitId);
 			void soundbank.load(kitId);
@@ -333,9 +407,142 @@ export const useScoreStore = defineStore("score", {
 		},
 		removePart(partIndex: number) {
 			if (this.score.parts.length <= 1) return;
-			this.snapshot();
+			this.snapshot("Remove the part");
 			this.score.parts.splice(partIndex, 1);
 			this.clampCursor();
+		},
+
+		/** Give a part a new name. An empty one is not a name. */
+		renamePart(partIndex: number, name: string) {
+			const part = this.score.parts[partIndex];
+			const trimmed = name.trim();
+			if (!part || !trimmed || trimmed === part.name) return;
+			this.snapshot("Rename the part");
+			part.name = trimmed;
+		},
+
+		/**
+		 * Move a part within the score.
+		 *
+		 * The cursor follows the part it was on, not the slot: moving the part
+		 * being edited should not quietly hand the next keystroke to its
+		 * neighbour. A cursor on any part between the old and new slots shifts
+		 * by one to stay on the same piece of music.
+		 */
+		movePart(from: number, to: number) {
+			const parts = this.score.parts;
+			if (from === to) return;
+			if (from < 0 || from >= parts.length) return;
+			if (to < 0 || to >= parts.length) return;
+			this.snapshot("Move the part");
+			const [moved] = parts.splice(from, 1);
+			parts.splice(to, 0, moved);
+			const cursor = this.cursor.partIndex;
+			if (cursor === from) {
+				this.cursor.partIndex = to;
+			} else if (from < to && cursor > from && cursor <= to) {
+				this.cursor.partIndex = cursor - 1;
+			} else if (to < from && cursor >= to && cursor < from) {
+				this.cursor.partIndex = cursor + 1;
+			}
+		},
+
+		/**
+		 * Copy a part, notes and all, and put the copy right below it.
+		 *
+		 * Events get fresh ids so the copy is its own passage — anything that
+		 * tracks events by id (a recorded take, a later re-read) must not be
+		 * able to rewrite both parts at once. The name counts up from the
+		 * source's base name: "Guitar", "Guitar 2", "Guitar 3".
+		 */
+		duplicatePart(partIndex: number) {
+			const source = this.score.parts[partIndex];
+			if (!source) return;
+			this.snapshot("Duplicate the part");
+			const base = source.name.replace(/ \d+$/, "").trim() || source.name;
+			const names = new Set(this.score.parts.map((p) => p.name));
+			let number = 2;
+			while (names.has(`${base} ${number}`)) number++;
+			const copy: Part = {
+				...source,
+				id: newId(),
+				name: `${base} ${number}`,
+				events: source.events.map((event) => ({
+					...event,
+					id: newId(),
+					notes: event.notes.map((note) => ({ ...note })),
+					graceNotes: event.graceNotes?.map((note) => ({ ...note })),
+				})),
+			};
+			this.score.parts.splice(partIndex + 1, 0, copy);
+			this.cursor = { partIndex: partIndex + 1, eventIndex: 0 };
+			if (copy.kitId) void soundbank.load(copy.kitId);
+		},
+
+		/**
+		 * Change what a part is, and carry its notes across as far as they fit.
+		 *
+		 * The notes are not thrown away when the new instrument cannot play
+		 * them: pitches keep their number, and only the fingering or drum voice
+		 * is re-read. The rail warns about anything outside the range first, so
+		 * a surprising octave is a decision rather than a side effect.
+		 */
+		setPartInstrument(partIndex: number, instrumentId: string) {
+			const part = this.score.parts[partIndex];
+			if (!part || part.instrumentId === instrumentId) return;
+			const instr = getInstrument(instrumentId);
+			this.snapshot("Change the instrument");
+			part.instrumentId = instr.id;
+
+			const settings = useSettingsStore();
+			const preferredKit = settings.kitFor(instr.id);
+			if (kitFits(preferredKit, instr.id)) {
+				part.kitId = preferredKit;
+				void soundbank.load(preferredKit);
+			} else {
+				// A kit from the old instrument would fall silent here; the
+				// built-in synth is a better first sound than nothing.
+				part.kitId = undefined;
+			}
+
+			for (const event of part.events) {
+				const notes = event.graceNotes
+					? [...event.notes, ...event.graceNotes]
+					: event.notes;
+				if (instr.playback === "drums") {
+					for (const note of notes) {
+						const drum =
+							(note.drum ? getDrum(note.drum) : undefined) ??
+							drumForDeviceNote(note.midi) ??
+							nearestDrum(note.midi);
+						note.drum = drum.key;
+						note.midi = drum.gmMidi;
+						note.string = undefined;
+						note.fret = undefined;
+					}
+				} else if (instr.strings) {
+					// One pass per event so a chord takes distinct strings.
+					const used: number[] = [];
+					for (const note of notes) {
+						note.drum = undefined;
+						const pos = findStringFret(note.midi, instr.strings, used);
+						if (pos) {
+							note.string = pos.string;
+							note.fret = pos.fret;
+							used.push(pos.string);
+						} else {
+							note.string = undefined;
+							note.fret = undefined;
+						}
+					}
+				} else {
+					for (const note of notes) {
+						note.drum = undefined;
+						note.string = undefined;
+						note.fret = undefined;
+					}
+				}
+			}
 		},
 
 		clampCursor() {
@@ -373,7 +580,7 @@ export const useScoreStore = defineStore("score", {
 			this.selectedDuration = d;
 			const event = this.currentEvent;
 			if (event) {
-				this.snapshot();
+				this.snapshot("Change the note length");
 				event.duration = d;
 			}
 		},
@@ -381,7 +588,7 @@ export const useScoreStore = defineStore("score", {
 			this.dotted = !this.dotted;
 			const event = this.currentEvent;
 			if (event) {
-				this.snapshot();
+				this.snapshot("Toggle the dot");
 				event.dotted = this.dotted;
 			}
 		},
@@ -391,7 +598,7 @@ export const useScoreStore = defineStore("score", {
 		placeEvent(event: ScoreEvent, chord = false) {
 			const part = this.currentPart;
 			if (!part) return;
-			this.snapshot();
+			this.snapshot(event.rest ? "Write a rest" : "Write a note");
 			const idx = this.cursor.eventIndex;
 			if (chord && idx > 0 && !event.rest) {
 				// Merge into the previous event as a chord.
@@ -479,7 +686,7 @@ export const useScoreStore = defineStore("score", {
 		insertEvents(events: ScoreEvent[]) {
 			const part = this.currentPart;
 			if (!part || events.length === 0) return;
-			this.snapshot();
+			this.snapshot("Insert the take");
 			const idx = Math.min(this.cursor.eventIndex, part.events.length);
 			part.events.splice(idx, 0, ...events);
 			this.cursor.eventIndex = idx + events.length;
@@ -506,7 +713,7 @@ export const useScoreStore = defineStore("score", {
 			const idSet = new Set(ids);
 			const first = part.events.findIndex((e) => idSet.has(e.id));
 			if (first === -1) return false;
-			this.snapshot();
+			this.snapshot("Replace the take");
 			// Everything before `first` survives the filter unmoved, so the new
 			// passage lands exactly where the old one began.
 			const kept = part.events.filter((e) => !idSet.has(e.id));
@@ -597,7 +804,7 @@ export const useScoreStore = defineStore("score", {
 			if (!part) return;
 			const idx = Math.min(this.cursor.eventIndex, part.events.length - 1);
 			if (idx < 0) return;
-			this.snapshot();
+			this.snapshot("Delete the note");
 			part.events.splice(idx, 1);
 			this.cursor.eventIndex = idx;
 		},
@@ -608,7 +815,11 @@ export const useScoreStore = defineStore("score", {
 			const event = this.currentEvent;
 			if (!part || !event || event.rest || event.notes.length === 0) return;
 			const instr = getInstrument(part.instrumentId);
-			this.snapshot();
+			this.snapshot(
+				instr.playback === "drums"
+					? "Change the drum voice"
+					: "Transpose the note",
+			);
 			for (const note of event.notes) {
 				if (instr.playback === "drums") {
 					const idx = DRUMS.findIndex((d) => d.key === note.drum);
@@ -642,7 +853,7 @@ export const useScoreStore = defineStore("score", {
 			if (target < 1 || target > instr.strings.length) return;
 			const fret = note.midi - instr.strings[target - 1];
 			if (fret < 0 || fret > 24) return;
-			this.snapshot();
+			this.snapshot("Change the string");
 			note.string = target;
 			note.fret = fret;
 		},
@@ -696,15 +907,40 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		// ----- score settings -----
-		setTempo(tempo: number) {
-			this.score.tempo = Math.min(400, Math.max(20, tempo));
+		/**
+		 * Rename the score. The masthead commits on blur/Enter, so typing a
+		 * title is one undo step rather than one per keystroke.
+		 */
+		setTitle(title: string) {
+			if (title === this.score.title) return;
+			this.snapshot("Rename the score");
+			this.score.title = title;
+		},
+		setComposer(composer: string) {
+			if (composer === this.score.composer) return;
+			this.snapshot("Change the composer");
+			this.score.composer = composer;
+		},
+		/**
+		 * Set the tempo, clamped to the range the player can follow.
+		 *
+		 * `record` is false only for changes that belong to an edit already on
+		 * the undo stack — a take that guesses its own tempo should be undone
+		 * in one press, not two.
+		 */
+		setTempo(tempo: number, record = true) {
+			if (!Number.isFinite(tempo)) return;
+			const next = Math.min(400, Math.max(20, tempo));
+			if (next === this.score.tempo) return;
+			if (record) this.snapshot("Change the tempo");
+			this.score.tempo = next;
 		},
 		setTimeSig(beats: number, beatValue: number) {
-			this.snapshot();
+			this.snapshot("Change the time signature");
 			this.score.timeSig = { beats, beatValue };
 		},
 		setKeyFifths(fifths: number) {
-			this.snapshot();
+			this.snapshot("Change the key");
 			this.score.keyFifths = fifths;
 		},
 	},

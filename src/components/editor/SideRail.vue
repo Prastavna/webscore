@@ -4,7 +4,10 @@
 // or occasional lives on the keyboard and in the command palette instead, which
 // is what keeps this to three short sections.
 import {
+	ChevronDown,
+	ChevronUp,
 	Circle,
+	Copy,
 	Minus,
 	Piano,
 	Plus,
@@ -15,7 +18,7 @@ import {
 	VolumeX,
 	X,
 } from "lucide-vue-next";
-import { computed, onUnmounted, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 
 import { DURATION_NAMES, TIME_SIGS } from "@/composables/useCommands";
 import { useScoreActions } from "@/composables/useScoreActions";
@@ -124,6 +127,57 @@ function setKit(event: Event) {
 }
 
 /**
+ * Change what the part is, saying first what will happen to its notes.
+ *
+ * The confirmation is not about losing notes — they stay — but about the two
+ * conversions that change how they read: a melody becomes kit voices, or drum
+ * hits become pitches. Cancelling puts the select back where the part still
+ * is, so the control never shows a change that was refused.
+ */
+function setInstrument(event: Event) {
+	const select = event.target as HTMLSelectElement;
+	const part = store.currentPart;
+	if (!part) return;
+	const next = getInstrument(select.value);
+	const current = getInstrument(part.instrumentId);
+	if (next.id === current.id) return;
+
+	const outOfRange = store.outOfRangeCount(store.cursor.partIndex, next.id);
+	const consequences: string[] = [];
+	const fromDrums = current.playback === "drums";
+	const toDrums = next.playback === "drums";
+	if (fromDrums && !toDrums) {
+		consequences.push("its drum hits will be read as pitches");
+	}
+	if (!fromDrums && toDrums) {
+		consequences.push("its pitches will be read as the nearest kit voices");
+	}
+	if (outOfRange > 0) {
+		consequences.push(
+			`${outOfRange} ${outOfRange === 1 ? "note is" : "notes are"} ` +
+				`outside ${next.name}'s range`,
+		);
+	}
+	if (next.strings) {
+		consequences.push("the notes will be re-fingered for the new tuning");
+	} else if (!toDrums) {
+		consequences.push("string and fret positions will be cleared");
+	}
+	const detail = consequences.length > 0 ? ` ${consequences.join("; ")}.` : "";
+
+	if (
+		!confirm(
+			`Change "${part.name}" from ${current.name} to ${next.name}?${detail}`,
+		)
+	) {
+		select.value = part.instrumentId;
+		return;
+	}
+	store.setPartInstrument(store.cursor.partIndex, next.id);
+	ui.announce(`${part.name} now plays as ${next.name}.`);
+}
+
+/**
  * Spins the refresh icon for a moment.
  *
  * A rescan that finds nothing new looks exactly like a button that did nothing,
@@ -173,8 +227,81 @@ function selectPart(index: number) {
 	ui.announce(`${part.name} selected.`);
 }
 
+/** The part being renamed inline, and the text currently in its field. */
+const editingPart = ref<number | null>(null);
+const editName = ref("");
+// A ref inside v-for collects an array, even though only one row edits at once.
+const nameInputs = ref<HTMLInputElement[]>([]);
+
+function beginRename(index: number) {
+	const part = store.score.parts[index];
+	if (!part) return;
+	editingPart.value = index;
+	editName.value = part.name;
+	void nextTick(() => {
+		const input = nameInputs.value[0];
+		input?.focus();
+		input?.select();
+	});
+}
+
+function commitRename(index: number, refocus = false) {
+	if (editingPart.value !== index) return;
+	const name = editName.value.trim();
+	editingPart.value = null;
+	// An empty name is not a rename, and is not worth turning into "Part 2".
+	if (!name) {
+		ui.announce("A part needs a name.");
+		return;
+	}
+	store.renamePart(index, name);
+	if (refocus) void nextTick(() => partButtons.value[index]?.focus());
+}
+
+function cancelRename() {
+	editingPart.value = null;
+}
+
+function onRenameKey(e: KeyboardEvent, index: number) {
+	if (e.key === "Enter") {
+		e.preventDefault();
+		commitRename(index, true);
+	} else if (e.key === "Escape") {
+		e.preventDefault();
+		cancelRename();
+	}
+}
+
+/**
+ * Reorder a part, keeping focus on the row so Alt+Arrow can be pressed again
+ * without reaching for the mouse.
+ */
+function movePart(index: number, direction: 1 | -1) {
+	const target = index + direction;
+	const part = store.score.parts[index];
+	if (!part || target < 0 || target >= store.score.parts.length) return;
+	store.movePart(index, target);
+	ui.announce(`${part.name} moved ${direction < 0 ? "up" : "down"}.`);
+	void nextTick(() => partButtons.value[target]?.focus());
+}
+
+function duplicatePart(index: number) {
+	if (!store.score.parts[index]) return;
+	store.duplicatePart(index);
+	const copy = index + 1;
+	ui.announce(`${store.currentPart?.name ?? "Part"} added.`);
+	void nextTick(() => partButtons.value[copy]?.focus());
+}
+
 /** Up and down walk the part list, the way they walk any vertical list. */
 function onPartKeys(e: KeyboardEvent, index: number) {
+	if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+		e.preventDefault();
+		// The global editor layer would otherwise read Alt+Arrow as transpose.
+		e.stopPropagation();
+		movePart(index, e.key === "ArrowUp" ? -1 : 1);
+		return;
+	}
 	const count = store.score.parts.length;
 	let next: number | null = null;
 	if (e.key === "ArrowDown") next = (index + 1) % count;
@@ -183,6 +310,7 @@ function onPartKeys(e: KeyboardEvent, index: number) {
 	else if (e.key === "End") next = count - 1;
 	if (next === null) return;
 	e.preventDefault();
+	e.stopPropagation();
 	selectPart(next);
 	partButtons.value[next]?.focus();
 }
@@ -229,45 +357,87 @@ function onTimeSigChange(e: Event) {
 				<div
 					v-for="(part, i) in store.score.parts"
 					:key="part.id"
-					class="group flex items-center gap-1"
+					class="group flex items-center gap-0.5"
 				>
-					<button
-						ref="partButtons"
-						:tabindex="i === store.cursor.partIndex ? 0 : -1"
-						:aria-current="i === store.cursor.partIndex"
-						class="flex min-w-0 flex-1 items-center gap-2 rounded-[3px] border px-2 py-1 text-left"
-						:class="
-							i === store.cursor.partIndex
-								? 'border-rubric-ring bg-rubric-soft text-rubric-2'
-								: 'border-transparent hover:bg-paper'
-						"
-						@click="selectPart(i)"
-						@keydown="onPartKeys($event, i)"
-					>
-						<span
-							class="numeral w-3.5 shrink-0 text-[10px]"
+					<div class="relative min-w-0 flex-1">
+						<button
+							ref="partButtons"
+							:tabindex="i === store.cursor.partIndex ? 0 : -1"
+							:aria-current="i === store.cursor.partIndex"
+							class="flex w-full min-w-0 items-center gap-2 rounded-[3px] border px-2 py-1 text-left"
 							:class="
-								i === store.cursor.partIndex ? 'text-rubric' : 'text-ink-3'
+								i === store.cursor.partIndex
+									? 'border-rubric-ring bg-rubric-soft text-rubric-2'
+									: 'border-transparent hover:bg-paper'
 							"
+							:title="`Double-click to rename ${part.name}`"
+							@click="selectPart(i)"
+							@dblclick.stop="beginRename(i)"
+							@keydown="onPartKeys($event, i)"
 						>
-							{{ i + 1 }}
-						</span>
-						<span class="min-w-0 flex-1">
-							<span class="block truncate text-[12.5px] font-medium">
-								{{ part.name }}
-							</span>
 							<span
-								class="block truncate text-[10.5px]"
+								class="numeral w-3.5 shrink-0 text-[10px]"
 								:class="
-									i === store.cursor.partIndex
-										? 'text-rubric-2/70'
-										: 'text-ink-3'
+									i === store.cursor.partIndex ? 'text-rubric' : 'text-ink-3'
 								"
 							>
-								{{ part.events.length }}
-								{{ part.events.length === 1 ? "event" : "events" }}
+								{{ i + 1 }}
 							</span>
-						</span>
+							<span class="min-w-0 flex-1">
+								<span class="block truncate text-[12.5px] font-medium">
+									{{ part.name }}
+								</span>
+								<span
+									class="block truncate text-[10.5px]"
+									:class="
+										i === store.cursor.partIndex
+											? 'text-rubric-2/70'
+											: 'text-ink-3'
+									"
+								>
+									{{ part.events.length }}
+									{{ part.events.length === 1 ? "event" : "events" }}
+								</span>
+							</span>
+						</button>
+						<!-- Sits over the row while editing, so the list does not jump
+						     and the button underneath keeps its place for focus. -->
+						<input
+							v-if="editingPart === i"
+							ref="nameInputs"
+							v-model="editName"
+							class="absolute inset-0 w-full rounded-[3px] border border-rubric-ring bg-paper py-1 pr-2 pl-7 text-[12.5px] font-medium text-ink outline-none"
+							aria-label="Part name"
+							@click.stop
+							@keydown.stop="onRenameKey($event, i)"
+							@blur="commitRename(i)"
+						/>
+					</div>
+					<button
+						class="btn btn-quiet btn-icon h-6 w-6 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+						:disabled="i === 0"
+						:aria-label="`Move ${part.name} up`"
+						title="Move up — Alt+↑"
+						@click="movePart(i, -1)"
+					>
+						<ChevronUp class="h-3 w-3" />
+					</button>
+					<button
+						class="btn btn-quiet btn-icon h-6 w-6 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+						:disabled="i === store.score.parts.length - 1"
+						:aria-label="`Move ${part.name} down`"
+						title="Move down — Alt+↓"
+						@click="movePart(i, 1)"
+					>
+						<ChevronDown class="h-3 w-3" />
+					</button>
+					<button
+						class="btn btn-quiet btn-icon h-6 w-6 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+						:aria-label="`Duplicate ${part.name}`"
+						title="Duplicate — copies its notes into a new part"
+						@click="duplicatePart(i)"
+					>
+						<Copy class="h-3 w-3" />
 					</button>
 					<button
 						v-if="store.score.parts.length > 1"
@@ -279,6 +449,24 @@ function onTimeSigChange(e: Event) {
 					</button>
 				</div>
 			</div>
+
+			<label v-if="store.currentPart" class="mt-2 block">
+				<span class="field-label">Instrument</span>
+				<select
+					:value="store.currentPart.instrumentId"
+					aria-label="Instrument for the selected part"
+					class="field w-full text-[12px]"
+					@change="setInstrument"
+				>
+					<option
+						v-for="instr in INSTRUMENTS"
+						:key="instr.id"
+						:value="instr.id"
+					>
+						{{ instr.name }}
+					</option>
+				</select>
+			</label>
 
 			<label v-if="store.currentPart" class="mt-2 block">
 				<span class="field-label">

@@ -40,17 +40,19 @@ const saveHint = computed(() => {
 		<!-- The score's identity, editable where it is displayed. -->
 		<div class="flex min-w-0 flex-1 items-baseline gap-2">
 			<input
-				v-model="store.score.title"
+				:value="store.score.title"
 				aria-label="Score title"
 				placeholder="Untitled score"
 				class="w-full min-w-0 shrink border-0 bg-transparent text-[15px] font-medium text-paper outline-none placeholder:text-shell-ink/50 sm:w-48"
+				@change="store.setTitle(($event.target as HTMLInputElement).value)"
 			/>
 			<span class="hidden shrink-0 text-shell-ink/40 md:block">/</span>
 			<input
-				v-model="store.score.composer"
+				:value="store.score.composer"
 				aria-label="Composer"
 				placeholder="Composer"
 				class="hidden w-40 shrink-0 border-0 bg-transparent text-[12px] text-shell-ink outline-none placeholder:text-shell-ink/50 md:block"
+				@change="store.setComposer(($event.target as HTMLInputElement).value)"
 			/>
 			<span class="hidden flex-1 md:block" />
 		</div>

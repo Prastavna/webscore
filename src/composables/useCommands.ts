@@ -338,7 +338,8 @@ export function useCommands(): ComputedRef<Command[]> {
 			},
 			{
 				id: "undo",
-				title: "Undo",
+				title: store.undoLabel ? `Undo: ${store.undoLabel}` : "Undo",
+				hint: "Takes back the last edit",
 				section: "Write",
 				keys: [MOD, "Z"],
 				primary: true,
@@ -347,7 +348,8 @@ export function useCommands(): ComputedRef<Command[]> {
 			},
 			{
 				id: "redo",
-				title: "Redo",
+				title: store.redoLabel ? `Redo: ${store.redoLabel}` : "Redo",
+				hint: "Puts the last undone edit back",
 				section: "Write",
 				keys: [MOD, "Y"],
 				disabled: store.redoStack.length === 0,
@@ -493,14 +495,81 @@ export function useCommands(): ComputedRef<Command[]> {
 				},
 			});
 		}
-		list.push({
-			id: "remove-part",
-			title: part ? `Remove ${part.name}` : "Remove the selected part",
-			section: "Parts",
-			disabled: store.score.parts.length < 2,
-			keywords: "delete instrument staff",
-			run: () => actions.removePart(store.cursor.partIndex),
-		});
+		list.push(
+			{
+				id: "rename-part",
+				title: "Rename the selected part",
+				hint: part ? `Currently "${part.name}"` : undefined,
+				section: "Parts",
+				disabled: !part,
+				keywords: "name title label instrument part",
+				run: () => {
+					const current = store.currentPart;
+					if (!current) return;
+					const name = prompt(`Rename "${current.name}":`, current.name);
+					if (name === null) return;
+					const trimmed = name.trim();
+					if (!trimmed) {
+						ui.announce("A part needs a name.");
+						return;
+					}
+					store.renamePart(store.cursor.partIndex, trimmed);
+					ui.announce(`${current.name} renamed.`);
+				},
+			},
+			{
+				id: "move-part-up",
+				title: "Move the selected part up",
+				hint: "Earlier in the score",
+				section: "Parts",
+				keys: ["Alt", "↑"],
+				disabled: !part || store.cursor.partIndex === 0,
+				keywords: "reorder raise earlier instrument staff",
+				run: () => {
+					const current = store.currentPart;
+					if (!current) return;
+					store.movePart(store.cursor.partIndex, store.cursor.partIndex - 1);
+					ui.announce(`${current.name} moved up.`);
+				},
+			},
+			{
+				id: "move-part-down",
+				title: "Move the selected part down",
+				hint: "Later in the score",
+				section: "Parts",
+				keys: ["Alt", "↓"],
+				disabled:
+					!part || store.cursor.partIndex === store.score.parts.length - 1,
+				keywords: "reorder lower later instrument staff",
+				run: () => {
+					const current = store.currentPart;
+					if (!current) return;
+					store.movePart(store.cursor.partIndex, store.cursor.partIndex + 1);
+					ui.announce(`${current.name} moved down.`);
+				},
+			},
+			{
+				id: "duplicate-part",
+				title: "Duplicate the selected part",
+				hint: "Copies its notes into a new part below it",
+				section: "Parts",
+				disabled: !part,
+				keywords: "copy clone double instrument staff",
+				run: () => {
+					const index = store.cursor.partIndex;
+					store.duplicatePart(index);
+					ui.announce(`${store.currentPart?.name ?? "Part"} added.`);
+				},
+			},
+			{
+				id: "remove-part",
+				title: part ? `Remove ${part.name}` : "Remove the selected part",
+				section: "Parts",
+				disabled: store.score.parts.length < 2,
+				keywords: "delete instrument staff",
+				run: () => actions.removePart(store.cursor.partIndex),
+			},
+		);
 
 		// ---- Score ----
 		for (const ts of TIME_SIGS) {
