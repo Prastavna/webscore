@@ -3,6 +3,12 @@
 **Status:** Revised for review · **Date:** December 2026 · **Owner:** Product
 **Scope:** Next ~6–7 months, with a longer-horizon view.
 
+> **Delivery status:** M1 (local-first foundation), M2 (instrument core) and M3
+> (credible notation) are implemented and committed locally. The capability map
+> is current; the diagnosis below records the starting point this plan was
+> written from. M4 (practice, output, PWA, library v2) and M5 (selection, AI on
+> a selection, reach) remain.
+
 > **Product decisions locked in**
 > - **Any musician** is the target: guitarist, bassist, drummer, pianist, wind
 >   player, string player, singer, teacher — not a guitarist-only tool.
@@ -66,20 +72,20 @@ plus optional AI is what makes it more than a generic staff editor.
 
 | Area | What exists today | Verdict |
 | --- | --- | --- |
-| Notation entry | Keyboard letter entry, durations, dots, rests, chords, triplets, grace notes, tremolo | Strong for simple/monophonic textures |
-| Instrument coverage | 6 instruments: guitar, bass, piano, violin, flute, drums; guitar/bass tab; 9 drum voices | **Too narrow for "any musician"** |
-| Notation depth | One voice per staff; no ties/slurs; no dynamics/articulations; no repeats/endings; no pickup bars | Below everyday expectations |
-| Sound | 36 kits, per-part kit choice, synth fallback | Strong |
-| Playback | JIT scheduling, playhead, transcription play-along | Solid; no practice/loop/slow-down |
-| MIDI | Web MIDI in/out, monitoring, step entry, take recording, quantize, latency, pedal/CC bindings, `.mid` I/O | Deep and unusual |
-| Audio import | In-browser Basic Pitch + drum onset detection, optional AI arrangement/notation | Genuinely differentiated |
-| AI compose | BYO-key Claude composition into the notation contract | Differentiated; whole-score only |
-| Files | MusicXML import/export, MIDI import/export, print | No native project file, no PDF/SVG/PNG/WAV |
-| Persistence | Manual cloud save via Supabase (Google sign-in) | **No autosave, no local library, no recovery** |
-| Cloud | Private score list (open/delete) | Minimal; should be optional sync, not the primary store |
-| Editing | Cursor entry, undo/redo (100 whole-score snapshots) | Missing selection, clipboard, bar operations |
+| Notation entry | Keyboard letter entry, durations, dots, rests, chords, triplets, grace notes, tremolo, written-pitch entry | Strong for simple textures; no tuplets beyond triplets |
+| Instrument coverage | 20 instruments in seven families; guitar/bass tab; grand staff; transposing winds/brass; 16 drum voices | Covers every family; sampled kits still only for the original instruments |
+| Notation depth | Up to four voices per staff; ties/slurs; dynamics/articulations; repeats/endings; pickup; bar insert/delete/split/join | Everyday notation is covered; no chord symbols or nested repeats |
+| Sound | 36 kits for the original instruments, per-part kit choice, synth fallback, written dynamics | Strong; new instruments use the built-in synth until a kit exists |
+| Playback | JIT scheduling, playhead, transcription play-along, repeats/jumps, ties, dynamics | Solid; no practice loop, slow-down or mixer |
+| MIDI | Web MIDI in/out, monitoring, step entry, take recording, quantize, latency, pedal/CC bindings, `.mid` I/O | Deep and unusual; hardware still unverified |
+| Audio import | In-browser Basic Pitch + drum onset detection, optional AI arrangement/notation | Genuinely differentiated; drum detector still reads nine voices |
+| AI compose | BYO-key Claude composition into the notation contract | Differentiated; whole-score only, no expression marks |
+| Files | Native `.webscore` v3, MusicXML, MIDI, SVG, PNG, real print pages | Strong local interchange; no WAV/MP3 |
+| Persistence | Autosave, local library, recovery, dirty-state guard, optional cloud | Strong local-first; cloud sync is explicit, not automatic |
+| Cloud | Optional Supabase save (Google sign-in) and score list | Minimal and optional, as intended |
+| Editing | Cursor entry, undo/redo (100 snapshots), voices, bar operations | Missing range selection and clipboard |
 | Accessibility | Skip link, ARIA labels, live region, keyboard-first | Good foundation; not audited |
-| Quality | One unit test file (`arrange.test.ts`), build-only CI | Below the bar |
+| Quality | 142 unit tests in 14 files, seven Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
 
 ### 1.3 What is working well
 
@@ -444,16 +450,17 @@ Instrumentation must be **opt-in**, minimal, and documented.
   hosted Anthropic key.
 - **Distribution:** export a file and send it; no share links in this horizon.
 - **Monetization:** none planned for now.
+- **Print/PDF bar:** bandmate-ready, not publication engraving. M3 lays the
+  score onto pages with a title block, page numbers, margins and systems per
+  page; it does not re-engrave or reflow the music for paper.
+- **Cloud sync:** keep the optional Supabase path and do no new sync work in
+  this horizon. Local autosave and `.webscore` remain the primary store.
 
 **Still open**
-1. **Print/PDF bar:** "good enough to hand to a bandmate" (M) or "publishable
-   engraving" (multi-month)? The roadmap assumes the former.
-2. **Analytics:** is opt-in usage analytics acceptable, or should the product
+1. **Analytics:** is opt-in usage analytics acceptable, or should the product
    stay fully local with no telemetry? This changes what can be measured.
-3. **Mobile:** is touch note entry a must-have this year, or is "works on a
+2. **Mobile:** is touch note entry a must-have this year, or is "works on a
    laptop" enough for now?
-4. **Cloud sync:** keep it as an optional later feature, or remove the Supabase
-   path entirely to simplify the product and the privacy story?
 
 ---
 
