@@ -18,6 +18,8 @@ const INSTRUMENT_CHOSEN_STORAGE = "webscore.instrumentChosen";
 const RAIL_STORAGE = "webscore.railWidth";
 const KITS_STORAGE = "webscore.kitByInstrument";
 const CONCERT_PITCH_STORAGE = "webscore.concertPitch";
+const TOUR_STORAGE = "webscore.tourSeen";
+const TIPS_STORAGE = "webscore.dismissedTips";
 
 /** What a new score is written for before anyone has said otherwise. */
 export const FALLBACK_INSTRUMENT_ID = "guitar";
@@ -131,6 +133,21 @@ function readConcertPitch(): boolean {
 	return localStorage.getItem(CONCERT_PITCH_STORAGE) === "1";
 }
 
+function readTourSeen(): boolean {
+	return localStorage.getItem(TOUR_STORAGE) === "1";
+}
+
+function readDismissedTips(): string[] {
+	try {
+		const value = JSON.parse(localStorage.getItem(TIPS_STORAGE) ?? "[]");
+		return Array.isArray(value)
+			? value.filter((item): item is string => typeof item === "string")
+			: [];
+	} catch {
+		return [];
+	}
+}
+
 interface SettingsState {
 	/** The instrument a new score, and the rail's Add picker, start on. */
 	defaultInstrumentId: string;
@@ -142,6 +159,10 @@ interface SettingsState {
 	kitByInstrument: Record<string, string>;
 	/** Draw sounding pitch everywhere instead of each part's written pitch. */
 	concertPitch: boolean;
+	/** Whether the 60-second tour has been completed or skipped. */
+	hasSeenTour: boolean;
+	/** Contextual tips this person has closed for good. */
+	dismissedTips: string[];
 }
 
 export const useSettingsStore = defineStore("settings", {
@@ -151,6 +172,8 @@ export const useSettingsStore = defineStore("settings", {
 		railWidth: readRailWidth(),
 		kitByInstrument: readKitByInstrument(),
 		concertPitch: readConcertPitch(),
+		hasSeenTour: readTourSeen(),
+		dismissedTips: readDismissedTips(),
 	}),
 
 	getters: {
@@ -238,6 +261,29 @@ export const useSettingsStore = defineStore("settings", {
 
 		toggleConcertPitch() {
 			this.setConcertPitch(!this.concertPitch);
+		},
+
+		/** The tour is offered, not forced; either finishing or skipping settles it. */
+		markTourSeen() {
+			if (this.hasSeenTour) return;
+			this.hasSeenTour = true;
+			localStorage.setItem(TOUR_STORAGE, "1");
+		},
+
+		resetTour() {
+			this.hasSeenTour = false;
+			localStorage.removeItem(TOUR_STORAGE);
+		},
+
+		dismissTip(id: string) {
+			if (this.dismissedTips.includes(id)) return;
+			this.dismissedTips = [...this.dismissedTips, id];
+			localStorage.setItem(TIPS_STORAGE, JSON.stringify(this.dismissedTips));
+		},
+
+		resetTips() {
+			this.dismissedTips = [];
+			localStorage.removeItem(TIPS_STORAGE);
 		},
 	},
 });

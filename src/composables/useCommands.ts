@@ -1234,6 +1234,30 @@ export function useCommands(): ComputedRef<Command[]> {
 				},
 			},
 			{
+				id: "double-part-up",
+				title: "Double the part an octave up",
+				hint: "A new part with the same music, sounding an octave higher",
+				section: "Parts",
+				disabled: !part || onDrums,
+				keywords: "double octave parallel harmony layer duplicate",
+				run: () => {
+					store.doublePart(store.cursor.partIndex, 1);
+					ui.announce(`${store.currentPart?.name ?? "Double"} added.`);
+				},
+			},
+			{
+				id: "double-part-down",
+				title: "Double the part an octave down",
+				hint: "A new part with the same music, sounding an octave lower",
+				section: "Parts",
+				disabled: !part || onDrums,
+				keywords: "double octave parallel harmony layer duplicate",
+				run: () => {
+					store.doublePart(store.cursor.partIndex, -1);
+					ui.announce(`${store.currentPart?.name ?? "Double"} added.`);
+				},
+			},
+			{
 				id: "remove-part",
 				title: part ? `Remove ${part.name}` : "Remove the selected part",
 				section: "Parts",
@@ -1593,6 +1617,20 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => ui.openOverlay("compose"),
 			},
 			{
+				id: "assist",
+				title: "Edit the selection with AI",
+				hint: store.hasSelection
+					? store.selectionLabel
+					: "Select a passage first; the whole file is never sent",
+				section: "AI",
+				keys: [MOD, "Shift", "A"],
+				primary: true,
+				keywords:
+					"claude reharmonize simplify countermelody continue fix transcription groove lyrics voicing selection",
+				disabled: !store.hasSelection,
+				run: () => ui.openOverlay("assist"),
+			},
+			{
 				id: "transcribe",
 				title: "Transcribe a recording",
 				hint: "Audio is analysed in this browser and never uploaded",
@@ -1617,16 +1655,45 @@ export function useCommands(): ComputedRef<Command[]> {
 		});
 
 		// ---- Help ----
-		list.push({
-			id: "keymap",
-			title: ui.keyMapOpen ? "Hide the keyboard map" : "Show the keyboard map",
-			hint: "Every key, labelled for the selected part",
-			section: "Help",
-			keys: ["?"],
-			primary: true,
-			keywords: "help shortcuts keys legend",
-			run: () => ui.toggleKeyMap(),
-		});
+		list.push(
+			{
+				id: "help",
+				title: "Open help",
+				hint: "Search short answers, the tour and the sample project",
+				section: "Help",
+				primary: true,
+				keywords: "help docs guide search support manual",
+				run: () => ui.openOverlay("help"),
+			},
+			{
+				id: "tour",
+				title: "Take the 60-second tour",
+				hint: "Highlights the page, rail, transport and command palette",
+				section: "Help",
+				keywords: "tour onboarding introduce learn start welcome",
+				run: () => ui.openOverlay("tour"),
+			},
+			{
+				id: "sample",
+				title: "Open the sample project",
+				hint: "A full band score to explore without writing anything",
+				section: "Help",
+				keywords: "sample example demo project band explore",
+				run: () => actions.loadExample("beggin-style"),
+			},
+			{
+				id: "keymap",
+				title: ui.keyMapOpen
+					? "Hide the keyboard map"
+					: "Show the keyboard map",
+				hint: "Every key, labelled for the selected part",
+				section: "Help",
+				keys: ["?"],
+				primary: true,
+				keywords: "help shortcuts keys legend",
+				run: () => ui.toggleKeyMap(),
+			},
+		);
 
 		return list;
 	});

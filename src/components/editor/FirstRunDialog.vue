@@ -9,6 +9,7 @@
 // instruments written the way their players read them.
 import { ref } from "vue";
 
+import { useScoreActions } from "@/composables/useScoreActions";
 import {
 	DRUMS,
 	INSTRUMENTS,
@@ -28,6 +29,7 @@ const emit = defineEmits<{ close: [] }>();
 const settings = useSettingsStore();
 const store = useScoreStore();
 const ui = useUiStore();
+const actions = useScoreActions();
 
 /** The short line under each name — what this instrument gets today. */
 const BLURBS: Record<string, string> = {
@@ -177,6 +179,20 @@ function chooseTemplate(id: string) {
 	ui.announce(`Started from "${score.title}".`);
 	emit("close");
 }
+
+/** Start the tour after the first-run dialog has left the screen. */
+function takeTour() {
+	settings.markInstrumentChosen();
+	emit("close");
+	window.setTimeout(() => ui.openOverlay("tour"), 0);
+}
+
+/** Open the full band example, which shows parts, form and the mixer at once. */
+function openSample() {
+	settings.markInstrumentChosen();
+	actions.loadExample("beggin-style");
+	emit("close");
+}
 </script>
 
 <template>
@@ -244,6 +260,16 @@ function chooseTemplate(id: string) {
 				<p class="mt-1.5 text-[10.5px] text-ink-3">
 					The full shelf is under File → Start from a template, any time.
 				</p>
+			</div>
+
+			<div class="border-t border-rule pt-4">
+				<p class="stamp mb-1.5">New here?</p>
+				<div class="flex flex-wrap gap-2">
+					<button class="btn" @click="takeTour">Take the 60-second tour</button>
+					<button class="btn" @click="openSample">
+						Open the sample project
+					</button>
+				</div>
 			</div>
 		</div>
 

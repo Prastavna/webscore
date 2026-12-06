@@ -607,3 +607,32 @@ describe("score selection and clipboard", () => {
 		});
 	});
 });
+
+describe("part doubling", () => {
+	it("adds an independent part an octave up and keeps tab playable", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Double", 120, [part("guitar")]));
+		store.inputLetter("c");
+		const source = store.score.parts[0];
+		const sourceId = source.staves[0].events[0].id;
+
+		const sourceNote = source.staves[0].events[0].notes[0].midi;
+		expect(store.doublePart(0, 1)).toBe(true);
+		expect(store.score.parts).toHaveLength(2);
+		const copy = store.score.parts[1];
+		expect(copy.name).toContain("8va");
+		expect(copy.staves[0].events[0].notes[0].midi).toBe(sourceNote + 12);
+		expect(copy.staves[0].events[0].id).not.toBe(sourceId);
+		expect(copy.staves[0].events[0].notes[0].string).toBeGreaterThan(0);
+
+		store.undo();
+		expect(store.score.parts).toHaveLength(1);
+	});
+
+	it("does not pretend drums have an octave", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Double", 120, [part("drums")]));
+		expect(store.doublePart(0, 1)).toBe(false);
+		expect(store.score.parts).toHaveLength(1);
+	});
+});

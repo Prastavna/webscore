@@ -19,6 +19,7 @@ import {
 	Trash2,
 	Volume2,
 	VolumeX,
+	Wand2,
 	X,
 } from "lucide-vue-next";
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
@@ -1371,6 +1372,16 @@ function commitChord(e: Event) {
 			>
 				<Repeat2 class="h-3.5 w-3.5" />
 				Loop {{ store.selectionLabel }}
+			</button>
+
+			<button
+				v-if="store.hasSelection"
+				class="btn mt-1 w-full text-[11px]"
+				title="Reharmonize, simplify, continue or vary the selected passage"
+				@click="ui.openOverlay('assist')"
+			>
+				<Wand2 class="h-3.5 w-3.5" />
+				Edit the selection with AI
 			</button>
 		</section>
 

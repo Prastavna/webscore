@@ -14,7 +14,13 @@ export type OverlayId =
 	| "templates"
 	| "shortcuts"
 	| "chart"
-	| "wav";
+	| "wav"
+	| "assist"
+	| "tour"
+	| "help"
+	| "diagnostics"
+	| "score-text"
+	| "cloud-versions";
 
 interface UiState {
 	overlay: OverlayId | null;

@@ -54,6 +54,7 @@ import {
 	eventStartTicks,
 	newId,
 	partEvents,
+	sliceMeasures,
 	staffVoice,
 	staffVoices,
 } from "@/core/model";
@@ -933,6 +934,79 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		/**
+		 * Add a second part that plays the same music an octave away.
+		 *
+		 * This is the useful half of "part doubling": the notes stay concert
+		 * pitches, the copy is independent so it can be edited apart, and a
+		 * fretted instrument re-fingers the new register instead of keeping
+		 * impossible tab. Drums have no octave, so they use Duplicate instead.
+		 */
+		doublePart(partIndex: number, octave: 1 | -1) {
+			const source = this.score.parts[partIndex];
+			if (!source) return false;
+			if (getInstrument(source.instrumentId).playback === "drums") return false;
+			this.snapshot(
+				octave > 0
+					? "Double the part an octave up"
+					: "Double the part an octave down",
+			);
+			const base = source.name.replace(/ \(8v[ab]( \d+)?\)$/, "").trim();
+			const names = new Set(this.score.parts.map((p) => p.name));
+			let name = `${base} (${octave > 0 ? "8va" : "8vb"})`;
+			let number = 2;
+			while (names.has(name)) {
+				name = `${base} (${octave > 0 ? "8va" : "8vb"} ${number})`;
+				number++;
+			}
+			const shift = octave * 12;
+			const copy: Part = {
+				...source,
+				id: newId(),
+				name,
+				staves: source.staves.map((staff) => ({
+					...staff,
+					id: newId(),
+					events: staff.events.map((event) => {
+						const clone = cloneEvent(event);
+						for (const note of clone.notes) {
+							note.midi = Math.max(0, Math.min(127, note.midi + shift));
+						}
+						for (const note of clone.graceNotes ?? []) {
+							note.midi = Math.max(0, Math.min(127, note.midi + shift));
+						}
+						return clone;
+					}),
+					voices: staff.voices?.map((voice) =>
+						voice.map((event) => {
+							const clone = cloneEvent(event);
+							for (const note of clone.notes) {
+								note.midi = Math.max(0, Math.min(127, note.midi + shift));
+							}
+							for (const note of clone.graceNotes ?? []) {
+								note.midi = Math.max(0, Math.min(127, note.midi + shift));
+							}
+							return clone;
+						}),
+					),
+				})),
+				tuning: source.tuning ? [...source.tuning] : undefined,
+				mute: undefined,
+				solo: undefined,
+			};
+			this.refingerPart(copy);
+			this.score.parts.splice(partIndex + 1, 0, copy);
+			this.cursor = {
+				partIndex: partIndex + 1,
+				staffIndex: 0,
+				eventIndex: 0,
+				voiceIndex: 0,
+			};
+			this.clearSelection();
+			if (copy.kitId) void soundbank.load(copy.kitId);
+			return true;
+		},
+
+		/**
 		 * Change what a part is, and carry its notes across as far as they fit.
 		 *
 		 * The notes are not thrown away when the new instrument cannot play
@@ -1440,6 +1514,39 @@ export const useScoreStore = defineStore("score", {
 					eventIndex: start + events.length - 1,
 				};
 			}
+			return true;
+		},
+
+		/**
+		 * Write one chord symbol at the start of each selected bar.
+		 *
+		 * Used by the AI harmony tasks. An empty string removes the symbol, which
+		 * is how "no chord here" is expressed in the reply.
+		 */
+		applyChordsToSelection(
+			chords: readonly string[],
+			label = "Reharmonize the selection",
+		) {
+			const range = this.selection;
+			if (!range || chords.length === 0) return false;
+			const part = this.score.parts[range.partIndex];
+			const staff = part?.staves[range.staffIndex];
+			const voice = staff ? staffVoice(staff, range.voiceIndex) : [];
+			if (!part || !staff || voice.length === 0) return false;
+			const start = Math.max(0, Math.min(range.start, voice.length - 1));
+			const end = Math.max(start, Math.min(range.end, voice.length - 1));
+			const selected = voice.slice(start, end + 1);
+			const bars = sliceMeasures(
+				selected,
+				this.score.timeSig,
+				range.start === 0 ? this.score.pickup : undefined,
+			);
+			this.snapshot(label);
+			bars.forEach((bar, index) => {
+				const first = bar[0];
+				if (!first) return;
+				first.chord = normalizeChord(chords[index] ?? "") || undefined;
+			});
 			return true;
 		},
 

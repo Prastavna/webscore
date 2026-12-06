@@ -181,17 +181,31 @@ Reply with a single JSON object and nothing else — no prose around it and no m
 Structured outputs enforce this shape when the endpoint supports them; the
 instruction is here because a proxy may not.`;
 
-/** Call the model and turn its reply into a `Score`. Throws user-facing text. */
-export async function requestScore(
-	request: ScoreRequest,
-): Promise<ScoreResult> {
+/** A structured-output request that is not a whole score. */
+export interface JsonRequest {
+	system: string;
+	user: string;
+	schema: Record<string, unknown>;
+	apiKey: string;
+	/** Anthropic by default; set to reach a local proxy. */
+	baseUrl: string;
+	maxTokens?: number;
+	signal?: AbortSignal;
+}
+
+/**
+ * Call the model for a JSON object and return it, with no score assumptions.
+ *
+ * The selection editor and the assistive tasks reuse the same browser-safe
+ * client, streaming and error wording as the composer. Keeping that in one
+ * place means a rejected key reads the same everywhere.
+ */
+export async function requestJson(request: JsonRequest): Promise<unknown> {
 	const sdk = await loadSdk();
 	const client = new sdk.default({
 		apiKey: request.apiKey,
 		baseURL: request.baseUrl || undefined,
 		dangerouslyAllowBrowser: true,
-		// Anthropic requires this opt-in for calls made from a page. Harmless on
-		// a local proxy, which ignores headers it does not know.
 		defaultHeaders: { "anthropic-dangerous-direct-browser-access": "true" },
 		maxRetries: 1,
 	});
@@ -201,9 +215,14 @@ export async function requestScore(
 		const stream = client.messages.stream(
 			{
 				model: MODEL,
-				max_tokens: request.maxTokens ?? 32000,
+				max_tokens: request.maxTokens ?? 4000,
 				system: request.system,
-				output_config: { format: { type: "json_schema", schema: SCHEMA } },
+				output_config: {
+					format: {
+						type: "json_schema",
+						schema: request.schema as never,
+					},
+				},
 				messages: [{ role: "user", content: request.user }],
 			},
 			{ signal: request.signal },
@@ -215,7 +234,7 @@ export async function requestScore(
 
 	if (message.stop_reason === "refusal") {
 		throw new Error(
-			"Claude declined that request. Try describing the music differently.",
+			"Claude declined that request. Try describing the edit differently.",
 		);
 	}
 
@@ -228,11 +247,26 @@ export async function requestScore(
 	if (raw === null) {
 		throw new Error(
 			message.stop_reason === "max_tokens"
-				? "The score was cut off before it finished. Try asking for fewer bars."
+				? "The response was cut off before it finished. Try a shorter passage."
 				: "Claude's response could not be read. Try again.",
 		);
 	}
+	return raw;
+}
 
+/** Call the model and turn its reply into a `Score`. Throws user-facing text. */
+export async function requestScore(
+	request: ScoreRequest,
+): Promise<ScoreResult> {
+	const raw = await requestJson({
+		system: request.system,
+		user: request.user,
+		schema: SCHEMA as unknown as Record<string, unknown>,
+		apiKey: request.apiKey,
+		baseUrl: request.baseUrl,
+		maxTokens: request.maxTokens ?? 32000,
+		signal: request.signal,
+	});
 	return toResult(raw, request.instrumentIds, request.forceTimeSig);
 }
 

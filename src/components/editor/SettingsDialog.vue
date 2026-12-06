@@ -7,6 +7,7 @@
 // this browser rather than in the score.
 import { computed } from "vue";
 
+import { useScoreActions } from "@/composables/useScoreActions";
 import { INSTRUMENTS } from "@/core/instruments";
 import { useAuthStore } from "@/stores/auth";
 import {
@@ -15,6 +16,7 @@ import {
 	RAIL_MIN,
 	useSettingsStore,
 } from "@/stores/settings";
+import { useUiStore } from "@/stores/ui";
 
 import GoogleSignIn from "../auth/GoogleSignIn.vue";
 import DialogShell from "../ui/DialogShell.vue";
@@ -24,6 +26,8 @@ const emit = defineEmits<{ close: [] }>();
 
 const settings = useSettingsStore();
 const authStore = useAuthStore();
+const ui = useUiStore();
+const actions = useScoreActions();
 
 const accountName = computed(
 	() =>
@@ -160,6 +164,41 @@ const handleSignOut = async () => {
 			<section>
 				<h3 class="stamp mb-1.5">AI</h3>
 				<AiKeyPanel />
+			</section>
+
+			<section>
+				<h3 class="stamp mb-1.5">Help and onboarding</h3>
+				<div class="flex flex-wrap gap-1.5">
+					<button class="btn text-[11.5px]" @click="ui.openOverlay('help')">
+						Open help
+					</button>
+					<button class="btn text-[11.5px]" @click="ui.openOverlay('tour')">
+						Take the tour
+					</button>
+					<button
+						class="btn text-[11.5px]"
+						@click="actions.loadExample('beggin-style')"
+					>
+						Open the sample
+					</button>
+				</div>
+				<div class="mt-2 flex flex-wrap gap-3 text-[11px] text-ink-3">
+					<button
+						class="underline decoration-rule-2 underline-offset-2 hover:text-ink"
+						@click="settings.resetTips()"
+					>
+						Show contextual tips again
+					</button>
+					<button
+						class="underline decoration-rule-2 underline-offset-2 hover:text-ink"
+						@click="
+							settings.resetTour();
+							ui.openOverlay('tour');
+						"
+					>
+						Replay the tour
+					</button>
+				</div>
 			</section>
 		</div>
 

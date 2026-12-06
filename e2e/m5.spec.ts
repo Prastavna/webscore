@@ -91,6 +91,94 @@ test("delete a selected range and bring it back with one undo", async ({
 		.toBe(3);
 });
 
+test("the AI selection dialog names the passage and asks for a key", async ({
+	page,
+}) => {
+	await startWithNotes(page);
+	await page.keyboard.press("Home");
+	await page.keyboard.press("Shift+ArrowRight");
+
+	const rail = page.locator("aside.rail");
+	await rail
+		.getByRole("button", { name: "Edit the selection with AI" })
+		.click();
+	const dialog = page.getByRole("dialog");
+	await expect(
+		dialog.getByRole("heading", { name: "Edit the selection with AI" }),
+	).toBeVisible();
+	await expect(dialog).toContainText("2 events selected");
+	await expect(dialog).toContainText("Add your API key");
+	await expect(dialog).toContainText("input tokens");
+	await expect(
+		dialog.getByRole("button", { name: "Edit the selection" }),
+	).toBeDisabled();
+	// The task list is the selection-scoped set, not the whole composer.
+	await expect(
+		dialog.getByRole("button", { name: "Simplify this rhythm" }),
+	).toBeVisible();
+	await expect(
+		dialog.getByRole("button", { name: "Reharmonize" }),
+	).toBeVisible();
+	await page.keyboard.press("Escape");
+});
+
+test("help is searchable, the tour walks the page and the sample opens", async ({
+	page,
+}) => {
+	page.on("dialog", (dialog) => void dialog.accept());
+	await page.goto("/");
+	await expect(page.locator(SCORE)).toBeVisible();
+	await dismissStartupUi(page);
+
+	// Search the short help, not the full user guide.
+	await page.getByRole("button", { name: "Run a command" }).click();
+	await page
+		.getByRole("combobox", { name: "Search commands" })
+		.fill("Open help");
+	await page
+		.getByRole("option", { name: /Open help/ })
+		.first()
+		.click();
+	const help = page.getByRole("dialog");
+	await expect(help.getByRole("heading", { name: "Help" })).toBeVisible();
+	await help.getByLabel("Search help").fill("clipboard");
+	await help
+		.getByRole("option", { name: "Select, copy and paste a range" })
+		.click();
+	await expect(help).toContainText("Ctrl/Cmd+C copies");
+	await page.keyboard.press("Escape");
+
+	// The tour highlights live targets and settles after Skip.
+	await page.getByRole("button", { name: "Run a command" }).click();
+	await page
+		.getByRole("combobox", { name: "Search commands" })
+		.fill("Take the 60-second tour");
+	await page.getByRole("option", { name: /Take the 60-second tour/ }).click();
+	const tour = page.getByRole("dialog");
+	await expect(
+		tour.getByRole("heading", { name: "The page is the editor" }),
+	).toBeVisible();
+	await tour.getByRole("button", { name: "Next" }).click();
+	await expect(
+		tour.getByRole("heading", { name: "The rail holds the piece" }),
+	).toBeVisible();
+	await tour.getByRole("button", { name: "Skip", exact: true }).click();
+	await expect(tour).toBeHidden();
+	await expect
+		.poll(() => page.evaluate(() => localStorage.getItem("webscore.tourSeen")))
+		.toBe("1");
+
+	// The sample project gives a new person a real band score to explore.
+	await page.getByRole("button", { name: "Run a command" }).click();
+	await page
+		.getByRole("combobox", { name: "Search commands" })
+		.fill("Open the sample project");
+	await page.getByRole("option", { name: /Open the sample project/ }).click();
+	await expect(page.getByLabel("Score title")).toHaveValue(
+		"Beggin'-Style Jam (B minor)",
+	);
+});
+
 test("a long score draws a window and moves the caret without re-engraving", async ({
 	page,
 }) => {
@@ -141,7 +229,10 @@ test("a long score draws a window and moves the caret without re-engraving", asy
 		.getByRole("combobox", { name: "Search commands" })
 		.fill("Import .webscore");
 	const chooserPromise = page.waitForEvent("filechooser");
-	await page.getByRole("option", { name: /Import \.webscore/ }).first().click();
+	await page
+		.getByRole("option", { name: /Import \.webscore/ })
+		.first()
+		.click();
 	const chooser = await chooserPromise;
 	await chooser.setFiles({
 		name: "long-score.webscore",

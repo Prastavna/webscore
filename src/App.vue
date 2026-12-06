@@ -14,10 +14,13 @@ import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 import AiComposeDialog from "./components/editor/AiComposeDialog.vue";
+import AiSelectionDialog from "./components/editor/AiSelectionDialog.vue";
 import AudioImportDialog from "./components/editor/AudioImportDialog.vue";
 import ChartSheet from "./components/editor/ChartSheet.vue";
 import CommandPalette from "./components/editor/CommandPalette.vue";
+import ContextTip from "./components/editor/ContextTip.vue";
 import FirstRunDialog from "./components/editor/FirstRunDialog.vue";
+import HelpDialog from "./components/editor/HelpDialog.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
 import Masthead from "./components/editor/Masthead.vue";
 import RailHandle from "./components/editor/RailHandle.vue";
@@ -28,6 +31,7 @@ import SettingsDialog from "./components/editor/SettingsDialog.vue";
 import SideRail from "./components/editor/SideRail.vue";
 import StatusBar from "./components/editor/StatusBar.vue";
 import TemplateGallery from "./components/editor/TemplateGallery.vue";
+import TourDialog from "./components/editor/TourDialog.vue";
 import WavExportDialog from "./components/editor/WavExportDialog.vue";
 
 const authStore = useAuthStore();
@@ -102,6 +106,7 @@ onBeforeUnmount(() => {
 		</a>
 
 		<Masthead />
+		<ContextTip />
 
 		<RecoveryBanner
 			v-if="scoreStore.pendingRecovery"
@@ -139,8 +144,11 @@ onBeforeUnmount(() => {
 		/>
 		<AudioImportDialog v-if="ui.overlay === 'audio'" @close="closeOverlay()" />
 		<AiComposeDialog v-if="ui.overlay === 'compose'" @close="closeOverlay()" />
+		<AiSelectionDialog v-if="ui.overlay === 'assist'" @close="closeOverlay()" />
 		<WavExportDialog v-if="ui.overlay === 'wav'" @close="closeOverlay()" />
 		<SettingsDialog v-if="ui.overlay === 'settings'" @close="closeOverlay()" />
+		<HelpDialog v-if="ui.overlay === 'help'" @close="closeOverlay()" />
+		<TourDialog v-if="ui.overlay === 'tour'" @close="closeOverlay()" />
 		<FirstRunDialog
 			v-if="settings.needsInstrumentPick && !fatalError"
 			@close="closeOverlay()"

@@ -117,7 +117,8 @@ export function useEditorKeys() {
 			switch (e.key.toLowerCase()) {
 				case "a":
 					e.preventDefault();
-					store.selectAll();
+					if (e.shiftKey) run("assist");
+					else store.selectAll();
 					return;
 				case "c":
 					e.preventDefault();
@@ -196,6 +197,10 @@ export function useEditorKeys() {
 			case "?":
 				e.preventDefault();
 				run("keymap");
+				return;
+			case "F1":
+				e.preventDefault();
+				run("help");
 				return;
 			case "[":
 				e.preventDefault();
