@@ -5,6 +5,7 @@
 // are written in active voice and name what happens, not how it is built.
 import { type ComputedRef, computed } from "vue";
 
+import { measureStartIndices } from "@/core/bars";
 import { EXAMPLES } from "@/core/examples";
 import {
 	DRUMS,
@@ -23,7 +24,7 @@ import { DYNAMICS } from "@/core/sequence";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
-import { useScoreStore } from "@/stores/score";
+import { useScoreStore, type MeasureFlag } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
@@ -35,6 +36,7 @@ export type CommandSection =
 	| "Write"
 	| "Expression"
 	| "Move"
+	| "Bars"
 	| "Parts"
 	| "Score"
 	| "File"
@@ -140,6 +142,29 @@ export function useCommands(): ComputedRef<Command[]> {
 		const length = part.staves[0]?.events.length ?? 0;
 		store.setCursor(next, Math.min(store.cursor.eventIndex, length));
 		ui.announce(`${part.name} selected.`);
+	}
+
+	/** Whether the cursor is already sitting on a downbeat. */
+	function atBarStart(): boolean {
+		return measureStartIndices(
+			store.currentVoiceEvents,
+			store.score.timeSig,
+			store.score.pickup,
+		).includes(store.cursor.eventIndex);
+	}
+
+	/** The first unused rehearsal letter, so a new mark is not a duplicate. */
+	function nextRehearsalLetter(): string {
+		const used = new Set(
+			(store.score.marks ?? [])
+				.map((mark) => mark.rehearsal)
+				.filter((value): value is string => !!value),
+		);
+		for (let i = 0; i < 26; i++) {
+			const letter = String.fromCharCode(65 + i);
+			if (!used.has(letter)) return letter;
+		}
+		return String((store.score.marks ?? []).length + 1);
 	}
 
 	return computed<Command[]>(() => {
@@ -710,6 +735,225 @@ export function useCommands(): ComputedRef<Command[]> {
 					store.cursor.voiceIndex === 0 || store.currentVoiceEvents.length > 0,
 				keywords: "voice layer staff polyphony independent remove delete",
 				run: () => store.removeVoice(),
+			},
+		);
+
+		// ---- Bars ----
+		// Bars are implicit: inserting one writes rests, and a split pushes the
+		// cursor event behind a barline by adding silence before it. The titles
+		// say what happens to the notes rather than promising a movable line.
+		const mark = store.markAtCurrentMeasure();
+		const repeatEnd = mark?.repeatEnd;
+		const nextBusy = store.nextBarHasMusic;
+		const hasNext = store.hasNextBar;
+		const joinHint = !hasNext
+			? "There is no bar after this one"
+			: nextBusy
+				? "The next bar has music; only an empty bar can be joined"
+				: "Removes the empty bar after this one";
+		const repeatEndHint =
+			repeatEnd === undefined
+				? "The section plays twice by default"
+				: repeatEnd >= 4
+					? "The next press removes the repeat end"
+					: `Currently ${repeatEnd} passes; the next press makes it ${repeatEnd + 1}`;
+		const repeatHint = mark?.repeatStart
+			? "Takes the forward repeat barline off this bar"
+			: "Repeats from this bar to the next repeat end";
+		list.push(
+			{
+				id: "bar-insert-before",
+				title: "Insert an empty bar before this one",
+				hint: "A full bar of rests in every part",
+				section: "Bars",
+				keywords: "measure insert add before bar",
+				run: () => store.insertBar("before"),
+			},
+			{
+				id: "bar-insert-after",
+				title: "Insert an empty bar after this one",
+				hint: "A full bar of rests in every part",
+				section: "Bars",
+				keywords: "measure insert add after bar",
+				run: () => store.insertBar("after"),
+			},
+			{
+				id: "bar-delete",
+				title: "Delete this bar",
+				hint: "Removes its notes from every part",
+				section: "Bars",
+				keywords: "measure remove erase delete bar",
+				run: () => store.deleteCurrentBar(),
+			},
+			{
+				id: "bar-split",
+				title: "Split the bar at the cursor",
+				hint: atBarStart()
+					? "The cursor is already at a bar start"
+					: "Fills the space before the cursor with rests",
+				section: "Bars",
+				keywords: "measure rebar split barline",
+				run: () => store.splitBarAtCursor(),
+			},
+			{
+				id: "bar-join",
+				title: "Join the next bar into this one",
+				hint: joinHint,
+				section: "Bars",
+				disabled: !hasNext || nextBusy,
+				keywords: "measure join merge combine bar",
+				run: () => store.joinNextBar(),
+			},
+			{
+				id: "repeat-start",
+				title: mark?.repeatStart
+					? "Remove the repeat start"
+					: "Start a repeat here",
+				hint: repeatHint,
+				section: "Bars",
+				keywords: "repeat forward barline section",
+				run: () => store.toggleMeasureFlag("repeatStart"),
+			},
+			{
+				id: "repeat-end",
+				title:
+					repeatEnd === undefined
+						? "End the repeat at this bar"
+						: repeatEnd >= 4
+							? "Remove the repeat end"
+							: "Cycle the repeat count",
+				hint: repeatEndHint,
+				section: "Bars",
+				keywords: "repeat backward barline passes times",
+				run: () => store.cycleRepeatEnd(),
+			},
+		);
+		for (const [index, ordinal] of ["first", "second"].entries()) {
+			const number = index + 1;
+			const active = mark?.endingStart === number && mark.endingStop === true;
+			list.push({
+				id: `ending-${number}`,
+				title: active
+					? `Remove the ${ordinal} ending`
+					: `Add the ${ordinal} ending here`,
+				hint: active
+					? "Takes the bracket off this bar"
+					: "A one-bar ending; close it with a repeat end",
+				section: "Bars",
+				keywords: "ending repeat volta first second",
+				run: () => store.toggleEnding(number),
+			});
+		}
+		const flagCommands: {
+			flag: MeasureFlag;
+			name: string;
+			keywords: string;
+		}[] = [
+			{ flag: "segno", name: "segno", keywords: "segno jump sign" },
+			{ flag: "coda", name: "coda", keywords: "coda jump sign" },
+			{ flag: "toCoda", name: "To Coda", keywords: "to coda jump" },
+			{ flag: "fine", name: "Fine", keywords: "fine end stop" },
+			{ flag: "dcAlFine", name: "D.C. al Fine", keywords: "da capo dc fine" },
+			{ flag: "dsAlCoda", name: "D.S. al Coda", keywords: "dal segno ds coda" },
+		];
+		for (const command of flagCommands) {
+			const active = mark?.[command.flag] === true;
+			list.push({
+				id: `form-${command.flag}`,
+				title: active
+					? `Remove the ${command.name}`
+					: `Add the ${command.name} at this bar`,
+				hint: active
+					? "It is already marked on this bar"
+					: "A jump sign above the staff",
+				section: "Bars",
+				keywords: `form ${command.keywords}`,
+				run: () => store.toggleMeasureFlag(command.flag),
+			});
+		}
+		list.push(
+			{
+				id: "bar-rehearsal",
+				title: "Add a rehearsal mark here",
+				hint: mark?.rehearsal
+					? `Currently "${mark.rehearsal}"`
+					: "A boxed letter or figure above the bar",
+				section: "Bars",
+				keywords: "rehearsal letter figure box marker",
+				run: () => {
+					const current = mark?.rehearsal ?? nextRehearsalLetter();
+					const answer = prompt("Rehearsal mark:", current);
+					if (answer === null) return;
+					store.setRehearsal(answer);
+					ui.announce(
+						answer.trim()
+							? "Rehearsal mark written."
+							: "Rehearsal mark cleared.",
+					);
+				},
+			},
+			{
+				id: "bar-section",
+				title: "Add a section label here",
+				hint: mark?.section
+					? `Currently "${mark.section}"`
+					: "Names the passage above the bar",
+				section: "Bars",
+				keywords: "section label form text passage",
+				run: () => {
+					const answer = prompt("Section label:", mark?.section ?? "");
+					if (answer === null) return;
+					store.setSection(answer);
+					ui.announce(
+						answer.trim() ? "Section label written." : "Section label cleared.",
+					);
+				},
+			},
+			{
+				id: "bar-text",
+				title: "Add text at this bar",
+				hint: mark?.text
+					? `Currently "${mark.text}"`
+					: "Free text above the staff",
+				section: "Bars",
+				keywords: "text words annotation note bar",
+				run: () => {
+					const answer = prompt("Text at this bar:", mark?.text ?? "");
+					if (answer === null) return;
+					store.setMeasureText(answer);
+					ui.announce(answer.trim() ? "Text written." : "Text cleared.");
+				},
+			},
+			{
+				id: "bar-tempo",
+				title: "Set the tempo at this bar",
+				hint:
+					mark?.tempo !== undefined
+						? `Currently ${mark.tempo} BPM at this bar`
+						: "Blank or 0 clears the change",
+				section: "Bars",
+				keywords: "tempo bpm metronome change speed bar",
+				run: () => {
+					const current = String(mark?.tempo ?? store.score.tempo);
+					const answer = prompt(
+						"Tempo at this bar in BPM (0 or blank clears):",
+						current,
+					);
+					if (answer === null) return;
+					const text = answer.trim();
+					if (!text || Number(text) === 0) {
+						store.setMeasureTempo(null);
+						ui.announce("Bar tempo cleared.");
+						return;
+					}
+					const value = Number(text);
+					if (!Number.isFinite(value)) {
+						ui.announce("Not a tempo; the bar tempo was left as it was.");
+						return;
+					}
+					store.setMeasureTempo(value);
+					ui.announce("Bar tempo written.");
+				},
 			},
 		);
 

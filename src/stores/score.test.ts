@@ -256,3 +256,205 @@ describe("score expression", () => {
 		expect(store.undoLabel).toBe("Remove the dynamic");
 	});
 });
+
+describe("score bars", () => {
+	function quarters(count: number): Score {
+		const value = score("Bars", 120, [part("piano")]);
+		value.parts[0].staves[0].events = Array.from({ length: count }, (_, i) => ({
+			id: `q${i}`,
+			duration: "q" as const,
+			dotted: false,
+			rest: false,
+			notes: [{ midi: 60 + i }],
+		}));
+		return value;
+	}
+
+	it("finds the bar under the cursor", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(8));
+		store.setCursor(0, 0);
+		expect(store.currentMeasure).toBe(0);
+		store.setCursor(0, 4);
+		expect(store.currentMeasure).toBe(1);
+	});
+
+	it("inserts a bar and keeps the cursor on the same note", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(8));
+		store.setCursor(0, 2);
+		const anchor = store.currentEvent?.id;
+
+		store.insertBar("before");
+		expect(store.writtenBarCount).toBe(3);
+		expect(store.currentEvent?.id).toBe(anchor);
+		expect(store.undoLabel).toBe("Insert a bar before");
+
+		store.insertBar("after");
+		expect(store.writtenBarCount).toBe(4);
+		expect(store.currentEvent?.id).toBe(anchor);
+	});
+
+	it("deletes the current bar and clamps the cursor", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(8));
+		store.setCursor(0, 5);
+		store.deleteCurrentBar();
+		expect(store.writtenBarCount).toBe(1);
+		expect(store.undoLabel).toBe("Delete the bar");
+		expect(store.cursor.eventIndex).toBeLessThanOrEqual(
+			store.currentVoiceEvents.length,
+		);
+	});
+
+	it("sets and clears a pickup in beats", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(4));
+		store.setPickupBeats(1);
+		expect(store.score.pickup).toBe(480);
+		expect(store.undoLabel).toBe("Set the pickup");
+
+		store.setPickupBeats(0);
+		expect(store.score.pickup).toBeUndefined();
+		expect(store.undoLabel).toBe("Remove the pickup");
+	});
+
+	it("splits at the cursor and leaves the cursor on the note that moved", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(4));
+		store.setCursor(0, 2);
+		const anchor = store.currentEvent?.id;
+
+		store.splitBarAtCursor();
+		expect(store.writtenBarCount).toBe(2);
+		expect(store.undoLabel).toBe("Split the bar");
+		expect(store.currentEvent?.id).toBe(anchor);
+
+		store.setCursor(0, 0);
+		const depth = store.undoStack.length;
+		store.splitBarAtCursor();
+		expect(store.undoStack).toHaveLength(depth);
+	});
+
+	it("joins only an empty next bar", () => {
+		const store = useScoreStore();
+		const empty = quarters(4);
+		empty.parts[0].staves[0].events.push({
+			id: "whole-rest",
+			duration: "w",
+			dotted: false,
+			rest: true,
+			notes: [],
+		});
+		store.loadScore(empty);
+		store.setCursor(0, 0);
+		store.joinNextBar();
+		expect(store.writtenBarCount).toBe(1);
+		expect(store.undoLabel).toBe("Join the next bar");
+
+		const busy = quarters(5);
+		store.loadScore(busy);
+		store.setCursor(0, 0);
+		const depth = store.undoStack.length;
+		store.joinNextBar();
+		expect(store.writtenBarCount).toBe(2);
+		expect(store.undoStack).toHaveLength(depth);
+	});
+});
+
+describe("score form marks", () => {
+	function quarters(count: number): Score {
+		const value = score("Marks", 120, [part("piano")]);
+		value.parts[0].staves[0].events = Array.from({ length: count }, (_, i) => ({
+			id: `m${i}`,
+			duration: "q" as const,
+			dotted: false,
+			rest: false,
+			notes: [{ midi: 60 + i }],
+		}));
+		return value;
+	}
+
+	it("toggles a jump flag and drops the empty mark", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(4));
+		store.setCursor(0, 0);
+
+		store.toggleMeasureFlag("segno");
+		expect(store.markAtCurrentMeasure()?.segno).toBe(true);
+		expect(store.undoLabel).toBe("Add the segno");
+
+		store.toggleMeasureFlag("segno");
+		expect(store.markAtCurrentMeasure()).toBeUndefined();
+		expect(store.score.marks).toBeUndefined();
+		expect(store.undoLabel).toBe("Remove the segno");
+	});
+
+	it("cycles the repeat end through two, three, four and off", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(4));
+		store.setCursor(0, 0);
+
+		store.cycleRepeatEnd();
+		expect(store.markAtCurrentMeasure()?.repeatEnd).toBe(2);
+		store.cycleRepeatEnd();
+		expect(store.markAtCurrentMeasure()?.repeatEnd).toBe(3);
+		store.cycleRepeatEnd();
+		expect(store.markAtCurrentMeasure()?.repeatEnd).toBe(4);
+		store.cycleRepeatEnd();
+		expect(store.markAtCurrentMeasure()).toBeUndefined();
+	});
+
+	it("toggles the first and second ending on one bar", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(4));
+		store.setCursor(0, 0);
+
+		store.toggleEnding(1);
+		expect(store.markAtCurrentMeasure()?.endingStart).toBe(1);
+		expect(store.markAtCurrentMeasure()?.endingStop).toBe(true);
+
+		store.toggleEnding(2);
+		expect(store.markAtCurrentMeasure()?.endingStart).toBe(2);
+
+		store.toggleEnding(2);
+		expect(store.markAtCurrentMeasure()).toBeUndefined();
+	});
+
+	it("writes rehearsal, section, text and bar tempo and clears them", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(4));
+		store.setCursor(0, 0);
+
+		store.setRehearsal("A");
+		store.setSection("Verse");
+		store.setMeasureText("softly");
+		store.setMeasureTempo(90);
+		expect(store.markAtCurrentMeasure()).toMatchObject({
+			measure: 0,
+			rehearsal: "A",
+			section: "Verse",
+			text: "softly",
+			tempo: 90,
+		});
+
+		store.setMeasureTempo(null);
+		expect(store.markAtCurrentMeasure()?.tempo).toBeUndefined();
+		expect(store.markAtCurrentMeasure()?.section).toBe("Verse");
+
+		store.setRehearsal("");
+		store.setSection("");
+		store.setMeasureText("");
+		expect(store.markAtCurrentMeasure()).toBeUndefined();
+	});
+
+	it("keeps marks in measure order", () => {
+		const store = useScoreStore();
+		store.loadScore(quarters(8));
+		store.setCursor(0, 4);
+		store.setSection("B");
+		store.setCursor(0, 0);
+		store.setSection("A");
+		expect(store.score.marks?.map((mark) => mark.measure)).toEqual([0, 1]);
+	});
+});

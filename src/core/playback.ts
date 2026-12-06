@@ -10,15 +10,11 @@
 // (worse) schedules the opening in the past, which garbles it. The window keeps
 // the pre-roll small and constant no matter how long the score is.
 
+import { performanceTotalTicks } from "./form";
 import { type PlaybackKind, gmChannels } from "./instruments";
 import { type Voice, programFor, voiceFor } from "./kits";
-import {
-	PPQ,
-	type Score,
-	staffVoices,
-	totalTicks as scoreTicks,
-} from "./model";
-import { timedNotesForStaff } from "./sequence";
+import { PPQ, type Score } from "./model";
+import { performanceNotesForPart } from "./performance";
 import { soundbank } from "./soundbank";
 
 /** How long to wait for a blocked AudioContext before giving up on it. */
@@ -559,7 +555,10 @@ export class Player {
 		const channels = gmChannels(score.parts.map((p) => p.instrumentId));
 		const channelVoices: { channel: number; program: number }[] = [];
 		const kitIds: string[] = [];
-		let totalTicks = 0;
+		// The performance reading is the one source of truth: repeats, endings,
+		// jumps, ties, dynamics and voices all arrive already merged. A bar that
+		// is played twice contributes its notes twice.
+		const totalTicks = performanceTotalTicks(score);
 		score.parts.forEach((part, index) => {
 			const voice = voiceFor(part.instrumentId, part.kitId);
 			const channel = channels[index];
@@ -569,23 +568,15 @@ export class Player {
 				channel,
 				program: programFor(part.instrumentId, part.kitId) - 1,
 			});
-			for (const staff of part.staves) {
-				// The same reading the MIDI writer uses: ties merged, written
-				// dynamics and articulations applied, graces and rolls heard.
-				for (const note of timedNotesForStaff(staff)) {
-					pending.push({
-						voice,
-						midi: note.midi,
-						startTick: note.startTick,
-						durTicks: note.durTicks,
-						velocity: note.velocity,
-						channel,
-					});
-				}
-				totalTicks = Math.max(
-					totalTicks,
-					...staffVoices(staff).map((voice) => scoreTicks(voice)),
-				);
+			for (const note of performanceNotesForPart(part, score)) {
+				pending.push({
+					voice,
+					midi: note.midi,
+					startTick: note.startTick,
+					durTicks: note.durTicks,
+					velocity: note.velocity,
+					channel,
+				});
 			}
 		});
 		pending.sort((a, b) => a.startTick - b.startTick);
@@ -661,7 +652,7 @@ export class Player {
 
 		const { pending, totalTicks, channelVoices, kitIds } =
 			Player.flatten(score);
-		if (totalTicks === 0 && !options.audio) {
+		if (pending.length === 0 && !options.audio) {
 			onEnd();
 			return "empty";
 		}

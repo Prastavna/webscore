@@ -21,6 +21,7 @@
 
 import { type Grid, decompose, eventsFromPerformance } from "./arrange";
 import type { DrumHit } from "./drums";
+import { performanceMeasures, performanceTotalTicks } from "./form";
 import {
 	GM_DRUM_CHANNEL,
 	INSTRUMENTS,
@@ -39,10 +40,9 @@ import {
 	type TimeSignature,
 	measureTicks,
 	newId,
-	staffVoices,
 	totalTicks,
 } from "./model";
-import { timedNotesForStaff } from "./sequence";
+import { performanceNotesForPart } from "./performance";
 import type { RawNote } from "./transcribe";
 
 /** Enough for any real score, and a guard against a malformed file. */
@@ -99,18 +99,24 @@ function textMeta(type: number, text: string): number[] {
 
 const END_OF_TRACK = [0x00, 0xff, 0x2f, 0x00];
 
-/** Tempo, metre and key, on their own track the way format 1 expects. */
-function conductorTrack(score: Score): number[] {
-	const usPerQuarter = Math.round(60_000_000 / score.tempo);
-	const body: number[] = [
-		...textMeta(0x03, score.title || "Untitled Score"),
-		0x00,
+function tempoBytes(usPerQuarter: number): number[] {
+	return [
 		0xff,
 		0x51,
 		0x03,
 		(usPerQuarter >> 16) & 0xff,
 		(usPerQuarter >> 8) & 0xff,
 		usPerQuarter & 0xff,
+	];
+}
+
+/** Tempo, metre and key on their own track, the way format 1 expects. */
+function conductorTrack(score: Score): number[] {
+	const usPerQuarter = Math.round(60_000_000 / score.tempo);
+	const body: number[] = [
+		...textMeta(0x03, score.title || "Untitled Score"),
+		0x00,
+		...tempoBytes(usPerQuarter),
 		0x00,
 		0xff,
 		0x58,
@@ -126,8 +132,26 @@ function conductorTrack(score: Score): number[] {
 		0x02,
 		score.keyFifths & 0xff,
 		0x00, // major
-		...END_OF_TRACK,
 	];
+
+	// A tempo mark is written at every performance occurrence, so a DAW hears
+	// the same repeats the score does. The first bar's mark is the score tempo,
+	// already written above; skipping it avoids two tempos on tick zero.
+	const markTempo = new Map<number, number>();
+	for (const mark of score.marks ?? []) {
+		if (mark.tempo !== undefined) markTempo.set(mark.measure, mark.tempo);
+	}
+	let last = 0;
+	for (const span of performanceMeasures(score)) {
+		const tempo = markTempo.get(span.measure);
+		if (tempo === undefined || span.startTick === 0) continue;
+		body.push(
+			...varLen(span.startTick - last),
+			...tempoBytes(Math.round(60_000_000 / tempo)),
+		);
+		last = span.startTick;
+	}
+	body.push(...END_OF_TRACK);
 	return chunk("MTrk", body);
 }
 
@@ -136,32 +160,18 @@ interface RawEvent {
 	bytes: number[];
 }
 
-function partTrack(part: Part, channel: number): number[] {
+function partTrack(part: Part, channel: number, score: Score): number[] {
 	const events: RawEvent[] = [];
-	// Staves are simultaneous, so their notes are merged by absolute tick rather
-	// than played one staff after another. The sequence reading is shared with
-	// playback, so ties, dynamics and articulations come out the same way here.
-	const timed: {
-		tick: number;
-		midi: number;
-		durTicks: number;
-		velocity: number;
-	}[] = [];
-	let endTick = 0;
-	for (const staff of part.staves) {
-		for (const note of timedNotesForStaff(staff)) {
-			timed.push({
-				tick: note.startTick,
-				midi: note.midi,
-				durTicks: note.durTicks,
-				velocity: note.velocity,
-			});
-		}
-		endTick = Math.max(
-			endTick,
-			...staffVoices(staff).map((voice) => totalTicks(voice)),
-		);
-	}
+	// Staves are simultaneous, so the performance reading already merges them
+	// by absolute tick. It also carries repeats, ties, dynamics and voices, so
+	// what is exported here is what the app plays.
+	const timed = performanceNotesForPart(part, score).map((note) => ({
+		tick: note.startTick,
+		midi: note.midi,
+		durTicks: note.durTicks,
+		velocity: note.velocity,
+	}));
+	const endTick = performanceTotalTicks(score);
 	timed.sort((a, b) => a.tick - b.tick);
 	for (const note of timed) {
 		events.push({
@@ -217,7 +227,7 @@ export function exportMidi(score: Score): Uint8Array<ArrayBuffer> {
 
 	const channels = gmChannels(score.parts.map((p) => p.instrumentId));
 	score.parts.forEach((part, index) => {
-		bytes.push(...partTrack(part, channels[index]));
+		bytes.push(...partTrack(part, channels[index], score));
 	});
 	return new Uint8Array(bytes);
 }

@@ -203,8 +203,8 @@ function dropMarkAt(score: Score, at: number): void {
 	score.marks = score.marks.filter((mark) => mark.measure !== at);
 }
 
-/** Keep the mark list in measure order and drop duplicate keys. */
-function tidyMarks(score: Score): void {
+/** Keep the mark list in measure order and merge duplicate bars. */
+export function tidyMarks(score: Score): void {
 	if (!score.marks) return;
 	const byMeasure = new Map<number, MeasureMark>();
 	for (const mark of score.marks) {

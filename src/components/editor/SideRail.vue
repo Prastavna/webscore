@@ -38,6 +38,7 @@ import {
 } from "@/core/instruments";
 import { getKit, kitsFor, voiceFor } from "@/core/kits";
 import {
+	PPQ,
 	staffVoices,
 	type Articulation,
 	type DrumKey,
@@ -60,7 +61,7 @@ import {
 	type GridSetting,
 	useMidiStore,
 } from "@/stores/midi";
-import { useScoreStore } from "@/stores/score";
+import { useScoreStore, type MeasureFlag } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
@@ -595,6 +596,117 @@ function onTimeSigChange(e: Event) {
 	);
 	if (ts) store.setTimeSig(ts.beats, ts.beatValue);
 }
+
+// ----- form -----
+// The rail writes marks on the bar under the cursor. Everything here is a
+// fact about the written page, so it is score-wide and appears once per bar.
+
+const currentBar = computed(() => store.currentMeasure);
+const currentMark = computed(() => store.markAtCurrentMeasure());
+
+/** A pickup is bar 0; without one the first written bar is 1. */
+const currentBarLabel = computed(() =>
+	store.score.pickup ? String(currentBar.value) : String(currentBar.value + 1),
+);
+
+/** The marks on this bar, in the order a reader would name them. */
+const barMarks = computed(() => {
+	const mark = currentMark.value;
+	if (!mark) return [];
+	const labels: string[] = [];
+	if (mark.repeatStart) labels.push("Repeat start");
+	if (mark.repeatEnd !== undefined)
+		labels.push(`Repeat end ×${mark.repeatEnd}`);
+	if (mark.endingStart !== undefined) labels.push(`Ending ${mark.endingStart}`);
+	if (mark.segno) labels.push("Segno");
+	if (mark.coda) labels.push("Coda");
+	if (mark.toCoda) labels.push("To Coda");
+	if (mark.fine) labels.push("Fine");
+	if (mark.dcAlFine) labels.push("D.C. al Fine");
+	if (mark.dsAlCoda) labels.push("D.S. al Coda");
+	if (mark.rehearsal) labels.push(`[${mark.rehearsal}]`);
+	if (mark.section) labels.push(mark.section);
+	if (mark.text) labels.push(mark.text);
+	if (mark.tempo !== undefined) labels.push(`♩=${mark.tempo}`);
+	return labels;
+});
+
+const pickupBeats = computed(() => {
+	const ticks = store.score.pickup;
+	if (!ticks) return 0;
+	const perBeat = (PPQ * 4) / store.score.timeSig.beatValue;
+	return Math.round((ticks / perBeat) * 100) / 100;
+});
+
+const repeatEndHint = computed(() => {
+	const repeat = currentMark.value?.repeatEnd;
+	if (repeat === undefined) return "Set a repeat end here; twice by default";
+	if (repeat >= 4) return "The next press removes the repeat end";
+	return `Currently ${repeat} passes; the next press makes it ${repeat + 1}`;
+});
+
+const repeatEndValue = computed(() => currentMark.value?.repeatEnd);
+
+function endingActive(number: number): boolean {
+	return (
+		currentMark.value?.endingStart === number &&
+		currentMark.value?.endingStop === true
+	);
+}
+
+const canJoin = computed(() => store.hasNextBar && !store.nextBarHasMusic);
+const joinHint = computed(() => {
+	if (!store.hasNextBar) return "There is no bar after this one";
+	if (store.nextBarHasMusic)
+		return "The next bar has notes; only an empty bar can be joined";
+	return "Removes the empty bar after this one";
+});
+
+const FORM_FLAGS: { flag: MeasureFlag; label: string; title: string }[] = [
+	{ flag: "segno", label: "Segno", title: "Toggle a segno at this bar" },
+	{ flag: "coda", label: "Coda", title: "Toggle a coda at this bar" },
+	{
+		flag: "toCoda",
+		label: "To Coda",
+		title: "Toggle a To Coda jump at this bar",
+	},
+	{ flag: "fine", label: "Fine", title: "Toggle a Fine at this bar" },
+	{ flag: "dcAlFine", label: "D.C.", title: "Toggle D.C. al Fine at this bar" },
+	{ flag: "dsAlCoda", label: "D.S.", title: "Toggle D.S. al Coda at this bar" },
+];
+
+function commitPickup(e: Event) {
+	const input = e.target as HTMLInputElement;
+	const value = Number(input.value);
+	store.setPickupBeats(Number.isFinite(value) ? value : 0);
+	input.value = String(pickupBeats.value);
+}
+
+function commitRehearsal(e: Event) {
+	const input = e.target as HTMLInputElement;
+	store.setRehearsal(input.value);
+	input.value = currentMark.value?.rehearsal ?? "";
+}
+
+function commitSection(e: Event) {
+	const input = e.target as HTMLInputElement;
+	store.setSection(input.value);
+	input.value = currentMark.value?.section ?? "";
+}
+
+function commitMeasureText(e: Event) {
+	const input = e.target as HTMLInputElement;
+	store.setMeasureText(input.value);
+	input.value = currentMark.value?.text ?? "";
+}
+
+function commitMeasureTempo(e: Event) {
+	const input = e.target as HTMLInputElement;
+	const text = input.value.trim();
+	store.setMeasureTempo(text ? Number(text) : null);
+	const tempo = currentMark.value?.tempo;
+	input.value = tempo !== undefined ? String(tempo) : "";
+}
 </script>
 
 <template>
@@ -1046,6 +1158,180 @@ function onTimeSigChange(e: Event) {
 					</select>
 				</label>
 			</div>
+		</section>
+
+		<!-- Form: repeats, endings, jumps and text on the bar under the cursor.
+		     These are facts about the written page, so they sit by the bar
+		     number rather than by the note being edited. -->
+		<section class="min-w-[15rem] lg:min-w-0">
+			<div class="mb-1.5 flex items-baseline justify-between gap-2">
+				<h2 class="stamp">Form</h2>
+				<span class="numeral text-[10px] text-ink-3">
+					Bar {{ currentBarLabel }}
+				</span>
+			</div>
+
+			<div class="flex flex-wrap gap-1" aria-live="polite">
+				<span
+					v-for="label in barMarks"
+					:key="label"
+					class="chip cursor-default"
+				>
+					{{ label }}
+				</span>
+				<span v-if="barMarks.length === 0" class="text-[10.5px] text-ink-3">
+					No marks at this bar.
+				</span>
+			</div>
+
+			<div class="mt-1.5 grid grid-cols-2 gap-1">
+				<button
+					class="btn text-[11px]"
+					title="Insert an empty bar before this one"
+					@click="store.insertBar('before')"
+				>
+					Insert before
+				</button>
+				<button
+					class="btn text-[11px]"
+					title="Insert an empty bar after this one"
+					@click="store.insertBar('after')"
+				>
+					Insert after
+				</button>
+				<button
+					class="btn text-[11px]"
+					title="Delete this bar from every part"
+					@click="store.deleteCurrentBar()"
+				>
+					Delete
+				</button>
+				<button
+					class="btn text-[11px]"
+					title="Fill the space before the cursor with rests, starting a new bar here"
+					@click="store.splitBarAtCursor()"
+				>
+					Split
+				</button>
+				<button
+					class="btn col-span-2 text-[11px]"
+					:disabled="!canJoin"
+					:title="joinHint"
+					@click="store.joinNextBar()"
+				>
+					Join next
+				</button>
+			</div>
+
+			<label class="mt-1.5 flex items-center gap-1.5">
+				<span class="field-label">Pickup</span>
+				<input
+					type="number"
+					min="0"
+					step="0.5"
+					:value="pickupBeats"
+					class="field numeral w-14 text-[11px]"
+					aria-label="Pickup beats"
+					title="Beats in the anacrusis; 0 clears it"
+					@change="commitPickup"
+					@keydown.enter.prevent="commitPickup"
+				/>
+				<span class="text-[10px] text-ink-3">beats (0 = none)</span>
+			</label>
+
+			<div
+				role="group"
+				aria-label="Repeat and ending marks"
+				class="mt-1.5 flex flex-wrap gap-1"
+			>
+				<button
+					class="chip"
+					:aria-pressed="!!currentMark?.repeatStart"
+					title="Toggle a repeat start at this bar"
+					@click="store.toggleMeasureFlag('repeatStart')"
+				>
+					Repeat start
+				</button>
+				<button
+					class="chip"
+					:aria-pressed="repeatEndValue !== undefined"
+					:title="repeatEndHint"
+					@click="store.cycleRepeatEnd()"
+				>
+					Repeat end{{
+						repeatEndValue !== undefined ? ` ×${repeatEndValue}` : ""
+					}}
+				</button>
+				<button
+					v-for="n in [1, 2]"
+					:key="n"
+					class="chip"
+					:aria-pressed="endingActive(n)"
+					:title="`Toggle the ${n === 1 ? 'first' : 'second'} ending at this bar`"
+					@click="store.toggleEnding(n)"
+				>
+					Ending {{ n }}
+				</button>
+			</div>
+
+			<div
+				role="group"
+				aria-label="Jump marks"
+				class="mt-1 flex flex-wrap gap-1"
+			>
+				<button
+					v-for="flag in FORM_FLAGS"
+					:key="flag.flag"
+					class="chip"
+					:aria-pressed="!!currentMark?.[flag.flag]"
+					:title="flag.title"
+					@click="store.toggleMeasureFlag(flag.flag)"
+				>
+					{{ flag.label }}
+				</button>
+			</div>
+
+			<div class="mt-1.5 grid grid-cols-2 gap-1">
+				<input
+					class="field min-w-0 text-[11px]"
+					placeholder="Rehearsal"
+					aria-label="Rehearsal mark at this bar"
+					:value="currentMark?.rehearsal ?? ''"
+					@change="commitRehearsal"
+					@keydown.enter.prevent="commitRehearsal"
+				/>
+				<input
+					class="field min-w-0 text-[11px]"
+					placeholder="Section"
+					aria-label="Section label at this bar"
+					:value="currentMark?.section ?? ''"
+					@change="commitSection"
+					@keydown.enter.prevent="commitSection"
+				/>
+			</div>
+			<input
+				class="field mt-1 w-full text-[11px]"
+				placeholder="Text at this bar"
+				aria-label="Text at this bar"
+				:value="currentMark?.text ?? ''"
+				@change="commitMeasureText"
+				@keydown.enter.prevent="commitMeasureText"
+			/>
+			<label class="mt-1 flex items-center gap-1.5">
+				<span class="field-label">Tempo</span>
+				<input
+					type="number"
+					min="0"
+					max="400"
+					class="field numeral w-16 text-[11px]"
+					placeholder="—"
+					aria-label="Tempo at this bar"
+					:value="currentMark?.tempo ?? ''"
+					@change="commitMeasureTempo"
+					@keydown.enter.prevent="commitMeasureTempo"
+				/>
+				<span class="text-[10px] text-ink-3">BPM at this bar</span>
+			</label>
 		</section>
 
 		<!-- What the next keystroke writes -->

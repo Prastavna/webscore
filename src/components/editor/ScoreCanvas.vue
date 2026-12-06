@@ -2,6 +2,7 @@
 import {
 	Accidental,
 	Articulation,
+	Barline,
 	Beam,
 	Curve,
 	Dot,
@@ -41,14 +42,15 @@ import {
 } from "vue";
 
 import { MOD } from "@/composables/useCommands";
+import { barCount } from "@/core/bars";
+import { performanceMeasures } from "@/core/form";
 import { getDrum, getInstrument, tuningFor } from "@/core/instruments";
 import {
 	PPQ,
+	type MeasureMark,
 	type Score,
 	type ScoreEvent,
-	eventStartTicks,
 	eventTicks,
-	measureTicks,
 	partEvents,
 	sliceMeasures,
 	staffVoices,
@@ -77,6 +79,10 @@ const SYSTEM_GAP = 24;
 /** Breathing room between one part and the next inside a system. */
 const PART_GAP = 18;
 const LYRIC_LINE_H = 14;
+/** Space reserved above each system for endings, jumps and text. */
+const ANNOTATION_H = 84;
+/** One stacked line of above-staff text. */
+const ANNOTATION_ROW = 14;
 
 interface EventBox {
 	partIndex: number;
@@ -105,6 +111,20 @@ interface TickSpan {
 	x1: number;
 	y0: number;
 	y1: number;
+}
+/** Where one written measure sits on the page, for the performance playhead. */
+interface MeasureGeometry {
+	x0: number;
+	x1: number;
+	refX: number;
+	y0: number;
+	y1: number;
+}
+/** An ending bracket as the form sees it: first and last written bar. */
+interface EndingRange {
+	start: number;
+	stop: number;
+	number: number;
 }
 /** An event together with its index in its own voice's flat event list. */
 interface IndexedEvent {
@@ -466,6 +486,126 @@ function drawSlurs(ctx: RenderContext, score: Score) {
 	});
 }
 
+/**
+ * Group ending starts with the bar their bracket closes on.
+ *
+ * A one-bar ending carries both flags; a longer one starts on one bar and is
+ * stopped by the next mark that says so. This is the same shape `core/form.ts`
+ * uses, repeated here because the renderer needs bar positions, not a count.
+ */
+function endingRanges(marks: MeasureMark[]): EndingRange[] {
+	const sorted = [...marks].sort((a, b) => a.measure - b.measure);
+	const ranges: EndingRange[] = [];
+	for (let i = 0; i < sorted.length; i++) {
+		const mark = sorted[i];
+		if (mark.endingStart === undefined) continue;
+		const stop = mark.endingStop
+			? mark.measure
+			: (sorted.slice(i + 1).find((candidate) => candidate.endingStop)
+					?.measure ?? mark.measure);
+		ranges.push({ start: mark.measure, stop, number: mark.endingStart });
+	}
+	return ranges;
+}
+
+/** The jump instructions written on one bar, as readable text. */
+function jumpLabels(mark: MeasureMark): string[] {
+	const labels: string[] = [];
+	if (mark.segno) labels.push("Segno");
+	if (mark.coda) labels.push("Coda");
+	if (mark.toCoda) labels.push("To Coda");
+	if (mark.fine) labels.push("Fine");
+	if (mark.dcAlFine) labels.push("D.C. al Fine");
+	if (mark.dsAlCoda) labels.push("D.S. al Coda");
+	return labels;
+}
+
+/**
+ * Draw endings, jumps, rehearsal marks and text above one system.
+ *
+ * The generic notation font cannot be trusted to carry the Segno and Coda
+ * glyphs, so those are named in words: a clear label is better than an empty
+ * box. Each kind of mark owns a row, which keeps a bar that happens to have a
+ * repeat, a rehearsal letter and a tempo from stacking them on top of each
+ * other.
+ */
+function drawSystemAnnotations(
+	ctx: RenderContext,
+	marks: Map<number, MeasureMark>,
+	endings: EndingRange[],
+	firstMeasure: number,
+	lastMeasure: number,
+	measureW: number,
+	staffTop: number,
+) {
+	const xOf = (measure: number) =>
+		MARGIN_X + (measure - firstMeasure) * measureW;
+	const topY = staffTop - 6;
+	ctx.save();
+	ctx.setFillStyle(INK);
+	ctx.setStrokeStyle(INK);
+
+	// Ending brackets, with a number only where the bracket truly begins.
+	ctx.setFont("IBM Plex Sans, system-ui", 10, "normal");
+	for (const ending of endings) {
+		const segmentStart = Math.max(ending.start, firstMeasure);
+		const segmentEnd = Math.min(ending.stop, lastMeasure - 1);
+		if (segmentStart > segmentEnd) continue;
+		const x0 = xOf(segmentStart) + 3;
+		const x1 = xOf(segmentEnd) + measureW - 3;
+		ctx.beginPath();
+		ctx.moveTo(x0, topY);
+		ctx.lineTo(x1, topY);
+		ctx.moveTo(x0, topY);
+		ctx.lineTo(x0, topY + 6);
+		ctx.moveTo(x1, topY);
+		ctx.lineTo(x1, topY + 6);
+		ctx.stroke();
+		if (segmentStart === ending.start) {
+			ctx.setFont("IBM Plex Sans, system-ui", 10, "bold");
+			ctx.fillText(String(ending.number), x0 + 4, topY - 3);
+		}
+	}
+
+	for (let m = Math.max(0, firstMeasure); m < lastMeasure; m++) {
+		const mark = marks.get(m);
+		if (!mark) continue;
+		const x = xOf(m) + 6;
+
+		const jumps = jumpLabels(mark);
+		if (jumps.length > 0) {
+			ctx.setFont("IBM Plex Sans, system-ui", 10, "normal");
+			ctx.fillText(jumps.join("  ·  "), x, topY - ANNOTATION_ROW);
+		}
+
+		if (mark.rehearsal) {
+			ctx.setFont("IBM Plex Sans, system-ui", 11, "bold");
+			const y = topY - ANNOTATION_ROW * 2;
+			const width = ctx.measureText(mark.rehearsal).width;
+			ctx.beginPath();
+			ctx.rect(x - 3, y - 12, width + 6, 16);
+			ctx.stroke();
+			ctx.fillText(mark.rehearsal, x, y);
+		}
+
+		if (mark.section) {
+			ctx.setFont("IBM Plex Sans, system-ui", 10, "normal", "italic");
+			ctx.fillText(mark.section, x, topY - ANNOTATION_ROW * 3);
+		}
+
+		if (mark.text) {
+			ctx.setFont("IBM Plex Sans, system-ui", 10, "normal");
+			ctx.fillText(mark.text, x, topY - ANNOTATION_ROW * 4);
+		}
+
+		if (mark.tempo !== undefined) {
+			ctx.setFont("IBM Plex Sans, system-ui", 10, "normal");
+			ctx.fillText(`♩=${mark.tempo}`, x, topY - ANNOTATION_ROW * 5);
+		}
+	}
+	ctx.restore();
+}
+
 function render() {
 	const el = container.value;
 	if (!el) return;
@@ -488,24 +628,17 @@ function render() {
 		part.staves.map((staff) =>
 			staffVoices(staff).map((events) => {
 				let idx = 0;
-				return sliceMeasures(events, score.timeSig).map((measure) =>
-					measure.map((event) => ({ event, index: idx++ })),
+				return sliceMeasures(events, score.timeSig, score.pickup).map(
+					(measure) => measure.map((event) => ({ event, index: idx++ })),
 				);
 			}),
 		),
 	);
 
-	// The whole score is as long as its longest voice; every other voice is
-	// padded so systems align. One extra empty measure is room to append into.
-	let measureCount = 1;
-	for (const staves of partMeasures) {
-		for (const staffVoicesMeasures of staves) {
-			for (const voiceMeasures of staffVoicesMeasures) {
-				measureCount = Math.max(measureCount, voiceMeasures.length);
-			}
-		}
-	}
-	measureCount += 1;
+	// The score is as long as its longest voice; every other voice is padded so
+	// systems align. One extra empty measure is room to append into, and the
+	// written count comes from the bar engine so a pickup does not add a bar.
+	const measureCount = barCount(score) + 1;
 	for (const staves of partMeasures) {
 		for (const staffVoicesMeasures of staves) {
 			for (const voiceMeasures of staffVoicesMeasures) {
@@ -527,7 +660,8 @@ function render() {
 	const systemHeight =
 		partHeights.reduce((total, height) => total + height, 0) +
 		PART_GAP * Math.max(0, score.parts.length - 1) +
-		SYSTEM_GAP;
+		SYSTEM_GAP +
+		ANNOTATION_H;
 	const systemCount = Math.ceil(measureCount / measuresPerSystem);
 	const totalHeight = systemCount * systemHeight + 40;
 
@@ -535,34 +669,30 @@ function render() {
 	renderer.resize(width, totalHeight);
 	const ctx = renderer.getContext();
 
-	const mTicks = measureTicks(score.timeSig);
+	const marks = new Map<number, MeasureMark>();
+	for (const mark of score.marks ?? []) marks.set(mark.measure, mark);
+	const endings = endingRanges(score.marks ?? []);
+	const measureGeometry = new Map<number, MeasureGeometry>();
 
-	// Playback follows one timeline, so pick the voice with the most events as
-	// the reference for mapping a tick to an x position. In the common case
-	// every voice starts at the same downbeat, so this is the whole score.
-	let refPartIndex = 0;
-	let refStaffIndex = 0;
-	let refVoiceIndex = 0;
-	let refEventCount = -1;
-	score.parts.forEach((part, partIndex) => {
-		part.staves.forEach((staff, staffIndex) => {
-			staffVoices(staff).forEach((voice, voiceIndex) => {
-				if (voice.length > refEventCount) {
-					refEventCount = voice.length;
-					refPartIndex = partIndex;
-					refStaffIndex = staffIndex;
-					refVoiceIndex = voiceIndex;
-				}
+	const refPartIndex = (() => {
+		let bestPart = 0;
+		let bestStaff = 0;
+		let bestVoice = 0;
+		let bestCount = -1;
+		score.parts.forEach((part, partIndex) => {
+			part.staves.forEach((staff, staffIndex) => {
+				staffVoices(staff).forEach((voice, voiceIndex) => {
+					if (voice.length > bestCount) {
+						bestCount = voice.length;
+						bestPart = partIndex;
+						bestStaff = staffIndex;
+						bestVoice = voiceIndex;
+					}
+				});
 			});
 		});
-	});
-	const refEvents =
-		partMeasures[refPartIndex]?.[refStaffIndex]?.[refVoiceIndex]
-			?.flat()
-			.map(({ event }) => event) ?? [];
-	const refStarts = eventStartTicks(refEvents);
-	const refSlices =
-		partMeasures[refPartIndex]?.[refStaffIndex]?.[refVoiceIndex] ?? [];
+		return { part: bestPart, staff: bestStaff, voice: bestVoice };
+	})();
 
 	for (let sys = 0; sys < systemCount; sys++) {
 		const firstMeasure = sys * measuresPerSystem;
@@ -576,7 +706,7 @@ function render() {
 		// First note x in each measure of the reference staff, for the playhead.
 		const refXs = new Map<number, number>();
 
-		let partY = sysY;
+		let partY = sysY + ANNOTATION_H;
 		score.parts.forEach((part, partIndex) => {
 			const instr = getInstrument(part.instrumentId);
 			const hasTab = !!instr.strings;
@@ -595,7 +725,12 @@ function render() {
 				ctx.setFillStyle(
 					partIndex === store.cursor.partIndex ? RUBRIC : INK_MUTED,
 				);
-				ctx.fillText(part.name, MARGIN_X, partTop + 14);
+				// Leave room for the first system's bar number at the margin.
+				ctx.fillText(
+					part.name,
+					MARGIN_X + (partIndex === 0 ? 30 : 0),
+					partTop + 14,
+				);
 				ctx.restore();
 			}
 
@@ -612,6 +747,15 @@ function render() {
 				for (let m = firstMeasure; m < lastMeasure; m++) {
 					const x = MARGIN_X + (m - firstMeasure) * measureW;
 					const stave = new Stave(x, staffTop + 20, measureW);
+					const mark = marks.get(m);
+					stave.setBegBarType(
+						mark?.repeatStart ? Barline.type.REPEAT_BEGIN : Barline.type.SINGLE,
+					);
+					stave.setEndBarType(
+						mark?.repeatEnd !== undefined
+							? Barline.type.REPEAT_END
+							: Barline.type.SINGLE,
+					);
 					if (m === firstMeasure) {
 						stave.addClef(clef);
 						if (!isDrums) {
@@ -632,6 +776,16 @@ function render() {
 						tabStave = new TabStave(x, staffTop + NOTATION_H, measureW, {
 							numLines: tabLines,
 						});
+						tabStave.setBegBarType(
+							mark?.repeatStart
+								? Barline.type.REPEAT_BEGIN
+								: Barline.type.SINGLE,
+						);
+						tabStave.setEndBarType(
+							mark?.repeatEnd !== undefined
+								? Barline.type.REPEAT_END
+								: Barline.type.SINGLE,
+						);
 						if (m === firstMeasure) tabStave.addClef("tab");
 						tabStave.setContext(ctx).draw();
 					}
@@ -839,10 +993,14 @@ function render() {
 						});
 					}
 
-					if (partIndex === refPartIndex && staffIndex === refStaffIndex) {
+					if (
+						partIndex === refPartIndex.part &&
+						staffIndex === refPartIndex.staff
+					) {
 						const refLayer = layers.find(
 							(layer) =>
-								layer.voiceIndex === refVoiceIndex && layer.slice.length > 0,
+								layer.voiceIndex === refPartIndex.voice &&
+								layer.slice.length > 0,
 						);
 						if (refLayer) {
 							refXs.set(m, refLayer.staveNotes[0].getAbsoluteX());
@@ -876,30 +1034,60 @@ function render() {
 			connector.setType("singleLeft").setContext(ctx).draw();
 		}
 
-		// One playhead span per measure, covering the whole system's height.
+		// The bar number marks each system's first bar; a pickup is 0, so the
+		// number a musician reads matches the rail and the exports.
+		ctx.save();
+		ctx.setFont("IBM Plex Sans, system-ui", 9, "normal");
+		ctx.setFillStyle(INK_MUTED);
+		const systemBarNumber = score.pickup ? firstMeasure : firstMeasure + 1;
+		ctx.fillText(
+			String(systemBarNumber),
+			MARGIN_X + 4,
+			sysY + ANNOTATION_H + 13,
+		);
+		ctx.restore();
+
+		drawSystemAnnotations(
+			ctx,
+			marks,
+			endings,
+			firstMeasure,
+			lastMeasure,
+			measureW,
+			sysY + ANNOTATION_H,
+		);
+
+		// Remember where each written bar sits. The playhead is built later
+		// from the performance order, so a repeat can point back here.
 		for (let m = firstMeasure; m < lastMeasure; m++) {
 			const x = MARGIN_X + (m - firstMeasure) * measureW;
-			const slice = refSlices[m] ?? [];
-			let startTick: number;
-			let endTick: number;
-			if (slice.length > 0) {
-				startTick = refStarts[slice[0].index] ?? m * mTicks;
-				endTick =
-					refStarts[slice[slice.length - 1].index + 1] ?? (m + 1) * mTicks;
-			} else {
-				startTick = m * mTicks;
-				endTick = (m + 1) * mTicks;
-			}
-			tickSpans.push({
-				startTick,
-				endTick,
-				x0: refXs.get(m) ?? x + measureW * 0.12,
+			measureGeometry.set(m, {
+				x0: x,
 				x1: x + measureW,
+				refX: refXs.get(m) ?? x + measureW * 0.12,
 				y0: sysY,
 				y1: sysY + systemHeight - SYSTEM_GAP,
 			});
 		}
 	}
+
+	// One span per performance occurrence. Two spans can share a written bar;
+	// their x positions are the same, but their ticks are not, which is what
+	// makes the playhead jump back on a repeat.
+	tickSpans = performanceMeasures(score)
+		.map((span) => {
+			const geometry = measureGeometry.get(span.measure);
+			if (!geometry) return null;
+			return {
+				startTick: span.startTick,
+				endTick: span.endTick,
+				x0: geometry.refX,
+				x1: geometry.x1,
+				y0: geometry.y0,
+				y1: geometry.y1,
+			};
+		})
+		.filter((span): span is TickSpan => span !== null);
 
 	// Ties and slurs need every note's final position, so they are drawn after
 	// the systems that carry them.

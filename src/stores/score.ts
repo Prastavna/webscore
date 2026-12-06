@@ -3,6 +3,18 @@ import { markRaw } from "vue";
 import { toast } from "vue-sonner";
 
 import {
+	barCount as scoreBarCount,
+	barIsEmpty,
+	deleteBar as deleteBarAt,
+	insertBar as insertBarAt,
+	joinNextBar as joinBarAt,
+	measureOfEvent,
+	measureStartIndices,
+	setPickup as setPickupTicks,
+	splitBarAtEvent,
+	tidyMarks,
+} from "@/core/bars";
+import {
 	DRUMS,
 	type DrumDef,
 	drumForDeviceNote,
@@ -23,8 +35,10 @@ import {
 	type Duration,
 	type Dynamic,
 	type Lyric,
+	type MeasureMark,
 	type NotePitch,
 	type Part,
+	PPQ,
 	type Score,
 	type ScoreEvent,
 	type Staff,
@@ -197,6 +211,56 @@ function cloneEvent(event: ScoreEvent): ScoreEvent {
 	};
 }
 
+/** Boolean marks the palette and rail can toggle on the current bar. */
+export type MeasureFlag =
+	| "repeatStart"
+	| "segno"
+	| "coda"
+	| "toCoda"
+	| "fine"
+	| "dcAlFine"
+	| "dsAlCoda";
+
+/**
+ * Keep the mark list ordered and free of placeholder objects.
+ *
+ * A mark exists only while it carries a fact. Merging two edits to the same bar
+ * is `tidyMarks`' job; dropping the shell left after the last fact is removed
+ * belongs here, so a cleared bar vanishes from the file rather than lingering
+ * as `{ measure: 4 }`.
+ */
+function pruneMarks(score: Score): void {
+	tidyMarks(score);
+	const kept = (score.marks ?? []).filter((mark) =>
+		Object.keys(mark).some((key) => key !== "measure"),
+	);
+	score.marks = kept.length > 0 ? kept : undefined;
+}
+
+/** Merge one patch into the mark on a bar, removing fields set to undefined. */
+function writeMark(
+	score: Score,
+	measure: number,
+	patch: Partial<MeasureMark>,
+): void {
+	const marks = (score.marks ?? []).filter((mark) => mark.measure !== measure);
+	const existing = (score.marks ?? []).find(
+		(mark) => mark.measure === measure,
+	) ?? { measure };
+	const merged = { ...existing, ...patch, measure } as MeasureMark;
+	for (const key of Object.keys(merged)) {
+		if (
+			key !== "measure" &&
+			(merged as unknown as Record<string, unknown>)[key] === undefined
+		) {
+			delete (merged as unknown as Record<string, unknown>)[key];
+		}
+	}
+	marks.push(merged);
+	score.marks = marks;
+	pruneMarks(score);
+}
+
 export const useScoreStore = defineStore("score", {
 	state: (): ScoreState => ({
 		score: makeDefaultScore(),
@@ -291,6 +355,61 @@ export const useScoreStore = defineStore("score", {
 				? staffVoice(staff, state.cursor.voiceIndex)[state.cursor.eventIndex]
 				: undefined;
 			return event?.slurStart === true || event?.slurEnd === true;
+		},
+		/**
+		 * The written bar the cursor is in, zero based with a pickup at 0.
+		 *
+		 * The blank measure after the last event is a real append position, so
+		 * an empty current voice still lands on bar 0 rather than nowhere.
+		 */
+		currentMeasure(state): number {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			const events = staff ? staffVoice(staff, state.cursor.voiceIndex) : [];
+			return measureOfEvent(
+				events,
+				state.score.timeSig,
+				state.cursor.eventIndex,
+				state.score.pickup,
+			);
+		},
+		/** How many written bars the longest voice holds. */
+		writtenBarCount(state): number {
+			return scoreBarCount(state.score);
+		},
+		/** Whether there is a bar after the one under the cursor. */
+		hasNextBar(state): boolean {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			const events = staff ? staffVoice(staff, state.cursor.voiceIndex) : [];
+			const here = measureOfEvent(
+				events,
+				state.score.timeSig,
+				state.cursor.eventIndex,
+				state.score.pickup,
+			);
+			return here + 1 < scoreBarCount(state.score);
+		},
+		/**
+		 * Whether the next bar has a sounding note.
+		 *
+		 * This is what makes Join honest: the implicit barline has no object to
+		 * remove, so only an empty bar can be taken away without deleting music.
+		 */
+		nextBarHasMusic(state): boolean {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			const events = staff ? staffVoice(staff, state.cursor.voiceIndex) : [];
+			const here = measureOfEvent(
+				events,
+				state.score.timeSig,
+				state.cursor.eventIndex,
+				state.score.pickup,
+			);
+			return (
+				here + 1 < scoreBarCount(state.score) &&
+				!barIsEmpty(state.score, here + 1)
+			);
 		},
 		/**
 		 * Whether anything is written anywhere yet. An empty score has nothing to
@@ -1019,6 +1138,300 @@ export const useScoreStore = defineStore("score", {
 			);
 			if (!present) next.push(articulation);
 			event.articulations = next.length > 0 ? next : undefined;
+		},
+
+		// ----- bars and form -----
+		/**
+		 * Put the cursor back on a note after a structural edit shifted indices.
+		 *
+		 * Bar operations move every later event by a whole measure, so an index
+		 * is not a stable identity; the event id is. An append cursor has no id
+		 * and is simply clamped to the end of the voice it was on.
+		 */
+		restoreCursorTo(anchor: string | null) {
+			const events = this.currentVoiceEvents;
+			const found = anchor
+				? events.findIndex((event) => event.id === anchor)
+				: -1;
+			const index =
+				found >= 0 ? found : Math.min(this.cursor.eventIndex, events.length);
+			this.cursor = {
+				...this.cursor,
+				eventIndex: Math.max(0, Math.min(index, events.length)),
+			};
+		},
+
+		/**
+		 * The marks written on the bar under the cursor, if any.
+		 *
+		 * A method rather than a getter because bar marks are read from
+		 * commands and prompts as well as templates; both see the same
+		 * reactive score either way.
+		 */
+		markAtCurrentMeasure(): MeasureMark | undefined {
+			return this.score.marks?.find(
+				(mark) => mark.measure === this.currentMeasure,
+			);
+		},
+
+		/** Insert a full bar of rests before or after the bar under the cursor. */
+		insertBar(where: "before" | "after") {
+			const anchor =
+				this.currentVoiceEvents[this.cursor.eventIndex]?.id ?? null;
+			this.snapshot(
+				where === "before" ? "Insert a bar before" : "Insert a bar after",
+			);
+			insertBarAt(this.score, this.currentMeasure, where);
+			this.restoreCursorTo(anchor);
+		},
+
+		/** Remove the bar under the cursor, clamping the cursor if it was in it. */
+		deleteCurrentBar() {
+			const measure = this.currentMeasure;
+			this.snapshot("Delete the bar");
+			deleteBarAt(this.score, measure);
+			this.clampCursor();
+		},
+
+		/**
+		 * Start a new bar at the cursor by filling the gap before it with rests.
+		 *
+		 * The model has no movable barline, so this is honest about adding
+		 * silence rather than pretending to rebar the notes that are already
+		 * there. A cursor already on a downbeat has nothing to fill.
+		 */
+		splitBarAtCursor() {
+			const starts = measureStartIndices(
+				this.currentVoiceEvents,
+				this.score.timeSig,
+				this.score.pickup,
+			);
+			if (starts.includes(this.cursor.eventIndex)) {
+				useUiStore().announce("The cursor is already at the start of a bar.");
+				return;
+			}
+			const args = [
+				this.cursor.partIndex,
+				this.cursor.staffIndex,
+				this.cursor.voiceIndex,
+				this.cursor.eventIndex,
+			] as const;
+			// Try it on a copy first, so a failed split does not leave an undo
+			// step that changes nothing.
+			const probe = JSON.parse(JSON.stringify(this.score)) as Score;
+			if (!splitBarAtEvent(probe, ...args)) {
+				useUiStore().announce("This bar cannot be split at the cursor.");
+				return;
+			}
+			const anchor =
+				this.currentVoiceEvents[this.cursor.eventIndex]?.id ?? null;
+			this.snapshot("Split the bar");
+			splitBarAtEvent(this.score, ...args);
+			this.restoreCursorTo(anchor);
+			useUiStore().announce("Bar split; rests were added before the cursor.");
+		},
+
+		/** Remove the empty bar after this one, or say why it stays. */
+		joinNextBar() {
+			if (!this.hasNextBar) {
+				useUiStore().announce("There is no bar after this one.");
+				return;
+			}
+			if (this.nextBarHasMusic) {
+				useUiStore().announce(
+					"The next bar has music; only an empty bar can be joined.",
+				);
+				return;
+			}
+			const anchor =
+				this.currentVoiceEvents[this.cursor.eventIndex]?.id ?? null;
+			this.snapshot("Join the next bar");
+			joinBarAt(this.score, this.currentMeasure);
+			this.restoreCursorTo(anchor);
+			useUiStore().announce("The next bar is joined.");
+		},
+
+		/**
+		 * Set or clear the anacrusis, counted in beats of the time signature.
+		 *
+		 * A pickup belongs at measure 0, so changing it re-slices every voice
+		 * from the same starting point. It must stay shorter than a full bar.
+		 */
+		setPickupBeats(beats: number) {
+			if (!Number.isFinite(beats) || beats <= 0) {
+				if (this.score.pickup === undefined) return;
+				this.snapshot("Remove the pickup");
+				setPickupTicks(this.score, 0);
+				return;
+			}
+			if (beats >= this.score.timeSig.beats) {
+				useUiStore().announce("A pickup must be shorter than a full bar.");
+				return;
+			}
+			const ticks = Math.round(
+				(beats * PPQ * 4) / this.score.timeSig.beatValue,
+			);
+			if (ticks === this.score.pickup) return;
+			this.snapshot(
+				this.score.pickup === undefined
+					? "Set the pickup"
+					: "Change the pickup",
+			);
+			setPickupTicks(this.score, ticks);
+		},
+
+		/**
+		 * Merge a patch into the mark on the bar under the cursor.
+		 *
+		 * Editing marks never moves notes, but it can remove the last fact on a
+		 * bar; the empty shell is dropped rather than left in the file. The
+		 * cursor is clamped afterwards because a malformed mark list imported
+		 * from elsewhere should not be able to leave it invalid.
+		 */
+		updateMeasureMark(
+			patch: Partial<MeasureMark>,
+			label = "Edit the bar marks",
+		) {
+			if (Object.keys(patch).length === 0) return;
+			const measure = this.currentMeasure;
+			const existing = this.markAtCurrentMeasure();
+			if (
+				!existing &&
+				!Object.values(patch).some((value) => value !== undefined)
+			) {
+				return;
+			}
+			this.snapshot(label);
+			writeMark(this.score, measure, patch);
+			this.clampCursor();
+		},
+
+		/** Remove some fields from the current bar's mark, or the whole mark. */
+		clearMeasureMark(keys?: (keyof MeasureMark)[]) {
+			const measure = this.currentMeasure;
+			const mark = this.markAtCurrentMeasure();
+			if (!mark) return;
+			if (!keys) {
+				this.snapshot("Clear the bar marks");
+				this.score.marks = (this.score.marks ?? []).filter(
+					(candidate) => candidate.measure !== measure,
+				);
+				pruneMarks(this.score);
+				this.clampCursor();
+				return;
+			}
+			if (keys.every((key) => mark[key] === undefined)) return;
+			this.snapshot("Clear the bar marks");
+			const patch = Object.fromEntries(
+				keys.map((key) => [key, undefined]),
+			) as Partial<MeasureMark>;
+			writeMark(this.score, measure, patch);
+			this.clampCursor();
+		},
+
+		/** Turn one boolean mark on or off for the bar under the cursor. */
+		toggleMeasureFlag(flag: MeasureFlag) {
+			const names: Record<MeasureFlag, string> = {
+				repeatStart: "repeat start",
+				segno: "segno",
+				coda: "coda",
+				toCoda: "To Coda",
+				fine: "Fine",
+				dcAlFine: "D.C. al Fine",
+				dsAlCoda: "D.S. al Coda",
+			};
+			const active = this.markAtCurrentMeasure()?.[flag] === true;
+			this.updateMeasureMark(
+				{ [flag]: active ? undefined : true } as Partial<MeasureMark>,
+				active ? `Remove the ${names[flag]}` : `Add the ${names[flag]}`,
+			);
+		},
+
+		/** Walk the repeat end through 2, 3, 4 passes and then off. */
+		cycleRepeatEnd() {
+			const current = this.markAtCurrentMeasure()?.repeatEnd;
+			if (current === undefined) {
+				this.updateMeasureMark(
+					{ repeatEnd: 2 },
+					"Add a repeat end at this bar",
+				);
+				return;
+			}
+			if (current >= 4) {
+				this.clearMeasureMark(["repeatEnd"]);
+				useUiStore().announce("The repeat end is removed.");
+				return;
+			}
+			this.updateMeasureMark(
+				{ repeatEnd: current + 1 },
+				"Set the repeat count",
+			);
+		},
+
+		/**
+		 * Mark this bar as a first or second ending.
+		 *
+		 * One bar is both the start and the stop of the bracket, which is what
+		 * `endingStop` means on the same mark. A longer ending needs a stop flag
+		 * on a later bar, which the model can hold but the rail does not offer.
+		 */
+		toggleEnding(number: number) {
+			const mark = this.markAtCurrentMeasure();
+			const active = mark?.endingStart === number && mark.endingStop === true;
+			if (active) {
+				this.clearMeasureMark(["endingStart", "endingStop"]);
+				return;
+			}
+			const ordinal =
+				number === 1 ? "first" : number === 2 ? "second" : `${number}th`;
+			this.updateMeasureMark(
+				{ endingStart: number, endingStop: true },
+				`Add the ${ordinal} ending`,
+			);
+		},
+
+		/** Set or clear the boxed rehearsal mark above the current bar. */
+		setRehearsal(text: string) {
+			const trimmed = text.trim();
+			if (!trimmed) {
+				this.clearMeasureMark(["rehearsal"]);
+				return;
+			}
+			if (this.markAtCurrentMeasure()?.rehearsal === trimmed) return;
+			this.updateMeasureMark({ rehearsal: trimmed }, "Add a rehearsal mark");
+		},
+
+		/** Set or clear the section label above the current bar. */
+		setSection(text: string) {
+			const trimmed = text.trim();
+			if (!trimmed) {
+				this.clearMeasureMark(["section"]);
+				return;
+			}
+			if (this.markAtCurrentMeasure()?.section === trimmed) return;
+			this.updateMeasureMark({ section: trimmed }, "Add a section label");
+		},
+
+		/** Set or clear free text above the current bar. */
+		setMeasureText(text: string) {
+			const trimmed = text.trim();
+			if (!trimmed) {
+				this.clearMeasureMark(["text"]);
+				return;
+			}
+			if (this.markAtCurrentMeasure()?.text === trimmed) return;
+			this.updateMeasureMark({ text: trimmed }, "Add text at this bar");
+		},
+
+		/** Set or clear a tempo change on the current bar. */
+		setMeasureTempo(tempo: number | null) {
+			if (tempo === null || !Number.isFinite(tempo) || tempo <= 0) {
+				this.clearMeasureMark(["tempo"]);
+				return;
+			}
+			const next = Math.max(20, Math.min(400, Math.round(tempo)));
+			if (this.markAtCurrentMeasure()?.tempo === next) return;
+			this.updateMeasureMark({ tempo: next }, "Set the bar's tempo");
 		},
 
 		// ----- note entry -----

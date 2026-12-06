@@ -594,3 +594,105 @@ describe("musicxml clef and name import", () => {
 		expect(guessInstrument("Marimba", false)).toBe("marimba");
 	});
 });
+
+describe("musicxml bars and form export", () => {
+	it("writes a pickup as implicit measure 0 and counts the next bar as 1", () => {
+		const value = score([
+			{
+				id: "part-piano",
+				instrumentId: "piano",
+				name: "Piano",
+				staves: [
+					staff("piano-staff", "treble", [
+						event("anacrusis", "q", 60),
+						event("bar-one", "w", 62),
+					]),
+				],
+			},
+		]);
+		value.pickup = 480;
+		const xml = exportMusicXml(value);
+		expect(xml).toContain('<measure number="0" implicit="yes">');
+		expect(xml).toContain('<measure number="1">');
+		expect(xml).not.toContain('<measure number="2">');
+	});
+
+	it("writes forward and backward repeat barlines", () => {
+		const value = score([
+			{
+				id: "part-piano",
+				instrumentId: "piano",
+				name: "Piano",
+				staves: [
+					staff("piano-staff", "treble", [
+						event("one", "w", 60),
+						event("two", "w", 62),
+					]),
+				],
+			},
+		]);
+		value.marks = [
+			{ measure: 0, repeatStart: true },
+			{ measure: 1, endingStart: 1, endingStop: true, repeatEnd: 2 },
+		];
+		const xml = exportMusicXml(value);
+		expect(xml).toContain(
+			'<barline location="left"><repeat direction="forward"/></barline>',
+		);
+		expect(xml).toContain(
+			'<barline location="left"><ending number="1" type="start"/></barline>',
+		);
+		expect(xml).toContain(
+			'<barline location="right"><ending number="1" type="stop"/>' +
+				'<repeat direction="backward" times="2"/></barline>',
+		);
+	});
+
+	it("writes jumps, rehearsal marks, labels and a bar tempo", () => {
+		const value = score([
+			{
+				id: "part-piano",
+				instrumentId: "piano",
+				name: "Piano",
+				staves: [
+					staff("piano-staff", "treble", [
+						event("one", "w", 60),
+						event("two", "w", 62),
+					]),
+				],
+			},
+		]);
+		value.marks = [
+			{
+				measure: 0,
+				segno: true,
+				coda: true,
+				toCoda: true,
+				fine: true,
+				dcAlFine: true,
+				dsAlCoda: true,
+				rehearsal: "A",
+				section: "Verse",
+				text: "softly",
+			},
+			{ measure: 1, rehearsal: "B", tempo: 90 },
+		];
+		const xml = exportMusicXml(value);
+		expect(xml).toContain("<rehearsal>A</rehearsal>");
+		expect(xml).toContain("<rehearsal>B</rehearsal>");
+		expect(xml).toContain("<segno/>");
+		expect(xml).toContain("<coda/>");
+		expect(xml).toContain("<words>To Coda</words>");
+		expect(xml).toContain('<sound tocoda="yes"/>');
+		expect(xml).toContain("<words>Fine</words>");
+		expect(xml).toContain('<sound fine="yes"/>');
+		expect(xml).toContain("<words>D.C. al Fine</words>");
+		expect(xml).toContain('<sound dacapo="yes"/>');
+		expect(xml).toContain("<words>D.S. al Coda</words>");
+		expect(xml).toContain('<sound dalsegno="yes"/>');
+		expect(xml).toContain('<words font-style="italic">Verse</words>');
+		expect(xml).toContain("<words>softly</words>");
+		expect(xml).toContain("<per-minute>90</per-minute>");
+		expect(xml).toContain('<sound tempo="90"/>');
+	});
+});

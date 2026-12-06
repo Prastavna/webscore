@@ -1,5 +1,6 @@
 // MusicXML export (full) and best-effort import (score-partwise).
 
+import { measureLength } from "./bars";
 import {
 	type DrumDef,
 	DRUMS,
@@ -18,6 +19,7 @@ import {
 	type Duration,
 	type Dynamic,
 	type Lyric,
+	type MeasureMark,
 	type NotePitch,
 	PPQ,
 	type Part,
@@ -418,6 +420,102 @@ function paddedMeasure(events: ScoreEvent[], length: number): ScoreEvent[] {
 	return padded;
 }
 
+interface EndingRange {
+	start: number;
+	stop: number;
+	number: number;
+}
+
+/** Pair an ending's start bar with the bar its bracket closes on. */
+function endingRanges(score: Score): EndingRange[] {
+	const marks = [...(score.marks ?? [])].sort((a, b) => a.measure - b.measure);
+	const ranges: EndingRange[] = [];
+	for (let i = 0; i < marks.length; i++) {
+		const mark = marks[i];
+		if (mark.endingStart === undefined) continue;
+		const stop = mark.endingStop
+			? mark.measure
+			: (marks.slice(i + 1).find((candidate) => candidate.endingStop)
+					?.measure ?? mark.measure);
+		ranges.push({ start: mark.measure, stop, number: mark.endingStart });
+	}
+	return ranges;
+}
+
+function wordsDirection(words: string, italic = false): string {
+	const style = italic ? ' font-style="italic"' : "";
+	return (
+		'<direction placement="above"><direction-type>' +
+		`<words${style}>${esc(words)}</words>` +
+		"</direction-type></direction>"
+	);
+}
+
+function tempoDirection(tempo: number): string {
+	return (
+		'<direction placement="above"><direction-type>' +
+		`<metronome><beat-unit>quarter</beat-unit><per-minute>${tempo}</per-minute></metronome>` +
+		`</direction-type><sound tempo="${tempo}"/></direction>`
+	);
+}
+
+/**
+ * Jumps and labels on one bar, as MusicXML directions.
+ *
+ * The words are what a person reads; the `<sound>` attributes are what a
+ * playback program follows. Both are written so the import and the playback
+ * agree on the same instruction.
+ */
+function formDirections(mark: MeasureMark | undefined): string {
+	if (!mark) return "";
+	const parts: string[] = [];
+	if (mark.segno) {
+		parts.push(
+			'<direction placement="above"><direction-type><segno/></direction-type></direction>',
+		);
+	}
+	if (mark.coda) {
+		parts.push(
+			'<direction placement="above"><direction-type><coda/></direction-type></direction>',
+		);
+	}
+	if (mark.toCoda) {
+		parts.push(
+			'<direction placement="above"><direction-type><words>To Coda</words></direction-type><sound tocoda="yes"/></direction>',
+		);
+	}
+	if (mark.fine) {
+		parts.push(
+			'<direction placement="above"><direction-type><words>Fine</words></direction-type><sound fine="yes"/></direction>',
+		);
+	}
+	if (mark.dcAlFine) {
+		parts.push(
+			'<direction placement="above"><direction-type><words>D.C. al Fine</words></direction-type><sound dacapo="yes"/></direction>',
+		);
+	}
+	if (mark.dsAlCoda) {
+		parts.push(
+			'<direction placement="above"><direction-type><words>D.S. al Coda</words></direction-type><sound dalsegno="yes"/></direction>',
+		);
+	}
+	if (mark.rehearsal) {
+		parts.push(
+			'<direction placement="above"><direction-type>' +
+				`<rehearsal>${esc(mark.rehearsal)}</rehearsal>` +
+				"</direction-type></direction>",
+		);
+	}
+	if (mark.section) parts.push(wordsDirection(mark.section, true));
+	if (mark.text) parts.push(wordsDirection(mark.text));
+	// The opening tempo is written with the attributes, so a mark on bar 0
+	// would otherwise appear twice.
+	if (mark.tempo !== undefined && mark.measure > 0) {
+		parts.push(tempoDirection(mark.tempo));
+	}
+	return parts.join("");
+}
+
 export function exportMusicXml(score: Score): string {
 	const drumInfos = score.parts.map((part, i) => drumInfo(part, i + 1));
 	const lines: string[] = [
@@ -456,7 +554,14 @@ export function exportMusicXml(score: Score): string {
 	});
 	lines.push("</part-list>");
 
-	const barTicks = measureTicks(score.timeSig);
+	const marksByMeasure = new Map<number, MeasureMark>();
+	for (const mark of score.marks ?? []) marksByMeasure.set(mark.measure, mark);
+	const endingStartAt = new Map<number, number>();
+	const endingStopAt = new Map<number, number>();
+	for (const range of endingRanges(score)) {
+		endingStartAt.set(range.start, range.number);
+		endingStopAt.set(range.stop, range.number);
+	}
 	score.parts.forEach((part, i) => {
 		const instr = getInstrument(part.instrumentId);
 		const isDrums = instr.playback === "drums";
@@ -468,7 +573,9 @@ export function exportMusicXml(score: Score): string {
 		const multi = staves.length > 1;
 		const staffVoicesList = staves.map((staff) => staffVoices(staff));
 		const sliced = staffVoicesList.map((voices) =>
-			voices.map((events) => sliceMeasures(events, score.timeSig)),
+			voices.map((events) =>
+				sliceMeasures(events, score.timeSig, score.pickup),
+			),
 		);
 		const measureCount = Math.max(
 			1,
@@ -488,7 +595,11 @@ export function exportMusicXml(score: Score): string {
 		);
 		lines.push(`<part id="P${i + 1}">`);
 		for (let m = 0; m < measureCount; m++) {
-			lines.push(`<measure number="${m + 1}">`);
+			const mark = marksByMeasure.get(m);
+			const measureNumber = score.pickup ? m : m + 1;
+			const implicit = m === 0 && score.pickup ? ' implicit="yes"' : "";
+			const measureTicksHere = measureLength(score, m);
+			lines.push(`<measure number="${measureNumber}"${implicit}>`);
 			if (m === 0) {
 				const clefs = staves
 					.map((staff, s) => clefXml(staff.clef, multi ? s + 1 : undefined))
@@ -507,12 +618,26 @@ export function exportMusicXml(score: Score): string {
 						transposeXml(writtenTranspose) +
 						"</attributes>",
 				);
+				const openingTempo = mark?.tempo ?? score.tempo;
+				lines.push(tempoDirection(openingTempo));
+			}
+
+			const leftBarline: string[] = [];
+			const endingStart = endingStartAt.get(m);
+			if (endingStart !== undefined) {
+				leftBarline.push(`<ending number="${endingStart}" type="start"/>`);
+			}
+			if (mark?.repeatStart) {
+				leftBarline.push('<repeat direction="forward"/>');
+			}
+			if (leftBarline.length > 0) {
 				lines.push(
-					"<direction><direction-type>" +
-						`<metronome><beat-unit>quarter</beat-unit><per-minute>${score.tempo}</per-minute></metronome>` +
-						`</direction-type><sound tempo="${score.tempo}"/></direction>`,
+					`<barline location="left">${leftBarline.join("")}</barline>`,
 				);
 			}
+			const directions = formDirections(mark);
+			if (directions) lines.push(directions);
+
 			// Voice 1 of staff 1 leads; every other lane rewinds the measure
 			// first. That is the shape MusicXML uses for simultaneous voices on
 			// one staff as well as for a grand staff.
@@ -520,10 +645,15 @@ export function exportMusicXml(score: Score): string {
 			staves.forEach((_staff, s) => {
 				staffVoicesList[s].forEach((voiceEvents, v) => {
 					if (lane > 0) {
-						lines.push(`<backup><duration>${barTicks}</duration></backup>`);
+						lines.push(
+							`<backup><duration>${measureTicksHere}</duration></backup>`,
+						);
 					}
 					lane++;
-					const events = paddedMeasure(sliced[s]?.[v]?.[m] ?? [], barTicks);
+					const events = paddedMeasure(
+						sliced[s]?.[v]?.[m] ?? [],
+						measureTicksHere,
+					);
 					const staffNumber = multi ? s + 1 : undefined;
 					const voiceNumber = v + 1;
 					const incomingTies = tieCarry[s][v];
@@ -580,6 +710,21 @@ export function exportMusicXml(score: Score): string {
 					}
 				});
 			});
+			const rightBarline: string[] = [];
+			const endingStop = endingStopAt.get(m);
+			if (endingStop !== undefined) {
+				rightBarline.push(`<ending number="${endingStop}" type="stop"/>`);
+			}
+			if (mark?.repeatEnd !== undefined) {
+				rightBarline.push(
+					`<repeat direction="backward" times="${mark.repeatEnd}"/>`,
+				);
+			}
+			if (rightBarline.length > 0) {
+				lines.push(
+					`<barline location="right">${rightBarline.join("")}</barline>`,
+				);
+			}
 			lines.push("</measure>");
 		}
 		lines.push("</part>");
@@ -727,6 +872,51 @@ function readDynamic(el: Element): Dynamic | undefined {
 	return DYNAMIC_NAMES.find((value) => value === name);
 }
 
+/** Merge one fact into the score-wide mark for a bar. */
+function mergeMark(
+	score: Score,
+	measure: number,
+	patch: Partial<MeasureMark>,
+): void {
+	if (!score.marks) score.marks = [];
+	let mark = score.marks.find((candidate) => candidate.measure === measure);
+	if (!mark) {
+		mark = { measure };
+		score.marks.push(mark);
+	}
+	const target = mark as unknown as Record<string, unknown>;
+	for (const [key, value] of Object.entries(patch)) {
+		if (value === undefined) delete target[key];
+		else target[key] = value;
+	}
+}
+
+/** The jump words a file writes, mapped back onto the model's flags. */
+function readJumpWords(score: Score, measure: number, words: string): boolean {
+	const textValue = words.trim();
+	const phrase = textValue
+		.toLowerCase()
+		.replace(/[.\s]+/g, " ")
+		.trim();
+	if (/^to coda\b/.test(phrase)) {
+		mergeMark(score, measure, { toCoda: true });
+		return true;
+	}
+	if (phrase === "fine") {
+		mergeMark(score, measure, { fine: true });
+		return true;
+	}
+	if (/^d ?c al fine\b/.test(phrase) || phrase === "da capo al fine") {
+		mergeMark(score, measure, { dcAlFine: true });
+		return true;
+	}
+	if (/^d ?s al coda\b/.test(phrase) || phrase === "dal segno al coda") {
+		mergeMark(score, measure, { dsAlCoda: true });
+		return true;
+	}
+	return false;
+}
+
 export function importMusicXml(xml: string): Score {
 	const doc = new DOMParser().parseFromString(xml, "application/xml");
 	if (doc.querySelector("parsererror")) {
@@ -766,6 +956,10 @@ export function importMusicXml(xml: string): Score {
 		drumMidi.set(id, byInstrument);
 	}
 
+	/** A file marks a pickup measure implicit; it is read after the parts exist. */
+	let implicitPickup = false;
+	let implicitPickupTicks = 0;
+
 	root.querySelectorAll(":scope > part").forEach((partEl, partIdx) => {
 		const partId = partEl.getAttribute("id") ?? `P${partIdx + 1}`;
 		const name = partNames.get(partId) ?? `Part ${partIdx + 1}`;
@@ -773,6 +967,7 @@ export function importMusicXml(xml: string): Score {
 		let divisions = PPQ;
 		let hasUnpitched = false;
 		let declaredStaves = 1;
+		let measureIndex = 0;
 		const clefs = new Map<number, Clef>();
 		/** Events keyed by `${staff}:${voice}`, in encounter order. */
 		const voiceEvents = new Map<string, ScoreEvent[]>();
@@ -812,6 +1007,10 @@ export function importMusicXml(xml: string): Score {
 			}
 			/** A dynamic direction applies to the next note on the same lane. */
 			const pendingDynamics = new Map<string, Dynamic>();
+			/** Written length of each lane in this measure, for a pickup. */
+			const measureLaneTicks = new Map<string, number>();
+			const isImplicitFirst =
+				measureIndex === 0 && measure.getAttribute("implicit") === "yes";
 			for (const el of measure.children) {
 				if (el.tagName === "attributes") {
 					const div = text(el, "divisions");
@@ -890,10 +1089,113 @@ export function importMusicXml(xml: string): Score {
 							if (Number.isFinite(value) && value >= 0) capo = value;
 						}
 					}
+				} else if (el.tagName === "barline") {
+					const location = el.getAttribute("location");
+					const repeat = el.querySelector("repeat");
+					if (repeat) {
+						const direction = repeat.getAttribute("direction");
+						if (
+							direction === "forward" &&
+							(location === "left" || location === null)
+						) {
+							mergeMark(score, measureIndex, { repeatStart: true });
+						} else if (
+							direction === "backward" &&
+							(location === "right" || location === null)
+						) {
+							const times =
+								Number.parseInt(repeat.getAttribute("times") ?? "2", 10) || 2;
+							mergeMark(score, measureIndex, {
+								repeatEnd: Math.max(2, Math.min(16, times)),
+							});
+						}
+					}
+					for (const ending of el.querySelectorAll("ending")) {
+						const type = ending.getAttribute("type");
+						const number =
+							Number.parseInt(ending.getAttribute("number") ?? "1", 10) || 1;
+						if (type === "start") {
+							mergeMark(score, measureIndex, { endingStart: number });
+						} else if (type === "stop") {
+							const started = (score.marks ?? []).some(
+								(mark) =>
+									mark.endingStart === number && mark.measure <= measureIndex,
+							);
+							mergeMark(
+								score,
+								measureIndex,
+								started
+									? { endingStop: true }
+									: { endingStart: number, endingStop: true },
+							);
+						}
+					}
 				} else if (el.tagName === "direction" || el.tagName === "sound") {
 					const sound = el.tagName === "sound" ? el : el.querySelector("sound");
 					const tempo = sound?.getAttribute("tempo");
-					if (tempo) score.tempo = Math.round(Number.parseFloat(tempo));
+					if (tempo) {
+						const nextTempo = Math.round(Number.parseFloat(tempo));
+						if (Number.isFinite(nextTempo) && nextTempo > 0) {
+							if (measureIndex === 0) {
+								score.tempo = nextTempo;
+							} else {
+								mergeMark(score, measureIndex, {
+									tempo: Math.max(20, Math.min(400, nextTempo)),
+								});
+							}
+						}
+					}
+					const metronomeTempo = text(el, "metronome > per-minute");
+					if (metronomeTempo) {
+						const value = Math.round(Number.parseFloat(metronomeTempo));
+						if (Number.isFinite(value) && value > 0) {
+							if (measureIndex === 0) {
+								score.tempo = value;
+							} else {
+								mergeMark(score, measureIndex, {
+									tempo: Math.max(20, Math.min(400, value)),
+								});
+							}
+						}
+					}
+					if (sound) {
+						if (sound.getAttribute("dalsegno") !== null) {
+							mergeMark(score, measureIndex, { dsAlCoda: true });
+						}
+						if (sound.getAttribute("dacapo") !== null) {
+							mergeMark(score, measureIndex, { dcAlFine: true });
+						}
+						if (sound.getAttribute("tocoda") !== null) {
+							mergeMark(score, measureIndex, { toCoda: true });
+						}
+						if (sound.getAttribute("fine") !== null) {
+							mergeMark(score, measureIndex, { fine: true });
+						}
+					}
+					if (el.tagName === "direction") {
+						if (el.querySelector("segno")) {
+							mergeMark(score, measureIndex, { segno: true });
+						}
+						if (el.querySelector("coda")) {
+							mergeMark(score, measureIndex, { coda: true });
+						}
+						const rehearsal = text(el, "rehearsal");
+						if (rehearsal) {
+							mergeMark(score, measureIndex, { rehearsal });
+						}
+						for (const wordsEl of el.querySelectorAll("words")) {
+							const value = wordsEl.textContent?.trim();
+							if (!value) continue;
+							if (readJumpWords(score, measureIndex, value)) continue;
+							// Our export marks a section italic and free text plain,
+							// which is the only distinction the format carries.
+							if (wordsEl.getAttribute("font-style") === "italic") {
+								mergeMark(score, measureIndex, { section: value });
+							} else {
+								mergeMark(score, measureIndex, { text: value });
+							}
+						}
+					}
 					const dynamic = readDynamic(el);
 					if (dynamic) {
 						const staffNumber =
@@ -919,6 +1221,12 @@ export function importMusicXml(xml: string): Score {
 					const voiceNumber =
 						Number.parseInt(text(el, "voice") ?? "1", 10) || 1;
 					const laneKey = voiceKey(staffNumber, voiceNumber);
+					if (!isChord) {
+						measureLaneTicks.set(
+							laneKey,
+							(measureLaneTicks.get(laneKey) ?? 0) + ticks,
+						);
+					}
 					const events = eventsFor(staffNumber, voiceNumber);
 					const measureStart = starts.get(laneKey) ?? 0;
 
@@ -1044,6 +1352,16 @@ export function importMusicXml(xml: string): Score {
 					events.push(event);
 				}
 			}
+			if (isImplicitFirst) {
+				implicitPickup = true;
+				if (measureLaneTicks.size > 0) {
+					implicitPickupTicks = Math.max(
+						implicitPickupTicks,
+						...measureLaneTicks.values(),
+					);
+				}
+			}
+			measureIndex += 1;
 		}
 
 		const instrumentId = guessInstrument(name, hasUnpitched);
@@ -1151,6 +1469,18 @@ export function importMusicXml(xml: string): Score {
 		}
 		score.parts.push(part);
 	});
+
+	if (score.marks) score.marks.sort((a, b) => a.measure - b.measure);
+
+	// An implicit first measure is the model's pickup. It is measured after the
+	// parts exist, from the actual content of bar 0 rather than from its
+	// nominal length, so a one-beat anacrusis comes back as one beat.
+	if (implicitPickup && score.pickup === undefined) {
+		const full = measureTicks(score.timeSig);
+		if (implicitPickupTicks > 0 && implicitPickupTicks < full) {
+			score.pickup = implicitPickupTicks;
+		}
+	}
 
 	if (score.parts.length === 0) {
 		throw new Error("No parts found in the MusicXML file.");
