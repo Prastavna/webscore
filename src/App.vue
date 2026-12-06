@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { nextTick, onMounted } from "vue";
+import { nextTick, onErrorCaptured, onMounted } from "vue";
 import { Toaster } from "vue-sonner";
 
+import CrashScreen from "@/components/CrashScreen.vue";
 import { useAutosave } from "@/composables/useAutosave";
 import { useEditorKeys } from "@/composables/useEditorKeys";
 import { player } from "@/core/playback";
+import { fatalError, reportFatal } from "@/lib/fatal";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
@@ -30,6 +32,14 @@ const ui = useUiStore();
 
 useEditorKeys();
 const autosave = useAutosave();
+
+// A child component can fail without taking the whole mount down. Recording it
+// swaps the shell for the recovery screen; returning false stops the error from
+// also reaching the global handler (which would only report it a second time).
+onErrorCaptured((error, _instance, info) => {
+	reportFatal(error, info);
+	return false;
+});
 
 /** The banner's answers; Restore is async, so keep the template expression flat. */
 function restoreRecovery() {
@@ -64,7 +74,8 @@ onMounted(() => {
 </script>
 
 <template>
-	<div class="flex h-full flex-col bg-plate-2">
+	<CrashScreen v-if="fatalError" />
+	<div v-else class="flex h-full flex-col bg-plate-2">
 		<Toaster position="top-center" richColors />
 
 		<a
