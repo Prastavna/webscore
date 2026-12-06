@@ -36,6 +36,7 @@ import {
 } from "@/lib/scores";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -46,6 +47,7 @@ const emit = defineEmits<{ close: [] }>();
 
 const store = useScoreStore();
 const auth = useAuthStore();
+const diagnostics = useDiagnosticsStore();
 const ui = useUiStore();
 
 type LibraryTab = "device" | "cloud";
@@ -268,6 +270,7 @@ async function onOpenLocal(meta: LocalScoreMeta) {
 		// "Recent" without pretending the notes changed.
 		void touchLocalScore(record.id);
 		ui.announce(`Opened ${record.title}.`);
+		diagnostics.record("score_opened", { source: "device" });
 		toast.success(`Opened "${record.title}"`);
 		emit("close");
 	} catch (err) {
@@ -427,6 +430,7 @@ async function onOpenCloud(meta: CloudScoreMeta) {
 		const score = await fetchCloudScore(meta.id);
 		store.loadScore(score, meta.id);
 		ui.announce(`Opened ${meta.title}.`);
+		diagnostics.record("score_opened", { source: "cloud" });
 		toast.success(`Opened "${meta.title}"`);
 		emit("close");
 	} catch (err) {

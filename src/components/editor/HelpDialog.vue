@@ -3,10 +3,11 @@
 // short answer a person needs while the score is open.
 
 import { Search } from "lucide-vue-next";
-import { computed, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 
 import { useScoreActions } from "@/composables/useScoreActions";
 import { HELP_TOPICS, searchHelp } from "@/core/help";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useUiStore } from "@/stores/ui";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -14,6 +15,7 @@ import DialogShell from "../ui/DialogShell.vue";
 const emit = defineEmits<{ close: [] }>();
 const ui = useUiStore();
 const actions = useScoreActions();
+const diagnostics = useDiagnosticsStore();
 
 const query = ref("");
 const selectedId = ref(HELP_TOPICS[0]?.id ?? "");
@@ -40,6 +42,8 @@ function openSample() {
 	actions.loadExample("beggin-style");
 	emit("close");
 }
+
+onMounted(() => diagnostics.record("help_opened"));
 </script>
 
 <template>

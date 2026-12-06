@@ -10,6 +10,7 @@ import { KEY_SIGNATURES } from "@/core/pitch";
 import { compose } from "@/lib/ai-compose";
 import type { ScoreResult } from "@/lib/ai-score";
 import { useAiKeyStore } from "@/stores/ai-key";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -18,6 +19,7 @@ import AiKeyPanel from "./AiKeyPanel.vue";
 const emit = defineEmits<{ close: [] }>();
 const store = useScoreStore();
 const keyStore = useAiKeyStore();
+const diagnostics = useDiagnosticsStore();
 
 type Stage = "prompt" | "working" | "preview";
 
@@ -99,6 +101,10 @@ function accept() {
 	if (!score) return;
 	// loadScore snapshots first, so this stays undoable.
 	store.loadScore(score);
+	diagnostics.record("ai_used", {
+		task: "compose",
+		parts: score.parts.length,
+	});
 	toast.success(`Loaded "${score.title}"`);
 	emit("close");
 }

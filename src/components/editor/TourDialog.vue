@@ -9,10 +9,12 @@ import { ArrowLeft, ArrowRight, X } from "lucide-vue-next";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
 import { TOUR_STEPS } from "@/core/help";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useSettingsStore } from "@/stores/settings";
 
 const emit = defineEmits<{ close: [] }>();
 const settings = useSettingsStore();
+const diagnostics = useDiagnosticsStore();
 
 const stepIndex = ref(0);
 const card = ref<HTMLElement>();
@@ -62,6 +64,10 @@ function move(delta: number) {
 
 function finish() {
 	settings.markTourSeen();
+	diagnostics.record("tour_finished", {
+		steps: stepIndex.value + 1,
+		last: isLast.value,
+	});
 	emit("close");
 }
 
@@ -80,6 +86,7 @@ function onKeyDown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+	diagnostics.record("tour_started");
 	void nextTick(() => {
 		measure();
 		card.value?.focus();

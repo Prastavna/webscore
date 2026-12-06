@@ -13,6 +13,7 @@ import { exportMidi, importMidi } from "@/core/smf";
 import { exportWebscore, importWebscore } from "@/core/webscore";
 import { exportPng, exportSvg } from "@/lib/export-image";
 import { clearPrintPages, preparePrintPages } from "@/lib/print-sheet";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -29,6 +30,7 @@ function download(filename: string, content: BlobPart, type: string) {
 export function useScoreActions() {
 	const store = useScoreStore();
 	const ui = useUiStore();
+	const diagnostics = useDiagnosticsStore();
 
 	function hasContent(): boolean {
 		return store.score.parts.some((p) => partEvents(p).length > 0);
@@ -76,6 +78,7 @@ export function useScoreActions() {
 			return;
 		}
 		store.loadScore(example.build());
+		diagnostics.record("sample_opened", { example: example.id });
 		toast.success(`Loaded "${store.score.title}"`);
 	}
 
@@ -87,6 +90,7 @@ export function useScoreActions() {
 			"application/vnd.recordare.musicxml+xml",
 		);
 		toast.success("MusicXML exported");
+		diagnostics.record("score_exported", { format: "musicxml" });
 	}
 
 	/** A safe stem for a downloaded file, from whatever the score is called. */
@@ -102,6 +106,7 @@ export function useScoreActions() {
 				"application/json",
 			);
 			toast.success("Score file exported");
+			diagnostics.record("score_exported", { format: "webscore" });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Export failed");
 		}
@@ -120,6 +125,7 @@ export function useScoreActions() {
 				const score = importWebscore(await file.text());
 				if (!confirmReplace("the imported .webscore file")) return;
 				store.loadScore(score);
+				diagnostics.record("score_imported", { format: "webscore" });
 				toast.success(`Imported "${store.score.title}"`);
 			} catch (err) {
 				toast.error(err instanceof Error ? err.message : "Import failed");
@@ -132,6 +138,7 @@ export function useScoreActions() {
 		try {
 			exportSvg(`${fileStem()}.svg`);
 			toast.success("SVG image exported");
+			diagnostics.record("score_exported", { format: "svg" });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Export failed");
 		}
@@ -141,6 +148,7 @@ export function useScoreActions() {
 		try {
 			await exportPng(`${fileStem()}.png`);
 			toast.success("PNG image exported");
+			diagnostics.record("score_exported", { format: "png" });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Export failed");
 		}
@@ -150,6 +158,7 @@ export function useScoreActions() {
 		try {
 			download(`${fileStem()}.mid`, exportMidi(store.score), "audio/midi");
 			toast.success("MIDI file exported");
+			diagnostics.record("score_exported", { format: "midi" });
 		} catch (err) {
 			toast.error(err instanceof Error ? err.message : "Export failed");
 		}
@@ -167,6 +176,7 @@ export function useScoreActions() {
 				const score = importMidi(bytes);
 				if (!confirmReplace("the imported MIDI file")) return;
 				store.loadScore(score);
+				diagnostics.record("score_imported", { format: "midi" });
 				toast.success(`Imported "${store.score.title}"`);
 			} catch (err) {
 				toast.error(err instanceof Error ? err.message : "Import failed");
@@ -187,6 +197,7 @@ export function useScoreActions() {
 				const score = importMusicXml(await file.text());
 				if (!confirmReplace("the imported MusicXML file")) return;
 				store.loadScore(score);
+				diagnostics.record("score_imported", { format: "musicxml" });
 				toast.success(`Imported "${store.score.title}"`);
 			} catch (err) {
 				toast.error(err instanceof Error ? err.message : "Import failed");
@@ -216,6 +227,9 @@ export function useScoreActions() {
 			clearPrintPages();
 		};
 		window.addEventListener("afterprint", clear, { once: true });
+		diagnostics.record("score_printed", {
+			pages: document.querySelectorAll("#print-pages .print-page").length,
+		});
 		toast.info("Choose 'Save as PDF' in the print dialog");
 		// One tick so the page and the toast paint before the modal dialog
 		// blocks the window.

@@ -1653,6 +1653,14 @@ export function useCommands(): ComputedRef<Command[]> {
 				"preferences options configure default instrument rail width sidebar key",
 			run: () => ui.openOverlay("settings"),
 		});
+		list.push({
+			id: "diagnostics",
+			title: "Open privacy and diagnostics",
+			hint: "Opt-in usage events, the local error log and an export",
+			section: "Settings",
+			keywords: "privacy telemetry analytics errors log diagnostics opt in",
+			run: () => ui.openOverlay("diagnostics"),
+		});
 
 		// ---- Help ----
 		list.push(

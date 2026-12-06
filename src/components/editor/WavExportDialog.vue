@@ -8,6 +8,7 @@ import { toast } from "vue-sonner";
 
 import { renderScoreToWav, scoreDurationSeconds } from "@/core/audio-export";
 import { partIsAudible } from "@/core/mix";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -15,6 +16,7 @@ import DialogShell from "../ui/DialogShell.vue";
 const emit = defineEmits<{ close: [] }>();
 
 const store = useScoreStore();
+const diagnostics = useDiagnosticsStore();
 const mode = ref<"mix" | "stems">("mix");
 const busy = ref(false);
 const progress = ref(0);
@@ -77,6 +79,11 @@ async function start() {
 				? `Exported ${files[0].filename}`
 				: `Exported ${files.length} stems`,
 		);
+		diagnostics.record("score_exported", {
+			format: "wav",
+			files: files.length,
+			stems: mode.value === "stems",
+		});
 		emit("close");
 	} catch (err) {
 		if (err instanceof DOMException && err.name === "AbortError") {

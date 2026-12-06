@@ -30,6 +30,7 @@ import {
 	selectionPrompts,
 } from "@/lib/ai-selection";
 import { useAiKeyStore } from "@/stores/ai-key";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -38,6 +39,7 @@ import AiKeyPanel from "./AiKeyPanel.vue";
 const emit = defineEmits<{ close: [] }>();
 const store = useScoreStore();
 const keyStore = useAiKeyStore();
+const diagnostics = useDiagnosticsStore();
 
 type Stage = "prompt" | "working" | "preview";
 
@@ -172,6 +174,10 @@ function apply() {
 	} else {
 		toast.info("Nothing to apply — the suggestions are for reading.");
 	}
+	diagnostics.record("ai_used", {
+		task: current.task,
+		bars: current.barCount,
+	});
 	emit("close");
 }
 

@@ -10,6 +10,7 @@ import { computed } from "vue";
 import { useScoreActions } from "@/composables/useScoreActions";
 import { INSTRUMENTS } from "@/core/instruments";
 import { useAuthStore } from "@/stores/auth";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import {
 	RAIL_DEFAULT,
 	RAIL_MAX,
@@ -26,6 +27,7 @@ const emit = defineEmits<{ close: [] }>();
 
 const settings = useSettingsStore();
 const authStore = useAuthStore();
+const diagnostics = useDiagnosticsStore();
 const ui = useUiStore();
 const actions = useScoreActions();
 
@@ -164,6 +166,35 @@ const handleSignOut = async () => {
 			<section>
 				<h3 class="stamp mb-1.5">AI</h3>
 				<AiKeyPanel />
+			</section>
+
+			<section>
+				<h3 class="stamp mb-1.5">Privacy and diagnostics</h3>
+				<label class="flex items-start gap-2">
+					<input
+						type="checkbox"
+						class="mt-0.5"
+						:checked="diagnostics.enabled"
+						@change="
+							diagnostics.setEnabled(
+								($event.target as HTMLInputElement).checked,
+							)
+						"
+					/>
+					<span class="text-[11.5px] leading-snug text-ink-2">
+						Share anonymous usage events
+						<span class="block text-[11px] text-ink-3">
+							Counts of actions such as “score played” or “WAV exported”. No
+							score, title, note, key or account. Off by default.
+						</span>
+					</span>
+				</label>
+				<button
+					class="btn mt-2 text-[11.5px]"
+					@click="ui.openOverlay('diagnostics')"
+				>
+					Open the local log
+				</button>
 			</section>
 
 			<section>

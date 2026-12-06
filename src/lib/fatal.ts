@@ -7,6 +7,8 @@
 // symptom would make the recovery screen less useful, not more.
 import { shallowRef } from "vue";
 
+import { recordDiagnosticError } from "@/lib/diagnostics";
+
 export interface FatalError {
 	message: string;
 	detail?: string;
@@ -93,6 +95,14 @@ export function reportFatal(error: unknown, context?: string): void {
 		);
 	} catch {
 		// A broken console must not be able to prevent recovery.
+	}
+
+	// Keep a local copy for a bug report. This never leaves the browser on its
+	// own; the diagnostics panel decides whether sharing is on.
+	try {
+		recordDiagnosticError(error, context);
+	} catch {
+		// Logging must not be able to prevent recovery either.
 	}
 
 	const current = fatalError.value;

@@ -85,6 +85,7 @@ import { soundbank } from "@/core/soundbank";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { usePracticeStore } from "@/stores/practice";
 import {
 	readDefaultInstrumentId,
@@ -774,6 +775,9 @@ export const useScoreStore = defineStore("score", {
 					this.cloudId = await createCloudScore(plain);
 				}
 				this.cloudDirty = false;
+				useDiagnosticsStore().record("cloud_saved", {
+					created: this.cloudId === null,
+				});
 				toast.success(`Saved "${this.score.title || "Untitled Score"}"`);
 			} catch (err) {
 				// A connection that dropped is not a lost score: the local copy is
@@ -2101,6 +2105,9 @@ export const useScoreStore = defineStore("score", {
 			const staff = this.currentStaff;
 			if (!part || !staff) return;
 			const events = staffVoice(staff, this.cursor.voiceIndex);
+			const wasEmpty = this.score.parts.every(
+				(candidate) => partEvents(candidate).length === 0,
+			);
 			this.snapshot(event.rest ? "Write a rest" : "Write a note");
 			const idx = this.cursor.eventIndex;
 			if (chord && idx > 0 && !event.rest) {
@@ -2132,6 +2139,12 @@ export const useScoreStore = defineStore("score", {
 				events.push(event);
 			}
 			this.cursor.eventIndex = idx + 1;
+			if (wasEmpty && !event.rest) {
+				useDiagnosticsStore().record("first_note", {
+					instrument: part.instrumentId,
+					entry: getInstrument(part.instrumentId).entryModel,
+				});
+			}
 		},
 
 		makeEvent(notes: NotePitch[], rest = false): ScoreEvent {
@@ -2649,6 +2662,13 @@ export const useScoreStore = defineStore("score", {
 				} else {
 					toast.info("Nothing to play yet — the score is empty.");
 				}
+			} else {
+				useDiagnosticsStore().record("score_played", {
+					parts: this.score.parts.length,
+					loop: loopRange !== null,
+					speed: practice.speed,
+					countIn: practice.countIn,
+				});
 			}
 		},
 

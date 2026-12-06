@@ -8,6 +8,7 @@ import { useEditorKeys } from "@/composables/useEditorKeys";
 import { player } from "@/core/playback";
 import { fatalError, reportFatal } from "@/lib/fatal";
 import { useAuthStore } from "@/stores/auth";
+import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
@@ -19,6 +20,7 @@ import AudioImportDialog from "./components/editor/AudioImportDialog.vue";
 import ChartSheet from "./components/editor/ChartSheet.vue";
 import CommandPalette from "./components/editor/CommandPalette.vue";
 import ContextTip from "./components/editor/ContextTip.vue";
+import DiagnosticsDialog from "./components/editor/DiagnosticsDialog.vue";
 import FirstRunDialog from "./components/editor/FirstRunDialog.vue";
 import HelpDialog from "./components/editor/HelpDialog.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
@@ -39,6 +41,7 @@ const authStore = useAuthStore();
 const scoreStore = useScoreStore();
 const midiStore = useMidiStore();
 const settings = useSettingsStore();
+const diagnostics = useDiagnosticsStore();
 const ui = useUiStore();
 
 useEditorKeys();
@@ -70,6 +73,11 @@ function closeOverlay() {
 
 onMounted(() => {
 	void authStore.initAuth();
+	diagnostics.record("app_open", {
+		online: typeof navigator !== "undefined" ? navigator.onLine : true,
+		cloud: authStore.cloudConfigured,
+		installable: typeof window !== "undefined" && "serviceWorker" in navigator,
+	});
 	// Silent: this only reconnects when MIDI was already allowed for this site,
 	// so nobody gets a permission prompt they did not ask for.
 	void midiStore.restore();
@@ -151,6 +159,10 @@ onBeforeUnmount(() => {
 		<HelpDialog v-if="ui.overlay === 'help'" @close="closeOverlay()" />
 		<ScoreTextDialog
 			v-if="ui.overlay === 'score-text'"
+			@close="closeOverlay()"
+		/>
+		<DiagnosticsDialog
+			v-if="ui.overlay === 'diagnostics'"
 			@close="closeOverlay()"
 		/>
 		<TourDialog v-if="ui.overlay === 'tour'" @close="closeOverlay()" />

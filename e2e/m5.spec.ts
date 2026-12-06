@@ -210,9 +210,7 @@ test("keyboard focus reaches the score and the score reads as text", async ({
 	await page
 		.getByRole("combobox", { name: "Search commands" })
 		.fill("Read the score as text");
-	await page
-		.getByRole("option", { name: /Read the score as text/ })
-		.click();
+	await page.getByRole("option", { name: /Read the score as text/ }).click();
 	const dialog = page.getByRole("dialog");
 	await expect(
 		dialog.getByRole("heading", { name: "Read the score as text" }),
@@ -221,6 +219,50 @@ test("keyboard focus reaches the score and the score reads as text", async ({
 	await expect(dialog).toContainText("quarter");
 	await expect(dialog.getByLabel("Score text")).toBeFocused();
 	await page.keyboard.press("Escape");
+});
+
+test("diagnostics are opt-in and show the local funnel", async ({ page }) => {
+	await page.goto("/");
+	await expect(page.locator(SCORE)).toBeVisible();
+	await dismissStartupUi(page);
+
+	const open = async () => {
+		await page.getByRole("button", { name: "Run a command" }).click();
+		await page
+			.getByRole("combobox", { name: "Search commands" })
+			.fill("Open privacy and diagnostics");
+		await page
+			.getByRole("option", { name: /Open privacy and diagnostics/ })
+			.first()
+			.click();
+		return page.getByRole("dialog");
+	};
+
+	let dialog = await open();
+	await expect(
+		dialog.getByRole("heading", { name: "Privacy and diagnostics" }),
+	).toBeVisible();
+	const share = dialog.getByRole("checkbox", {
+		name: /Share anonymous usage events/,
+	});
+	await expect(share).not.toBeChecked();
+	await expect(dialog).toContainText("No remote endpoint is configured");
+	await share.check();
+	await page.keyboard.press("Escape");
+
+	// A first note becomes one local funnel event, with no score content.
+	await page.locator(SCORE).click({ position: { x: 80, y: 60 } });
+	await page.keyboard.press("c");
+
+	dialog = await open();
+	await expect(dialog).toContainText("first_note");
+	await expect(dialog).toContainText("Events");
+	await expect(
+		dialog.getByRole("button", { name: /Export/ }),
+	).toBeVisible();
+	await expect(
+		dialog.getByRole("button", { name: /Send now/ }),
+	).toHaveCount(0);
 });
 
 test("a long score draws a window and moves the caret without re-engraving", async ({
