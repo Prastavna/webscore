@@ -12,7 +12,9 @@ export type InstrumentFamily =
 	| "keys"
 	| "percussion"
 	| "vocal"
-	| "melodic";
+	| "strings"
+	| "winds"
+	| "brass";
 
 export interface InstrumentDef {
 	id: string;
@@ -34,6 +36,12 @@ export interface InstrumentDef {
 	strings?: number[];
 	/** Semitones added to sounding pitch for display on the staff (guitar is written an octave up). */
 	displayTranspose: number;
+	/**
+	 * Chromatic transposition: semitones added to a sounding pitch to get the
+	 * written pitch a player reads. Bb clarinet is +2, Eb alto sax +9. Zero or
+	 * absent means a concert-pitch instrument (apart from `displayTranspose`).
+	 */
+	transposition?: number;
 	playback: PlaybackKind;
 	midiProgram: number;
 	/** Default midi for the first entered note. */
@@ -114,6 +122,45 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		range: [21, 108],
 	},
 	{
+		id: "organ",
+		name: "Organ",
+		family: "keys",
+		clef: "treble",
+		clefs: ["treble", "bass"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		playback: "synth",
+		midiProgram: 20,
+		defaultMidi: 60,
+		range: [36, 96],
+	},
+	{
+		id: "synth",
+		name: "Synth",
+		family: "keys",
+		clef: "treble",
+		clefs: ["treble"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		playback: "synth",
+		midiProgram: 81,
+		defaultMidi: 60,
+		range: [0, 127],
+	},
+	{
+		id: "marimba",
+		name: "Marimba",
+		family: "keys",
+		clef: "treble",
+		clefs: ["treble"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		playback: "synth",
+		midiProgram: 13,
+		defaultMidi: 60,
+		range: [45, 96],
+	},
+	{
 		id: "voice",
 		name: "Voice",
 		family: "vocal",
@@ -129,7 +176,7 @@ export const INSTRUMENTS: InstrumentDef[] = [
 	{
 		id: "violin",
 		name: "Violin",
-		family: "melodic",
+		family: "strings",
 		clef: "treble",
 		clefs: ["treble"],
 		entryModel: "letter",
@@ -140,9 +187,49 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		range: [55, 100],
 	},
 	{
+		id: "viola",
+		name: "Viola",
+		family: "strings",
+		clef: "alto",
+		clefs: ["alto"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		playback: "synth",
+		midiProgram: 42,
+		defaultMidi: 60,
+		range: [48, 88],
+	},
+	{
+		id: "cello",
+		name: "Cello",
+		family: "strings",
+		clef: "bass",
+		clefs: ["bass"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		playback: "synth",
+		midiProgram: 43,
+		defaultMidi: 48,
+		range: [36, 76],
+	},
+	{
+		id: "doublebass",
+		name: "Double Bass",
+		family: "strings",
+		clef: "bass",
+		clefs: ["bass"],
+		entryModel: "letter",
+		// Written an octave above sounding, like the guitar.
+		displayTranspose: 12,
+		playback: "synth",
+		midiProgram: 44,
+		defaultMidi: 40,
+		range: [28, 67],
+	},
+	{
 		id: "flute",
 		name: "Flute",
-		family: "melodic",
+		family: "winds",
 		clef: "treble",
 		clefs: ["treble"],
 		entryModel: "letter",
@@ -151,6 +238,80 @@ export const INSTRUMENTS: InstrumentDef[] = [
 		midiProgram: 74,
 		defaultMidi: 72,
 		range: [60, 96],
+	},
+	{
+		id: "clarinet",
+		name: "Clarinet in B♭",
+		family: "winds",
+		clef: "treble",
+		clefs: ["treble"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		// Written C sounds Bb, so the written pitch is two semitones higher.
+		transposition: 2,
+		playback: "synth",
+		midiProgram: 72,
+		defaultMidi: 62,
+		range: [50, 94],
+	},
+	{
+		id: "altsax",
+		name: "Alto Sax in E♭",
+		family: "winds",
+		clef: "treble",
+		clefs: ["treble"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		// Written C sounds Eb a major sixth below.
+		transposition: 9,
+		playback: "synth",
+		midiProgram: 66,
+		defaultMidi: 63,
+		range: [49, 81],
+	},
+	{
+		id: "tenorsax",
+		name: "Tenor Sax in B♭",
+		family: "winds",
+		clef: "treble",
+		clefs: ["treble"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		// A major ninth above sounding.
+		transposition: 14,
+		playback: "synth",
+		midiProgram: 67,
+		defaultMidi: 58,
+		range: [44, 75],
+	},
+	{
+		id: "horn",
+		name: "Horn in F",
+		family: "brass",
+		clef: "treble",
+		clefs: ["treble"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		// Written C sounds F a perfect fifth below.
+		transposition: 7,
+		playback: "synth",
+		midiProgram: 61,
+		defaultMidi: 53,
+		range: [46, 77],
+	},
+	{
+		id: "trumpet",
+		name: "Trumpet in B♭",
+		family: "brass",
+		clef: "treble",
+		clefs: ["treble"],
+		entryModel: "letter",
+		displayTranspose: 0,
+		transposition: 2,
+		playback: "synth",
+		midiProgram: 57,
+		defaultMidi: 62,
+		range: [50, 82],
 	},
 	{
 		id: "drums",
@@ -178,6 +339,30 @@ export function tuningFor(part: {
 	tuning?: number[];
 }): number[] | null {
 	return part.tuning ?? defaultTuning(part.instrumentId);
+}
+
+/**
+ * Semitones added to a sounding pitch to get the written pitch for an
+ * instrument. This is the octave convention (guitar, double bass) plus any
+ * chromatic transposition (clarinet, sax, horn).
+ */
+export function instrumentWrittenTranspose(instr: InstrumentDef): number {
+	return instr.displayTranspose + (instr.transposition ?? 0);
+}
+
+/**
+ * The written offset for a part. A part imported from a file can carry its own
+ * transposition; otherwise it follows the instrument registry, so changing the
+ * instrument changes how the staff reads.
+ */
+export function writtenTransposeFor(part: {
+	instrumentId: string;
+	writtenTranspose?: number;
+}): number {
+	return (
+		part.writtenTranspose ??
+		instrumentWrittenTranspose(getInstrument(part.instrumentId))
+	);
 }
 
 export function getInstrument(id: string): InstrumentDef {

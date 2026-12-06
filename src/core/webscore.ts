@@ -13,20 +13,25 @@
 // staves gains the empty second one.
 import { DRUMS, INSTRUMENTS, getInstrument } from "./instruments";
 import {
+	type Articulation,
 	type Clef,
 	type DrumKey,
 	type Duration,
+	type Dynamic,
 	type Lyric,
+	type MeasureMark,
 	type NotePitch,
 	type Part,
 	type Score,
 	type ScoreEvent,
+	type ScoreLayout,
 	type Staff,
 	type TimeSignature,
+	measureTicks,
 	newId,
 } from "./model";
 
-export const WEBSCORE_SCHEMA_VERSION = 2;
+export const WEBSCORE_SCHEMA_VERSION = 3;
 
 export interface WebscoreFile {
 	schemaVersion: number;
@@ -37,7 +42,23 @@ export interface WebscoreFile {
 
 const DURATIONS = new Set<Duration>(["w", "h", "q", "8", "16", "32"]);
 const BEAT_VALUES = new Set([2, 4, 8, 16]);
-const CLEFS = new Set<Clef>(["treble", "bass", "percussion"]);
+const CLEFS = new Set<Clef>(["treble", "bass", "alto", "tenor", "percussion"]);
+const DYNAMICS = new Set<Dynamic>([
+	"ppp",
+	"pp",
+	"p",
+	"mp",
+	"mf",
+	"f",
+	"ff",
+	"fff",
+]);
+const ARTICULATIONS = new Set<Articulation>([
+	"staccato",
+	"accent",
+	"tenuto",
+	"marcato",
+]);
 const DRUM_KEYS = new Set<string>(DRUMS.map((drum) => drum.key));
 const INSTRUMENT_IDS = new Set(INSTRUMENTS.map((instrument) => instrument.id));
 
@@ -61,7 +82,7 @@ function isWholeNumber(value: unknown): value is number {
  * omission here rather than a silent change in output.
  */
 function scoreSnapshot(score: Score): Score {
-	return {
+	const snapshot: Score = {
 		title: score.title,
 		composer: score.composer,
 		tempo: score.tempo,
@@ -71,39 +92,65 @@ function scoreSnapshot(score: Score): Score {
 		},
 		keyFifths: score.keyFifths,
 		parts: score.parts.map((part) => {
-			const snapshot: Part = {
+			const partCopy: Part = {
 				id: part.id,
 				instrumentId: part.instrumentId,
 				name: part.name,
-				staves: part.staves.map((staff) => ({
-					id: staff.id,
-					clef: staff.clef,
-					events: staff.events.map((event) => {
-						const copy: ScoreEvent = {
-							id: event.id,
-							duration: event.duration,
-							dotted: event.dotted,
-							rest: event.rest,
-							notes: event.notes.map((note) => ({ ...note })),
-						};
-						if (event.triplet !== undefined) copy.triplet = event.triplet;
-						if (event.graceNotes !== undefined) {
-							copy.graceNotes = event.graceNotes.map((note) => ({ ...note }));
-						}
-						if (event.tremolo !== undefined) copy.tremolo = event.tremolo;
-						if (event.lyrics !== undefined) {
-							copy.lyrics = event.lyrics.map((lyric) => ({ ...lyric }));
-						}
-						return copy;
-					}),
-				})),
+				staves: part.staves.map((staff) => {
+					const staffCopy: Staff = {
+						id: staff.id,
+						clef: staff.clef,
+						events: staff.events.map(snapshotEvent),
+					};
+					if (staff.voices?.length) {
+						staffCopy.voices = staff.voices.map((voice) =>
+							voice.map(snapshotEvent),
+						);
+					}
+					return staffCopy;
+				}),
 			};
-			if (part.kitId !== undefined) snapshot.kitId = part.kitId;
-			if (part.tuning !== undefined) snapshot.tuning = [...part.tuning];
-			if (part.capo !== undefined) snapshot.capo = part.capo;
-			return snapshot;
+			if (part.kitId !== undefined) partCopy.kitId = part.kitId;
+			if (part.tuning !== undefined) partCopy.tuning = [...part.tuning];
+			if (part.capo !== undefined) partCopy.capo = part.capo;
+			if (part.writtenTranspose !== undefined) {
+				partCopy.writtenTranspose = part.writtenTranspose;
+			}
+			return partCopy;
 		}),
 	};
+	if (score.pickup !== undefined) snapshot.pickup = score.pickup;
+	if (score.marks !== undefined) {
+		snapshot.marks = score.marks.map((mark) => ({ ...mark }));
+	}
+	if (score.layout !== undefined) snapshot.layout = { ...score.layout };
+	return snapshot;
+}
+
+function snapshotEvent(event: ScoreEvent): ScoreEvent {
+	const copy: ScoreEvent = {
+		id: event.id,
+		duration: event.duration,
+		dotted: event.dotted,
+		rest: event.rest,
+		notes: event.notes.map((note) => ({ ...note })),
+	};
+	if (event.triplet !== undefined) copy.triplet = event.triplet;
+	if (event.graceNotes !== undefined) {
+		copy.graceNotes = event.graceNotes.map((note) => ({ ...note }));
+	}
+	if (event.tremolo !== undefined) copy.tremolo = event.tremolo;
+	if (event.lyrics !== undefined) {
+		copy.lyrics = event.lyrics.map((lyric) => ({ ...lyric }));
+	}
+	if (event.tieToNext !== undefined) copy.tieToNext = event.tieToNext;
+	if (event.slurStart !== undefined) copy.slurStart = event.slurStart;
+	if (event.slurEnd !== undefined) copy.slurEnd = event.slurEnd;
+	if (event.dynamic !== undefined) copy.dynamic = event.dynamic;
+	if (event.articulations !== undefined) {
+		copy.articulations = [...event.articulations];
+	}
+	return copy;
 }
 
 /**
@@ -179,7 +226,7 @@ function readScore(value: unknown): Score {
 		invalid("The score must have at least one part.");
 	}
 
-	return {
+	const score: Score = {
 		title,
 		composer,
 		tempo,
@@ -187,6 +234,29 @@ function readScore(value: unknown): Score {
 		keyFifths,
 		parts: parts.map((part, i) => readPart(part, `parts[${i}]`)),
 	};
+	if (value.pickup !== undefined) {
+		if (
+			!isWholeNumber(value.pickup) ||
+			value.pickup <= 0 ||
+			value.pickup >= measureTicks(timeSig)
+		) {
+			invalid(
+				"The score's pickup must be a whole number of ticks shorter than one measure.",
+			);
+		}
+		score.pickup = value.pickup;
+	}
+	if (value.marks !== undefined) {
+		if (!Array.isArray(value.marks))
+			invalid("The score's marks must be an array.");
+		score.marks = value.marks.map((mark, i) =>
+			readMeasureMark(mark, `marks[${i}]`),
+		);
+	}
+	if (value.layout !== undefined) {
+		score.layout = readLayout(value.layout, "layout");
+	}
+	return score;
 }
 
 function readTimeSignature(value: unknown): TimeSignature {
@@ -202,6 +272,103 @@ function readTimeSignature(value: unknown): TimeSignature {
 		invalid("The score's timeSig.beatValue must be 2, 4, 8 or 16.");
 	}
 	return { beats, beatValue };
+}
+
+function readMeasureMark(value: unknown, path: string): MeasureMark {
+	if (!isRecord(value)) invalid(`${path} must be an object.`);
+	if (!isWholeNumber(value.measure) || value.measure < 0) {
+		invalid(`${path}.measure must be a whole number of 0 or more.`);
+	}
+	const mark: MeasureMark = { measure: value.measure };
+	for (const flag of [
+		"repeatStart",
+		"endingStop",
+		"segno",
+		"coda",
+		"toCoda",
+		"fine",
+		"dcAlFine",
+		"dsAlCoda",
+	] as const) {
+		if (value[flag] !== undefined) {
+			if (typeof value[flag] !== "boolean") {
+				invalid(`${path}.${flag} must be true or false.`);
+			}
+			if (value[flag]) mark[flag] = true;
+		}
+	}
+	if (value.repeatEnd !== undefined) {
+		if (!isWholeNumber(value.repeatEnd) || value.repeatEnd < 2) {
+			invalid(`${path}.repeatEnd must be a whole number of 2 or more.`);
+		}
+		mark.repeatEnd = value.repeatEnd;
+	}
+	if (value.endingStart !== undefined) {
+		if (!isWholeNumber(value.endingStart) || value.endingStart < 1) {
+			invalid(`${path}.endingStart must be a whole number of 1 or more.`);
+		}
+		mark.endingStart = value.endingStart;
+	}
+	for (const field of ["rehearsal", "section", "text"] as const) {
+		if (value[field] !== undefined) {
+			if (typeof value[field] !== "string") {
+				invalid(`${path}.${field} must be text.`);
+			}
+			if (value[field] as string) mark[field] = value[field] as string;
+		}
+	}
+	if (value.tempo !== undefined) {
+		if (
+			typeof value.tempo !== "number" ||
+			!Number.isFinite(value.tempo) ||
+			value.tempo < 20 ||
+			value.tempo > 400
+		) {
+			invalid(`${path}.tempo must be between 20 and 400.`);
+		}
+		mark.tempo = Math.round(value.tempo);
+	}
+	return mark;
+}
+
+function readLayout(value: unknown, path: string): ScoreLayout {
+	if (!isRecord(value)) invalid(`${path} must be an object.`);
+	const layout: ScoreLayout = {};
+	if (value.pageSize !== undefined) {
+		if (value.pageSize !== "letter" && value.pageSize !== "a4") {
+			invalid(`${path}.pageSize must be "letter" or "a4".`);
+		}
+		layout.pageSize = value.pageSize;
+	}
+	for (const flag of ["landscape", "titleBlock", "pageNumbers"] as const) {
+		if (value[flag] !== undefined) {
+			if (typeof value[flag] !== "boolean") {
+				invalid(`${path}.${flag} must be true or false.`);
+			}
+			layout[flag] = value[flag];
+		}
+	}
+	if (value.margin !== undefined) {
+		if (
+			!isWholeNumber(value.margin) ||
+			value.margin < 0 ||
+			value.margin > 200
+		) {
+			invalid(`${path}.margin must be a whole number from 0 to 200.`);
+		}
+		layout.margin = value.margin;
+	}
+	if (value.systemsPerPage !== undefined) {
+		if (
+			!isWholeNumber(value.systemsPerPage) ||
+			value.systemsPerPage < 1 ||
+			value.systemsPerPage > 12
+		) {
+			invalid(`${path}.systemsPerPage must be a whole number from 1 to 12.`);
+		}
+		layout.systemsPerPage = value.systemsPerPage;
+	}
+	return layout;
 }
 
 function readPart(value: unknown, path: string): Part {
@@ -264,6 +431,18 @@ function readPart(value: unknown, path: string): Part {
 		}
 		part.capo = value.capo;
 	}
+	if (value.writtenTranspose !== undefined) {
+		if (
+			!isWholeNumber(value.writtenTranspose) ||
+			value.writtenTranspose < -48 ||
+			value.writtenTranspose > 48
+		) {
+			invalid(
+				`${path}.writtenTranspose must be a whole number from -48 to 48.`,
+			);
+		}
+		part.writtenTranspose = value.writtenTranspose;
+	}
 	// A tuning belongs to a fretboard. A file that carries one on a keyboard is
 	// not wrong so much as meaningless; drop it rather than draw a tab staff.
 	if (!getInstrument(instrumentId).strings) {
@@ -306,15 +485,29 @@ function readStaff(value: unknown, path: string): Staff {
 	if (!isRecord(value)) invalid(`${path} must be an object.`);
 	const clef = value.clef;
 	if (typeof clef !== "string" || !CLEFS.has(clef as Clef)) {
-		invalid(`${path}.clef must be treble, bass or percussion.`);
+		invalid(`${path}.clef must be treble, bass, alto, tenor or percussion.`);
 	}
 	const events = value.events;
 	if (!Array.isArray(events)) invalid(`${path}.events must be an array.`);
-	return {
+	const staff: Staff = {
 		id: typeof value.id === "string" && value.id ? value.id : newId(),
 		clef: clef as Clef,
 		events: events.map((event, i) => readEvent(event, `${path}.events[${i}]`)),
 	};
+	if (value.voices !== undefined) {
+		if (!Array.isArray(value.voices)) {
+			invalid(`${path}.voices must be an array.`);
+		}
+		staff.voices = value.voices.map((voice, v) => {
+			if (!Array.isArray(voice)) {
+				invalid(`${path}.voices[${v}] must be an array.`);
+			}
+			return voice.map((event, i) =>
+				readEvent(event, `${path}.voices[${v}][${i}]`),
+			);
+		});
+	}
+	return staff;
 }
 
 function readEvent(value: unknown, path: string): ScoreEvent {
@@ -372,6 +565,33 @@ function readEvent(value: unknown, path: string): ScoreEvent {
 		event.lyrics = value.lyrics.map((lyric, i) =>
 			readLyric(lyric, `${path}.lyrics[${i}]`),
 		);
+	}
+	for (const flag of ["tieToNext", "slurStart", "slurEnd"] as const) {
+		if (value[flag] !== undefined) {
+			event[flag] = readOptionalBoolean(value[flag], false, `${path}.${flag}`);
+		}
+	}
+	if (value.dynamic !== undefined) {
+		if (
+			typeof value.dynamic !== "string" ||
+			!DYNAMICS.has(value.dynamic as Dynamic)
+		) {
+			invalid(`${path}.dynamic must be ppp, pp, p, mp, mf, f, ff or fff.`);
+		}
+		event.dynamic = value.dynamic as Dynamic;
+	}
+	if (value.articulations !== undefined) {
+		if (!Array.isArray(value.articulations)) {
+			invalid(`${path}.articulations must be an array.`);
+		}
+		event.articulations = value.articulations.map((a, i) => {
+			if (typeof a !== "string" || !ARTICULATIONS.has(a as Articulation)) {
+				invalid(
+					`${path}.articulations[${i}] must be staccato, accent, tenuto or marcato.`,
+				);
+			}
+			return a as Articulation;
+		});
 	}
 	return event;
 }

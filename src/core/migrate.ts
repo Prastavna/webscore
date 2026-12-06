@@ -10,20 +10,41 @@
 // instrument means now, not a separate mode the reader has to ask for.
 import { getInstrument } from "./instruments";
 import {
+	type Articulation,
 	type Clef,
+	type Dynamic,
 	type Lyric,
+	type MeasureMark,
 	type NotePitch,
 	type Part,
 	type Score,
 	type ScoreEvent,
+	type ScoreLayout,
 	type Staff,
 	DURATIONS,
 	type Duration,
+	measureTicks,
 	newId,
 	newStaff,
 } from "./model";
 
-const CLEFS = new Set<Clef>(["treble", "bass", "percussion"]);
+const CLEFS = new Set<Clef>(["treble", "bass", "alto", "tenor", "percussion"]);
+const DYNAMICS = new Set<Dynamic>([
+	"ppp",
+	"pp",
+	"p",
+	"mp",
+	"mf",
+	"f",
+	"ff",
+	"fff",
+]);
+const ARTICULATIONS = new Set<Articulation>([
+	"staccato",
+	"accent",
+	"tenuto",
+	"marcato",
+]);
 const DRUM_KEYS = new Set([
 	"kick",
 	"snare",
@@ -176,16 +197,39 @@ function readEvent(value: unknown): ScoreEvent {
 	}
 	const lyrics = readLyrics(value.lyrics);
 	if (lyrics) event.lyrics = lyrics;
+	if (value.tieToNext === true) event.tieToNext = true;
+	if (value.slurStart === true) event.slurStart = true;
+	if (value.slurEnd === true) event.slurEnd = true;
+	if (
+		typeof value.dynamic === "string" &&
+		DYNAMICS.has(value.dynamic as Dynamic)
+	) {
+		event.dynamic = value.dynamic as Dynamic;
+	}
+	if (Array.isArray(value.articulations)) {
+		const articulations = value.articulations.filter(
+			(a): a is Articulation =>
+				typeof a === "string" && ARTICULATIONS.has(a as Articulation),
+		);
+		if (articulations.length > 0) event.articulations = articulations;
+	}
 	return event;
 }
 
 function readStaff(value: unknown, fallbackClef: Clef): Staff {
 	if (!isRecord(value)) return newStaff(fallbackClef);
-	return {
+	const staff: Staff = {
 		id: typeof value.id === "string" && value.id ? value.id : newId(),
 		clef: clef(value.clef, fallbackClef),
 		events: Array.isArray(value.events) ? value.events.map(readEvent) : [],
 	};
+	if (Array.isArray(value.voices)) {
+		const voices = value.voices
+			.filter((voice) => Array.isArray(voice))
+			.map((voice) => (voice as unknown[]).map(readEvent));
+		if (voices.length > 0) staff.voices = voices;
+	}
+	return staff;
 }
 
 function readPart(value: unknown): Part | null {
@@ -226,6 +270,15 @@ function readPart(value: unknown): Part | null {
 	};
 
 	if (typeof value.kitId === "string") part.kitId = value.kitId;
+	if (
+		typeof value.writtenTranspose === "number" &&
+		Number.isFinite(value.writtenTranspose)
+	) {
+		part.writtenTranspose = Math.max(
+			-48,
+			Math.min(48, Math.round(value.writtenTranspose)),
+		);
+	}
 	if (instr.strings) {
 		if (
 			Array.isArray(value.tuning) &&
@@ -246,6 +299,92 @@ function readPart(value: unknown): Part | null {
 		}
 	}
 	return part;
+}
+
+function readMarks(value: unknown): MeasureMark[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const marks: MeasureMark[] = [];
+	for (const raw of value) {
+		if (!isRecord(raw)) continue;
+		if (typeof raw.measure !== "number" || !Number.isInteger(raw.measure)) {
+			continue;
+		}
+		const mark: MeasureMark = { measure: Math.max(0, raw.measure) };
+		if (raw.repeatStart === true) mark.repeatStart = true;
+		if (
+			typeof raw.repeatEnd === "number" &&
+			Number.isInteger(raw.repeatEnd) &&
+			raw.repeatEnd >= 2 &&
+			raw.repeatEnd <= 16
+		) {
+			mark.repeatEnd = raw.repeatEnd;
+		}
+		if (
+			typeof raw.endingStart === "number" &&
+			Number.isInteger(raw.endingStart) &&
+			raw.endingStart >= 1
+		) {
+			mark.endingStart = raw.endingStart;
+		}
+		if (raw.endingStop === true) mark.endingStop = true;
+		if (raw.segno === true) mark.segno = true;
+		if (raw.coda === true) mark.coda = true;
+		if (raw.toCoda === true) mark.toCoda = true;
+		if (raw.fine === true) mark.fine = true;
+		if (raw.dcAlFine === true) mark.dcAlFine = true;
+		if (raw.dsAlCoda === true) mark.dsAlCoda = true;
+		if (typeof raw.rehearsal === "string" && raw.rehearsal.trim()) {
+			mark.rehearsal = raw.rehearsal.trim();
+		}
+		if (typeof raw.section === "string" && raw.section.trim()) {
+			mark.section = raw.section.trim();
+		}
+		if (typeof raw.text === "string" && raw.text.trim()) {
+			mark.text = raw.text.trim();
+		}
+		if (
+			typeof raw.tempo === "number" &&
+			Number.isFinite(raw.tempo) &&
+			raw.tempo >= 20 &&
+			raw.tempo <= 400
+		) {
+			mark.tempo = Math.round(raw.tempo);
+		}
+		marks.push(mark);
+	}
+	return marks.length > 0 ? marks : undefined;
+}
+
+function readLayout(value: unknown): ScoreLayout | undefined {
+	if (!isRecord(value)) return undefined;
+	const layout: ScoreLayout = {};
+	if (value.pageSize === "letter" || value.pageSize === "a4") {
+		layout.pageSize = value.pageSize;
+	}
+	if (typeof value.landscape === "boolean") layout.landscape = value.landscape;
+	if (
+		typeof value.margin === "number" &&
+		Number.isFinite(value.margin) &&
+		value.margin >= 0 &&
+		value.margin <= 200
+	) {
+		layout.margin = Math.round(value.margin);
+	}
+	if (
+		typeof value.systemsPerPage === "number" &&
+		Number.isInteger(value.systemsPerPage) &&
+		value.systemsPerPage >= 1 &&
+		value.systemsPerPage <= 12
+	) {
+		layout.systemsPerPage = value.systemsPerPage;
+	}
+	if (typeof value.titleBlock === "boolean") {
+		layout.titleBlock = value.titleBlock;
+	}
+	if (typeof value.pageNumbers === "boolean") {
+		layout.pageNumbers = value.pageNumbers;
+	}
+	return Object.keys(layout).length > 0 ? layout : undefined;
 }
 
 /**
@@ -290,7 +429,7 @@ export function normalizeScore(value: unknown): Score {
 		});
 	}
 
-	return {
+	const score: Score = {
 		title: typeof raw.title === "string" ? raw.title : "Untitled Score",
 		composer: typeof raw.composer === "string" ? raw.composer : "",
 		tempo,
@@ -298,4 +437,17 @@ export function normalizeScore(value: unknown): Score {
 		keyFifths,
 		parts,
 	};
+	if (
+		typeof raw.pickup === "number" &&
+		Number.isFinite(raw.pickup) &&
+		raw.pickup > 0 &&
+		raw.pickup < measureTicks(score.timeSig)
+	) {
+		score.pickup = Math.round(raw.pickup);
+	}
+	const marks = readMarks(raw.marks);
+	if (marks) score.marks = marks;
+	const layout = readLayout(raw.layout);
+	if (layout) score.layout = layout;
+	return score;
 }

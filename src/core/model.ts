@@ -31,7 +31,13 @@ export const DURATIONS: { value: Duration; label: string; keyHint: string }[] =
  * treble staff and a bass staff at once, and what lets a part keep a staff an
  * older score gave it even after the instrument changed.
  */
-export type Clef = "treble" | "bass" | "percussion";
+export type Clef = "treble" | "bass" | "alto" | "tenor" | "percussion";
+
+/** A written dynamic. The model stores the marking, not a fixed velocity. */
+export type Dynamic = "ppp" | "pp" | "p" | "mp" | "mf" | "f" | "ff" | "fff";
+
+/** Articulations that change how a note is played and how it is drawn. */
+export type Articulation = "staccato" | "accent" | "tenuto" | "marcato";
 
 export type DrumKey =
 	| "kick"
@@ -97,6 +103,16 @@ export interface ScoreEvent {
 	tremolo?: number;
 	/** Syllables sung on this note, one per verse. */
 	lyrics?: Lyric[];
+	/** This note is held into the next event of the same pitch. */
+	tieToNext?: boolean;
+	/** A slur begins on this event. */
+	slurStart?: boolean;
+	/** The slur that began earlier ends on this event. */
+	slurEnd?: boolean;
+	/** Written dynamic, which also sets the playback velocity. */
+	dynamic?: Dynamic;
+	/** Articulations drawn on the note and applied to playback. */
+	articulations?: Articulation[];
 }
 
 /**
@@ -109,7 +125,13 @@ export interface ScoreEvent {
 export interface Staff {
 	id: string;
 	clef: Clef;
+	/** Voice 1. Every staff has at least this one. */
 	events: ScoreEvent[];
+	/**
+	 * Additional independent voices, each with its own timeline. Voice 2 is
+	 * `voices[0]`; stem direction and rests keep them apart on the staff.
+	 */
+	voices?: ScoreEvent[][];
 }
 
 export interface Part {
@@ -135,11 +157,62 @@ export interface Part {
 	 * from the capo. Changing it re-fingers existing notes to keep their pitch.
 	 */
 	capo?: number;
+	/**
+	 * Semitones added to a sounding pitch to get the written pitch. Absent means
+	 * "use the instrument's own written offset". Set by MusicXML import when a
+	 * part names a transposition the registry does not know.
+	 */
+	writtenTranspose?: number;
 }
 
 export interface TimeSignature {
 	beats: number;
 	beatValue: number; // 4 = quarter gets the beat, 8 = eighth
+}
+
+/**
+ * A marking attached to one measure, keyed by a zero-based measure index.
+ *
+ * One array carries repeats, endings, jumps and text because they all travel
+ * together through insert/delete and all export to the same MusicXML barline
+ * and direction elements. Absent fields mean "nothing here".
+ */
+export interface MeasureMark {
+	measure: number;
+	/** A forward repeat barline at the start of this measure. */
+	repeatStart?: boolean;
+	/** A backward repeat barline at the end of this measure, played this many times. */
+	repeatEnd?: number;
+	/** The ending number that begins here (1 for a first ending). */
+	endingStart?: number;
+	/** The ending bracket closes at the end of this measure. */
+	endingStop?: boolean;
+	segno?: boolean;
+	coda?: boolean;
+	toCoda?: boolean;
+	fine?: boolean;
+	/** D.C. al Fine: return to the start, then stop at Fine. */
+	dcAlFine?: boolean;
+	/** D.S. al Coda: return to Segno, then jump to Coda at To Coda. */
+	dsAlCoda?: boolean;
+	/** Rehearsal letter or figure, drawn above the staff. */
+	rehearsal?: string;
+	/** Section label, drawn above the staff. */
+	section?: string;
+	/** Free text or a tempo direction. */
+	text?: string;
+	/** Tempo change at this measure, in quarter notes per minute. */
+	tempo?: number;
+}
+
+/** Page setup for print and PDF. Values are CSS pixels at 96 dpi. */
+export interface ScoreLayout {
+	pageSize?: "letter" | "a4";
+	landscape?: boolean;
+	margin?: number;
+	systemsPerPage?: number;
+	titleBlock?: boolean;
+	pageNumbers?: boolean;
 }
 
 export interface Score {
@@ -149,6 +222,12 @@ export interface Score {
 	timeSig: TimeSignature;
 	keyFifths: number; // -7..7, 0 = C major
 	parts: Part[];
+	/** Length of an anacrusis (pickup) in ticks. Absent means a full first bar. */
+	pickup?: number;
+	/** Repeats, endings, jumps and text, keyed by measure. */
+	marks?: MeasureMark[];
+	/** Print/page settings, kept with the piece so a file prints the same way. */
+	layout?: ScoreLayout;
 }
 
 let idCounter = 0;
@@ -176,20 +255,26 @@ export function measureTicks(ts: TimeSignature): number {
 /**
  * Slice a flat event list into measures (greedy: an event that straddles a
  * barline is kept in the measure it starts in).
+ *
+ * `firstMeasureTicks` makes the first bar shorter, for an anacrusis. The rest
+ * use the time signature's own length.
  */
 export function sliceMeasures(
 	events: ScoreEvent[],
 	ts: TimeSignature,
+	firstMeasureTicks?: number,
 ): ScoreEvent[][] {
-	const mTicks = measureTicks(ts);
+	const fullTicks = measureTicks(ts);
+	let measureLength = firstMeasureTicks ?? fullTicks;
 	const measures: ScoreEvent[][] = [];
 	let current: ScoreEvent[] = [];
 	let filled = 0;
 	for (const e of events) {
-		if (filled >= mTicks) {
+		if (filled >= measureLength) {
 			measures.push(current);
 			current = [];
 			filled = 0;
+			measureLength = fullTicks;
 		}
 		current.push(e);
 		filled += eventTicks(e);
@@ -214,7 +299,23 @@ export function eventStartTicks(events: ScoreEvent[]): number[] {
 	return starts;
 }
 
-/** All events in a part, staff by staff, for counting and playback. */
+/** All events in a part, every staff and voice, for counting and playback. */
 export function partEvents(part: Part): ScoreEvent[] {
-	return part.staves.flatMap((staff) => staff.events);
+	return part.staves.flatMap((staff) => staffVoices(staff).flat());
+}
+
+/**
+ * Every voice on a staff, voice 1 first.
+ *
+ * The first voice is the staff's own `events`; additional voices live in
+ * `voices`. Most staves have exactly one, so callers that do not care about
+ * voices can keep using `staff.events` and ignore this.
+ */
+export function staffVoices(staff: Staff): ScoreEvent[][] {
+	return [staff.events, ...(staff.voices ?? [])];
+}
+
+/** The voice at `voiceIndex`, or an empty list for a voice that is not there. */
+export function staffVoice(staff: Staff, voiceIndex: number): ScoreEvent[] {
+	return staffVoices(staff)[voiceIndex] ?? [];
 }

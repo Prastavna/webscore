@@ -232,7 +232,7 @@ describe("webscore import errors", () => {
 		const score = JSON.parse(exportWebscore(fullScore())) as {
 			score: Score;
 		};
-		(score.score.parts[0].staves[0] as { clef: string }).clef = "alto";
+		(score.score.parts[0].staves[0] as { clef: string }).clef = "soprano";
 		expect(() => importWebscore(JSON.stringify(score))).toThrow(/clef/);
 	});
 
