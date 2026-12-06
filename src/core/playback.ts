@@ -18,6 +18,7 @@ import { PPQ, type Score } from "./model";
 import { performanceNotesForPart } from "./performance";
 import { clampSpeed } from "./practice";
 import { soundbank } from "./soundbank";
+import { SynthRenderer } from "./synth";
 
 /** How long to wait for a blocked AudioContext before giving up on it. */
 const RESUME_TIMEOUT_MS = 1000;
@@ -112,38 +113,10 @@ interface PendingNote {
 	gain: number;
 }
 
-function midiToFreq(midi: number): number {
-	return 440 * 2 ** ((midi - 69) / 12);
-}
-
-/** Karplus-Strong plucked string rendered into a buffer. */
-function pluckBuffer(
-	ctx: AudioContext,
-	midi: number,
-	seconds: number,
-): AudioBuffer {
-	const sr = ctx.sampleRate;
-	const n = Math.floor(sr * seconds);
-	const buf = ctx.createBuffer(1, n, sr);
-	const data = buf.getChannelData(0);
-	const period = Math.max(2, Math.round(sr / midiToFreq(midi)));
-	const ring = new Float32Array(period);
-	for (let i = 0; i < period; i++) ring[i] = Math.random() * 2 - 1;
-	let idx = 0;
-	for (let i = 0; i < n; i++) {
-		const cur = ring[idx];
-		const next = ring[(idx + 1) % period];
-		ring[idx] = 0.997 * 0.5 * (cur + next);
-		data[i] = cur;
-		idx = (idx + 1) % period;
-	}
-	return buf;
-}
-
 export class Player {
 	private ctx: AudioContext | null = null;
 	private master: GainNode | null = null;
-	private pluckCache = new Map<string, AudioBuffer>();
+	private synth: SynthRenderer | null = null;
 	private timer: number | null = null;
 	private startTime = 0;
 	private ticksPerSecond = 0;
@@ -153,6 +126,7 @@ export class Player {
 	private ensureCtx(): AudioContext {
 		if (!this.ctx) {
 			this.ctx = new AudioContext();
+			this.synth = new SynthRenderer(this.ctx);
 			this.master = this.ctx.createGain();
 			this.master.gain.value = 0.5 * this.masterLevel;
 			this.master.connect(this.ctx.destination);
@@ -198,12 +172,6 @@ export class Player {
 	private previewDest: AudioNode | null = null;
 
 	/**
-	 * Set only for the length of one scheduled note, to apply that part's mixer
-	 * level without threading a destination through every synthesiser.
-	 */
-	private voiceGain: GainNode | null = null;
-
-	/**
 	 * Where the next scheduled node connects.
 	 *
 	 * A preview outranks the per-playback bus so a monitored keypress survives
@@ -214,178 +182,19 @@ export class Player {
 	 */
 	private out(): AudioNode {
 		this.ensureCtx();
-		return (
-			this.previewDest ??
-			this.voiceGain ??
-			this.bus ??
-			(this.master as GainNode)
-		);
+		return this.previewDest ?? this.bus ?? (this.master as GainNode);
 	}
 
-	private schedulePluck(midi: number, time: number, seconds: number) {
-		const ctx = this.ensureCtx();
-		const length = Math.min(seconds + 0.5, 3);
-		const cacheKey = `${midi}:${length.toFixed(2)}`;
-		let buf = this.pluckCache.get(cacheKey);
-		if (!buf) {
-			buf = pluckBuffer(ctx, midi, length);
-			this.pluckCache.set(cacheKey, buf);
-		}
-		const src = ctx.createBufferSource();
-		src.buffer = buf;
-		const gain = ctx.createGain();
-		gain.gain.setValueAtTime(0.8, time);
-		gain.gain.setTargetAtTime(0, time + seconds, 0.08);
-		src.connect(gain).connect(this.out());
-		src.start(time);
-		src.stop(time + length);
-	}
-
-	private scheduleSynth(midi: number, time: number, seconds: number) {
-		const ctx = this.ensureCtx();
-		const freq = midiToFreq(midi);
-		const gain = ctx.createGain();
-		gain.gain.setValueAtTime(0, time);
-		gain.gain.linearRampToValueAtTime(0.25, time + 0.02);
-		gain.gain.setTargetAtTime(0.18, time + 0.05, 0.1);
-		gain.gain.setTargetAtTime(0, time + seconds, 0.06);
-		gain.connect(this.out());
-		for (const [type, mult, level] of [
-			["triangle", 1, 1],
-			["sine", 2, 0.3],
-		] as const) {
-			const osc = ctx.createOscillator();
-			osc.type = type;
-			osc.frequency.value = freq * mult;
-			const g = ctx.createGain();
-			g.gain.value = level;
-			osc.connect(g).connect(gain);
-			osc.start(time);
-			osc.stop(time + seconds + 0.4);
-		}
-	}
-
-	private noiseBuffer(): AudioBuffer {
-		const ctx = this.ensureCtx();
-		const n = ctx.sampleRate;
-		const buf = ctx.createBuffer(1, n, ctx.sampleRate);
-		const data = buf.getChannelData(0);
-		for (let i = 0; i < n; i++) data[i] = Math.random() * 2 - 1;
-		return buf;
-	}
-
-	private noise: AudioBuffer | null = null;
-
-	private scheduleNoise(
-		time: number,
-		seconds: number,
-		filterType: BiquadFilterType,
-		freq: number,
-		level: number,
-	) {
-		const ctx = this.ensureCtx();
-		if (!this.noise) this.noise = this.noiseBuffer();
-		const src = ctx.createBufferSource();
-		src.buffer = this.noise;
-		src.loop = true;
-		const filter = ctx.createBiquadFilter();
-		filter.type = filterType;
-		filter.frequency.value = freq;
-		const gain = ctx.createGain();
-		gain.gain.setValueAtTime(level, time);
-		gain.gain.exponentialRampToValueAtTime(0.001, time + seconds);
-		src.connect(filter).connect(gain).connect(this.out());
-		src.start(time);
-		src.stop(time + seconds);
-	}
-
-	private scheduleDrop(
-		time: number,
-		from: number,
-		to: number,
-		seconds: number,
-		level: number,
-	) {
-		const ctx = this.ensureCtx();
-		const osc = ctx.createOscillator();
-		osc.type = "sine";
-		osc.frequency.setValueAtTime(from, time);
-		osc.frequency.exponentialRampToValueAtTime(to, time + seconds);
-		const gain = ctx.createGain();
-		gain.gain.setValueAtTime(level, time);
-		gain.gain.exponentialRampToValueAtTime(0.001, time + seconds);
-		osc.connect(gain).connect(this.out());
-		osc.start(time);
-		osc.stop(time + seconds);
-	}
-
-	private scheduleDrum(gmMidi: number, time: number) {
-		switch (gmMidi) {
-			case 36: // kick
-				this.scheduleDrop(time, 140, 45, 0.25, 1.0);
-				break;
-			case 37: // cross-stick
-				this.scheduleNoise(time, 0.04, "bandpass", 1800, 0.35);
-				this.scheduleDrop(time, 500, 320, 0.05, 0.25);
-				break;
-			case 38: // snare
-			case 40: // rimshot — same shell, tighter
-				this.scheduleDrop(time, 220, 120, 0.15, 0.5);
-				this.scheduleNoise(
-					time,
-					gmMidi === 40 ? 0.1 : 0.18,
-					"highpass",
-					1200,
-					0.6,
-				);
-				break;
-			case 42: // closed hat
-				this.scheduleNoise(time, 0.06, "highpass", 7000, 0.4);
-				break;
-			case 46: // open hat
-				this.scheduleNoise(time, 0.35, "highpass", 6000, 0.35);
-				break;
-			case 48: // hi tom
-				this.scheduleDrop(time, 300, 180, 0.25, 0.7);
-				break;
-			case 45: // mid tom
-				this.scheduleDrop(time, 220, 130, 0.3, 0.7);
-				break;
-			case 41: // floor tom
-				this.scheduleDrop(time, 150, 80, 0.35, 0.8);
-				break;
-			case 49: // crash
-			case 57: // crash 2
-				this.scheduleNoise(time, 1.2, "bandpass", 4500, 0.5);
-				break;
-			case 51: // ride
-			case 59: // ride 2
-				this.scheduleNoise(time, 0.7, "bandpass", 6500, 0.3);
-				break;
-			case 53: // ride bell
-				this.scheduleNoise(time, 0.45, "bandpass", 5200, 0.45);
-				this.scheduleDrop(time, 780, 740, 0.25, 0.2);
-				break;
-			case 52: // china
-				this.scheduleNoise(time, 0.9, "bandpass", 3600, 0.45);
-				break;
-			case 55: // splash
-				this.scheduleNoise(time, 0.4, "bandpass", 6000, 0.35);
-				break;
-			default:
-				this.scheduleNoise(time, 0.15, "highpass", 2000, 0.4);
-		}
-	}
-
+	/** Sound one built-in note through the shared synthesiser. */
 	private scheduleNote(
 		kind: PlaybackKind,
 		midi: number,
 		time: number,
 		seconds: number,
+		gain = 1,
 	) {
-		if (kind === "pluck") this.schedulePluck(midi, time, seconds);
-		else if (kind === "drums") this.scheduleDrum(midi, time);
-		else this.scheduleSynth(midi, time, seconds);
+		this.ensureCtx();
+		this.synth?.schedule(kind, midi, this.out(), time, seconds, gain);
 	}
 
 	/**
@@ -410,27 +219,9 @@ export class Player {
 			soundbank.play(voice, midi, time, seconds, mixVelocity(velocity, level))
 		)
 			return;
-		if (level === 1) {
-			this.scheduleNote(voice.kind, midi, time, seconds);
-			return;
-		}
-		// The built-in voices have fixed output levels, so the part's mixer is a
-		// gain node in front of them. A sampled kit has no per-part node to hang
-		// that on; its velocity already carries the level above.
-		const ctx = this.ensureCtx();
-		const node = ctx.createGain();
-		node.gain.value = level;
-		node.connect(this.out());
-		this.voiceGain = node;
-		try {
-			this.scheduleNote(voice.kind, midi, time, seconds);
-		} finally {
-			this.voiceGain = null;
-		}
-		window.setTimeout(
-			() => node.disconnect(),
-			Math.max(0, time - ctx.currentTime + seconds + 2) * 1000,
-		);
+		// A sampled kit takes the level through velocity; the built-in voices
+		// take it on their output gain. Both end up at the same place.
+		this.scheduleNote(voice.kind, midi, time, seconds, level);
 	}
 
 	/** Gain the click hangs off, so stopping it silences what is already queued. */

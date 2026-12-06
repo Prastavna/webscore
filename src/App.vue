@@ -28,6 +28,7 @@ import SettingsDialog from "./components/editor/SettingsDialog.vue";
 import SideRail from "./components/editor/SideRail.vue";
 import StatusBar from "./components/editor/StatusBar.vue";
 import TemplateGallery from "./components/editor/TemplateGallery.vue";
+import WavExportDialog from "./components/editor/WavExportDialog.vue";
 
 const authStore = useAuthStore();
 const scoreStore = useScoreStore();
@@ -128,6 +129,7 @@ onMounted(() => {
 		/>
 		<AudioImportDialog v-if="ui.overlay === 'audio'" @close="closeOverlay()" />
 		<AiComposeDialog v-if="ui.overlay === 'compose'" @close="closeOverlay()" />
+		<WavExportDialog v-if="ui.overlay === 'wav'" @close="closeOverlay()" />
 		<SettingsDialog v-if="ui.overlay === 'settings'" @close="closeOverlay()" />
 		<FirstRunDialog
 			v-if="settings.needsInstrumentPick && !fatalError"

@@ -1750,6 +1750,13 @@ function commitChord(e: Event) {
 			<button class="btn mt-1.5 w-full text-[11px]" @click="actions.print()">
 				Print / Save as PDF
 			</button>
+			<button
+				class="btn mt-1 w-full text-[11px]"
+				title="Render a WAV offline, as a mix or one file per part"
+				@click="ui.openOverlay('wav')"
+			>
+				Export WAV
+			</button>
 		</section>
 
 		<!-- What the next keystroke writes -->

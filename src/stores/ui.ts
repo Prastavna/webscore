@@ -13,7 +13,8 @@ export type OverlayId =
 	| "settings"
 	| "templates"
 	| "shortcuts"
-	| "chart";
+	| "chart"
+	| "wav";
 
 interface UiState {
 	overlay: OverlayId | null;

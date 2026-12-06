@@ -1465,6 +1465,15 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => void actions.exportPngFile(),
 			},
 			{
+				id: "export-wav",
+				title: "Export a WAV file",
+				hint: "Offline audio, as one mix or one file per part",
+				section: "File",
+				primary: true,
+				keywords: "audio wav render mix stems sound recording",
+				run: () => ui.openOverlay("wav"),
+			},
+			{
 				id: "print",
 				title: "Print or save as PDF",
 				hint: "Lays the score onto pages; choose 'Save as PDF'",
