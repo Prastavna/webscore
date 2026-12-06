@@ -179,6 +179,50 @@ test("help is searchable, the tour walks the page and the sample opens", async (
 	);
 });
 
+test("keyboard focus reaches the score and the score reads as text", async ({
+	page,
+}) => {
+	await page.goto("/");
+	await expect(page.locator(SCORE)).toBeVisible();
+	await dismissStartupUi(page);
+
+	// The skip link is reachable from the keyboard and lands on the score
+	// region. A browser that restores focus near the end of the page may need a
+	// few Tabs to wrap around to it.
+	const skip = page.getByRole("link", { name: "Skip to the score" });
+	for (let i = 0; i < 6; i++) {
+		if (await skip.evaluate((el) => el === document.activeElement)) break;
+		await page.keyboard.press("Tab");
+	}
+	await expect(skip).toBeFocused();
+	await page.keyboard.press("Enter");
+	await expect(page.locator(SCORE)).toBeFocused();
+	await expect(page.locator(SCORE)).toHaveAttribute(
+		"aria-roledescription",
+		"score editor",
+	);
+
+	await page.locator(SCORE).click({ position: { x: 80, y: 60 } });
+	await page.keyboard.press("c");
+	await page.keyboard.press("d");
+
+	await page.getByRole("button", { name: "Run a command" }).click();
+	await page
+		.getByRole("combobox", { name: "Search commands" })
+		.fill("Read the score as text");
+	await page
+		.getByRole("option", { name: /Read the score as text/ })
+		.click();
+	const dialog = page.getByRole("dialog");
+	await expect(
+		dialog.getByRole("heading", { name: "Read the score as text" }),
+	).toBeVisible();
+	await expect(dialog).toContainText("Bar 1");
+	await expect(dialog).toContainText("quarter");
+	await expect(dialog.getByLabel("Score text")).toBeFocused();
+	await page.keyboard.press("Escape");
+});
+
 test("a long score draws a window and moves the caret without re-engraving", async ({
 	page,
 }) => {

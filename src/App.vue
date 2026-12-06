@@ -27,6 +27,7 @@ import RailHandle from "./components/editor/RailHandle.vue";
 import RecoveryBanner from "./components/editor/RecoveryBanner.vue";
 import ScoreCanvas from "./components/editor/ScoreCanvas.vue";
 import ScoreLibrary from "./components/editor/ScoreLibrary.vue";
+import ScoreTextDialog from "./components/editor/ScoreTextDialog.vue";
 import SettingsDialog from "./components/editor/SettingsDialog.vue";
 import SideRail from "./components/editor/SideRail.vue";
 import StatusBar from "./components/editor/StatusBar.vue";
@@ -148,6 +149,10 @@ onBeforeUnmount(() => {
 		<WavExportDialog v-if="ui.overlay === 'wav'" @close="closeOverlay()" />
 		<SettingsDialog v-if="ui.overlay === 'settings'" @close="closeOverlay()" />
 		<HelpDialog v-if="ui.overlay === 'help'" @close="closeOverlay()" />
+		<ScoreTextDialog
+			v-if="ui.overlay === 'score-text'"
+			@close="closeOverlay()"
+		/>
 		<TourDialog v-if="ui.overlay === 'tour'" @close="closeOverlay()" />
 		<FirstRunDialog
 			v-if="settings.needsInstrumentPick && !fatalError"

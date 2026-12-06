@@ -1682,6 +1682,14 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => actions.loadExample("beggin-style"),
 			},
 			{
+				id: "read-score-text",
+				title: "Read the score as text",
+				hint: "A plain list of parts, bars, notes and words for a screen reader",
+				section: "Help",
+				keywords: "accessibility screen reader text transcript notes list",
+				run: () => ui.openOverlay("score-text"),
+			},
+			{
 				id: "keymap",
 				title: ui.keyMapOpen
 					? "Hide the keyboard map"

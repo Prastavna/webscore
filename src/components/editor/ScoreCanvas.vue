@@ -74,6 +74,15 @@ const isEmpty = computed(() =>
 	store.score.parts.every((part) => partEvents(part).length === 0),
 );
 
+const scoreAriaLabel = computed(
+	() =>
+		`Score editor. ${store.currentPart?.name ?? "No part"}, bar ${
+			store.currentMeasure + 1
+		}. ${
+			store.selectionLabel || "No range selected"
+		}. Press A to G to write notes, arrow keys to move, question mark for the keyboard map.`,
+);
+
 const MARGIN_X = 16;
 const NOTATION_H = 110;
 const TAB_H = 120;
@@ -174,7 +183,7 @@ let lastMeasuresPerSystem = 1;
 // engraver would have punched, grey for the parts you are not editing.
 const RUBRIC = "#c1272d";
 const INK = "#16181d";
-const INK_MUTED = "#6a717c";
+const INK_MUTED = "#5f6672";
 
 /** Which event a drawn note belongs to, for cursor and selection styling. */
 interface NotePoint {
@@ -1543,11 +1552,17 @@ watch(
 			ref="sheet"
 			tabindex="0"
 			role="group"
-			aria-label="Score. Press A to G to write notes, arrow keys to move."
+			aria-roledescription="score editor"
+			:aria-label="scoreAriaLabel"
+			aria-keyshortcuts="A B C D E F G"
 			class="sheet score-canvas relative flex-1 rounded-[3px] pb-6"
 			@click="onClick"
 		>
-			<div ref="container" class="w-full cursor-text overflow-x-hidden"></div>
+			<div
+				ref="container"
+				aria-hidden="true"
+				class="w-full cursor-text overflow-x-hidden"
+			></div>
 
 			<!-- The first thing a new score should tell you is what to press. -->
 			<p

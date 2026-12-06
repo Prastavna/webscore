@@ -26,7 +26,7 @@
 	/* Ink — printing black, faintly blue. */
 	--color-ink: #16181d;
 	--color-ink-2: #474d57;
-	--color-ink-3: #6a717c;
+	--color-ink-3: #5f6672;
 
 	/* Shell — the dark bars that frame the plate. */
 	--color-shell: #1b1f26;
@@ -447,6 +447,26 @@
 	.scrollbar-thin {
 		scrollbar-width: thin;
 		scrollbar-color: var(--color-rule-2) transparent;
+	}
+}
+
+/*
+ * Touch targets. WCAG 2.2 AA asks for 24 px; a finger on a phone deserves more.
+ * Only coarse pointers get the larger controls, so the laptop layout stays
+ * compact.
+ */
+@media (pointer: coarse) {
+	.btn,
+	.field {
+		min-height: 2.75rem;
+	}
+
+	.btn-icon {
+		width: 2.75rem;
+	}
+
+	.chip {
+		min-height: 2.25rem;
 	}
 }
 
