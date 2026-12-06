@@ -9,6 +9,8 @@ import { EXAMPLES } from "@/core/examples";
 import { DRUMS, INSTRUMENTS, getInstrument } from "@/core/instruments";
 import { type Duration, eventTicks, measureTicks } from "@/core/model";
 import { KEY_SIGNATURES } from "@/core/pitch";
+import { isCloudConfigured } from "@/lib/supabase";
+import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
@@ -78,6 +80,7 @@ export function useCommands(): ComputedRef<Command[]> {
 	const store = useScoreStore();
 	const ui = useUiStore();
 	const midi = useMidiStore();
+	const auth = useAuthStore();
 	const actions = useScoreActions();
 
 	/** Index of the first event in the bar the cursor is sitting in. */
@@ -620,6 +623,21 @@ export function useCommands(): ComputedRef<Command[]> {
 				primary: true,
 				keywords: "save local device autosave keep",
 				run: () => void actions.saveNow(),
+			},
+			{
+				// Cloud saving is optional, so the command stays visible and says
+				// exactly what is missing rather than disappearing or doing nothing.
+				id: "save-cloud",
+				title: "Save to your account",
+				hint: !isCloudConfigured
+					? "Cloud sync is not configured in this build"
+					: !auth.user
+						? "Sign in from Settings first"
+						: "Copies this score to your account; local autosave still runs",
+				section: "File",
+				disabled: !isCloudConfigured || !auth.user || store.saving,
+				keywords: "cloud account sync upload backup supabase",
+				run: () => void store.saveToCloud(),
 			},
 			{
 				id: "library",

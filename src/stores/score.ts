@@ -23,6 +23,7 @@ import { findStringFret, nearestMidiForLetter } from "@/core/pitch";
 import { player } from "@/core/playback";
 import { soundbank } from "@/core/soundbank";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
+import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import {
 	readDefaultInstrumentId,
@@ -355,6 +356,13 @@ export const useScoreStore = defineStore("score", {
 		/** Save to Supabase: update the existing row or create a new one. */
 		async saveToCloud() {
 			if (this.saving) return;
+			// Say what is actually true: there is no backend here to sign in to.
+			if (!isCloudConfigured) {
+				toast.error(
+					"Cloud sync is not configured in this build. Scores are saved on this device.",
+				);
+				return;
+			}
 			const auth = useAuthStore();
 			if (!auth.user) {
 				toast.error("Sign in with Google to save scores to the cloud");
