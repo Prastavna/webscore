@@ -218,6 +218,28 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => practice.toggleLoopAtMeasure(store.currentMeasure),
 			},
 			{
+				id: "loop-selection",
+				title:
+					store.hasSelection && store.selectionMeasures
+						? `Loop ${store.selectionMeasures.startMeasure === store.selectionMeasures.endMeasure ? "the selected bar" : "the selected bars"}`
+						: "Loop the selection",
+				hint: store.hasSelection
+					? store.selectionLabel
+					: "Select a passage with shift-click or shift-arrow first",
+				section: "Transport",
+				keys: ["Shift", "L"],
+				keywords: "loop repeat practice selection range passage",
+				disabled: !store.hasSelection,
+				run: () => {
+					const span = store.selectionMeasures;
+					if (!span) return;
+					const same =
+						practice.loop?.startMeasure === span.startMeasure &&
+						practice.loop?.endMeasure === span.endMeasure;
+					practice.setLoop(same ? null : span);
+				},
+			},
+			{
 				id: "metronome",
 				title: practice.metronome
 					? "Stop the metronome"
@@ -458,11 +480,76 @@ export function useCommands(): ComputedRef<Command[]> {
 			},
 			{
 				id: "delete",
-				title: "Delete the selected note",
+				title: store.hasSelection
+					? "Delete the selection"
+					: "Delete the selected note",
+				hint: store.hasSelection ? store.selectionLabel : undefined,
 				section: "Write",
 				keys: ["Del"],
-				keywords: "remove erase backspace",
-				run: () => store.deleteAtCursor(),
+				keywords: "remove erase backspace selection range",
+				run: () => {
+					if (store.hasSelection) store.deleteSelection();
+					else store.deleteAtCursor();
+				},
+			},
+			{
+				id: "select-all",
+				title: "Select the whole voice",
+				hint: "A range stays in one staff and voice; copies can cross parts",
+				section: "Write",
+				keys: [MOD, "A"],
+				keywords: "select all range passage",
+				run: () => store.selectAll(),
+			},
+			{
+				id: "select-bar",
+				title: "Select the bar at the cursor",
+				hint: "Useful before copying, deleting or looping a bar",
+				section: "Write",
+				keywords: "select bar measure range passage",
+				run: () => store.selectBar(),
+			},
+			{
+				id: "copy",
+				title: "Copy the selection",
+				hint: "Kept in this session; paste it into any part",
+				section: "Write",
+				keys: [MOD, "C"],
+				keywords: "copy clipboard duplicate passage",
+				disabled: !store.hasSelection,
+				run: () => store.copySelection(),
+			},
+			{
+				id: "cut",
+				title: "Cut the selection",
+				hint: "Copies it and removes it in one undo step",
+				section: "Write",
+				keys: [MOD, "X"],
+				keywords: "cut clipboard remove passage",
+				disabled: !store.hasSelection,
+				run: () => store.cutSelection(),
+			},
+			{
+				id: "paste",
+				title: "Paste at the cursor",
+				hint: store.clipboard
+					? `${store.clipboard.events.length} events from ${store.clipboard.sourcePartName}`
+					: "Nothing has been copied yet",
+				section: "Write",
+				keys: [MOD, "V"],
+				keywords: "paste clipboard insert passage",
+				disabled: !store.clipboard,
+				run: () => store.pasteClipboard(),
+			},
+			{
+				id: "duplicate",
+				title: "Duplicate the selection",
+				hint: "Puts a copy directly after the selected passage",
+				section: "Write",
+				keys: [MOD, "D"],
+				keywords: "duplicate copy repeat passage",
+				disabled: !store.hasSelection,
+				run: () => store.duplicateSelection(),
 			},
 			{
 				id: "undo",

@@ -163,7 +163,103 @@ let drawnNotes = new Map<string, DrawnNote>();
 const RUBRIC = "#c1272d";
 const INK = "#16181d";
 const INK_MUTED = "#6a717c";
-const SELECTED_STYLE = { fillStyle: RUBRIC, strokeStyle: RUBRIC };
+
+/** Which event a drawn note belongs to, for cursor and selection styling. */
+interface NotePoint {
+	partIndex: number;
+	staffIndex: number;
+	voiceIndex: number;
+	eventIndex: number;
+}
+
+function pointOf(note: NotePoint): NotePoint {
+	return {
+		partIndex: note.partIndex,
+		staffIndex: note.staffIndex,
+		voiceIndex: note.voiceIndex,
+		eventIndex: note.eventIndex,
+	};
+}
+
+/**
+ * Tag a VexFlow note's SVG group with the event it draws.
+ *
+ * Cursor moves used to redraw the whole score because the selected note was
+ * styled during layout. A data attribute lets the same note be restyled by a
+ * class toggle, which is what makes a 96-bar score feel immediate to walk
+ * through even though the engraving itself is expensive.
+ */
+function tagNote(note: StaveNote | TabNote, point: NotePoint): void {
+	const el = note.getSVGElement() as SVGElement | undefined;
+	if (!el) return;
+	el.classList.add("vf-note");
+	el.dataset.partIndex = String(point.partIndex);
+	el.dataset.staffIndex = String(point.staffIndex);
+	el.dataset.voiceIndex = String(point.voiceIndex);
+	el.dataset.eventIndex = String(point.eventIndex);
+}
+
+/** Apply the cursor and selection classes without re-engraving. */
+function updateEmphasis(): void {
+	const root = container.value;
+	if (!root) return;
+	const cursor = store.cursor;
+	root.querySelectorAll<SVGElement>(".vf-note").forEach((el) => {
+		const point: NotePoint = {
+			partIndex: Number(el.dataset.partIndex),
+			staffIndex: Number(el.dataset.staffIndex),
+			voiceIndex: Number(el.dataset.voiceIndex),
+			eventIndex: Number(el.dataset.eventIndex),
+		};
+		el.classList.toggle(
+			"is-cursor",
+			point.partIndex === cursor.partIndex &&
+				point.staffIndex === cursor.staffIndex &&
+				point.voiceIndex === cursor.voiceIndex &&
+				point.eventIndex === cursor.eventIndex,
+		);
+		el.classList.toggle("is-selected", store.isSelected(pointOf(point)));
+	});
+	updateSelectionBand();
+	if (!cursorIsRendered()) queueRender();
+}
+
+/** Whether the caret's lane and bar are part of the systems currently drawn. */
+function cursorIsRendered(): boolean {
+	if (eventBoxes.length === 0 && measureBoxes.length === 0) return true;
+	const cursor = store.cursor;
+	return measureBoxes.some(
+		(box) =>
+			box.partIndex === cursor.partIndex &&
+			box.staffIndex === cursor.staffIndex &&
+			box.measureIndex === store.currentMeasure,
+	);
+}
+
+/** A translucent band behind every selected event in the drawn systems. */
+function updateSelectionBand(): void {
+	const root = container.value;
+	const svg = root?.querySelector<SVGSVGElement>("svg");
+	if (!svg) return;
+	svg.querySelector("[data-selection-band]")?.remove();
+	if (!store.hasSelection) return;
+
+	const group = document.createElementNS("http://www.w3.org/2000/svg", "g");
+	group.setAttribute("data-selection-band", "true");
+	group.setAttribute("pointer-events", "none");
+	for (const box of eventBoxes) {
+		if (!store.isSelected(pointOf(box))) continue;
+		const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+		rect.setAttribute("x", String(box.x - 8));
+		rect.setAttribute("y", String(box.y0 + 16));
+		rect.setAttribute("width", "20");
+		rect.setAttribute("height", String(Math.max(8, box.y1 - box.y0 - 24)));
+		rect.setAttribute("rx", "2");
+		rect.setAttribute("class", "selection-band");
+		group.append(rect);
+	}
+	svg.append(group);
+}
 
 /** VexFlow's articulation codes for the marks the model can write. */
 const ARTICULATION_CODES: Record<string, string> = {
@@ -875,11 +971,6 @@ function render() {
 						continue;
 					}
 
-					const selectedStaff =
-						partIndex === store.cursor.partIndex &&
-						staffIndex === store.cursor.staffIndex;
-					// Two or more declared voices share the staff; stems then have
-					// to point apart so the lines read as separate parts.
 					const multiVoice = voiceMeasures.length > 1;
 					const layers: VoiceLayer[] = [];
 
@@ -928,13 +1019,6 @@ function render() {
 								partKeyFifths,
 								stemDirection,
 							);
-							if (
-								selectedStaff &&
-								voiceIndex === store.cursor.voiceIndex &&
-								index === store.cursor.eventIndex
-							) {
-								note.setStyle(SELECTED_STYLE);
-							}
 							return note;
 						});
 						// Before formatting: the bracket rescales its notes' ticks, which
@@ -959,19 +1043,27 @@ function render() {
 					// Tab belongs to voice 1 only; other voices still draw on the
 					// notation staff, which is what the docs say.
 					let tabVoice: Voice | null = null;
+					let tabTagged: { note: TabNote; point: NotePoint }[] = [];
 					if (isTabStaff && tabStave && slices[0].length > 0) {
-						const tabNotes = slices[0].map(({ event, index }) => {
+						const tabNotes = slices[0].map(({ event }) => {
 							const note = buildTabNote(event);
-							if (
-								selectedStaff &&
-								store.cursor.voiceIndex === 0 &&
-								index === store.cursor.eventIndex &&
-								note instanceof TabNote
-							) {
-								note.setStyle(SELECTED_STYLE);
-							}
 							return note;
 						});
+						tabTagged = slices[0].flatMap(({ index }, i) =>
+							tabNotes[i] instanceof TabNote
+								? [
+										{
+											note: tabNotes[i] as TabNote,
+											point: {
+												partIndex,
+												staffIndex,
+												voiceIndex: 0,
+												eventIndex: index,
+											},
+										},
+									]
+								: [],
+						);
 						tabVoice = new Voice({
 							numBeats: score.timeSig.beats,
 							beatValue: score.timeSig.beatValue,
@@ -995,6 +1087,9 @@ function render() {
 						}
 					}
 					if (tabVoice && tabStave) tabVoice.draw(ctx, tabStave);
+					for (const tagged of tabTagged) {
+						tagNote(tagged.note, tagged.point);
+					}
 
 					// A fretted staff's words sit under the tab line, which is the
 					// bottom of that staff's block. Dynamics go immediately below the
@@ -1034,11 +1129,15 @@ function render() {
 
 					for (const layer of layers) {
 						layer.slice.forEach(({ event, index }, i) => {
-							eventBoxes.push({
+							const point = {
 								partIndex,
 								staffIndex,
 								voiceIndex: layer.voiceIndex,
 								eventIndex: index,
+							};
+							tagNote(layer.staveNotes[i], point);
+							eventBoxes.push({
+								...point,
 								x: layer.staveNotes[i].getAbsoluteX(),
 								y0: staffTop,
 								y1: staffTop + staffHeight,
@@ -1153,6 +1252,7 @@ function render() {
 
 	updateCaret();
 	updatePlayhead();
+	updateEmphasis();
 }
 
 /**
@@ -1201,6 +1301,29 @@ function updateCaret() {
 	};
 }
 
+/** Click or shift-click at one point in a staff. */
+function commitPoint(
+	point: {
+		partIndex: number;
+		staffIndex: number;
+		voiceIndex: number;
+		eventIndex: number;
+	},
+	extend: boolean,
+) {
+	if (extend) {
+		store.selectPoint(point, true);
+		return;
+	}
+	store.setCursor(
+		point.partIndex,
+		point.eventIndex,
+		point.staffIndex,
+		point.voiceIndex,
+	);
+	store.clearSelection();
+}
+
 function onClick(e: MouseEvent) {
 	const el = container.value;
 	if (!el) return;
@@ -1228,7 +1351,15 @@ function onClick(e: MouseEvent) {
 		const voice =
 			store.currentVoiceEvents.length > 0 ? store.cursor.voiceIndex : 0;
 		const append = measure.appendIndex[voice] ?? measure.appendIndex[0] ?? 0;
-		store.setCursor(measure.partIndex, append, measure.staffIndex, voice);
+		commitPoint(
+			{
+				partIndex: measure.partIndex,
+				staffIndex: measure.staffIndex,
+				voiceIndex: voice,
+				eventIndex: append,
+			},
+			e.shiftKey,
+		);
 		return;
 	}
 	let best = candidates[0];
@@ -1238,18 +1369,24 @@ function onClick(e: MouseEvent) {
 	// Clicking well past the last note selects the append position.
 	const append = measure.appendIndex[best.voiceIndex] ?? 0;
 	if (x > best.x + 30 && best.eventIndex === append - 1) {
-		store.setCursor(
-			measure.partIndex,
-			append,
-			measure.staffIndex,
-			best.voiceIndex,
+		commitPoint(
+			{
+				partIndex: measure.partIndex,
+				staffIndex: measure.staffIndex,
+				voiceIndex: best.voiceIndex,
+				eventIndex: append,
+			},
+			e.shiftKey,
 		);
 	} else {
-		store.setCursor(
-			best.partIndex,
-			best.eventIndex,
-			best.staffIndex,
-			best.voiceIndex,
+		commitPoint(
+			{
+				partIndex: best.partIndex,
+				staffIndex: best.staffIndex,
+				voiceIndex: best.voiceIndex,
+				eventIndex: best.eventIndex,
+			},
+			e.shiftKey,
 		);
 	}
 }
@@ -1293,7 +1430,8 @@ onMounted(() => {
 onBeforeUnmount(() => resizeObserver?.disconnect());
 
 watch(() => store.score, queueRender, { deep: true });
-watch(() => store.cursor, queueRender, { deep: true });
+watch(() => store.cursor, updateEmphasis, { deep: true });
+watch(() => store.selection, updateEmphasis, { deep: true });
 watch(() => settings.concertPitch, queueRender);
 watch(() => store.playbackTick, updatePlayhead);
 // Escape from a dialog or a text field hands the keyboard back here.

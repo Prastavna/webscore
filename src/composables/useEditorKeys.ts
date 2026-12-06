@@ -85,6 +85,10 @@ export function useEditorKeys() {
 
 		if (e.key === "Escape") {
 			e.preventDefault();
+			if (store.hasSelection) {
+				store.clearSelection();
+				ui.announce("Selection cleared.");
+			}
 			ui.focusScore();
 			return;
 		}
@@ -111,6 +115,26 @@ export function useEditorKeys() {
 
 		if (mod) {
 			switch (e.key.toLowerCase()) {
+				case "a":
+					e.preventDefault();
+					store.selectAll();
+					return;
+				case "c":
+					e.preventDefault();
+					store.copySelection();
+					return;
+				case "x":
+					e.preventDefault();
+					store.cutSelection();
+					return;
+				case "v":
+					e.preventDefault();
+					store.pasteClipboard();
+					return;
+				case "d":
+					e.preventDefault();
+					store.duplicateSelection();
+					return;
 				case "z":
 					e.preventDefault();
 					run(e.shiftKey ? "redo" : "undo");
@@ -126,6 +150,36 @@ export function useEditorKeys() {
 			}
 		}
 
+		// Shift plus a movement key grows the range from where it began.
+		if (e.shiftKey && !e.altKey) {
+			switch (e.key) {
+				case "ArrowLeft":
+					e.preventDefault();
+					store.extendSelectionBy(-1);
+					return;
+				case "ArrowRight":
+					e.preventDefault();
+					store.extendSelectionBy(1);
+					return;
+				case "Home":
+					e.preventDefault();
+					store.extendSelectionToEdge("start");
+					return;
+				case "End":
+					e.preventDefault();
+					store.extendSelectionToEdge("end");
+					return;
+				case "PageUp":
+					e.preventDefault();
+					store.extendSelectionByBar(-1);
+					return;
+				case "PageDown":
+					e.preventDefault();
+					store.extendSelectionByBar(1);
+					return;
+			}
+		}
+
 		switch (e.key) {
 			case " ":
 				e.preventDefault();
@@ -133,7 +187,7 @@ export function useEditorKeys() {
 				return;
 			case "l":
 				e.preventDefault();
-				run("loop-bar");
+				run(e.shiftKey ? "loop-selection" : "loop-bar");
 				return;
 			case "m":
 				e.preventDefault();
@@ -188,7 +242,8 @@ export function useEditorKeys() {
 			case "Delete":
 			case "Backspace":
 				e.preventDefault();
-				store.deleteAtCursor();
+				if (store.hasSelection) store.deleteSelection();
+				else store.deleteAtCursor();
 				return;
 			case ".":
 				e.preventDefault();

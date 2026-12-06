@@ -537,3 +537,73 @@ describe("score mix", () => {
 		expect(store.cursorPerformanceTick()).toBe(1920);
 	});
 });
+
+describe("score selection and clipboard", () => {
+	function threeNotes() {
+		const store = useScoreStore();
+		store.loadScore(score("Selection", 120, [part("guitar")]));
+		store.inputLetter("c");
+		store.inputLetter("d");
+		store.inputLetter("e");
+		store.setCursor(0, 0);
+		return store;
+	}
+
+	it("selects a range and copies it as one undoable paste", () => {
+		const store = threeNotes();
+		store.selectPoint(
+			{ partIndex: 0, staffIndex: 0, voiceIndex: 0, eventIndex: 0 },
+			false,
+		);
+		store.extendSelectionBy(1);
+		expect(store.hasSelection).toBe(true);
+		expect(store.selectionLabel).toContain("2 events");
+
+		expect(store.copySelection()).toBe(true);
+		store.setCursor(0, 3);
+		expect(store.pasteClipboard()).toBe(true);
+		expect(store.currentVoiceEvents).toHaveLength(5);
+		expect(store.hasSelection).toBe(true);
+
+		store.undo();
+		expect(store.currentVoiceEvents).toHaveLength(3);
+	});
+
+	it("duplicates a range directly after itself", () => {
+		const store = threeNotes();
+		store.selectPoint(
+			{ partIndex: 0, staffIndex: 0, voiceIndex: 0, eventIndex: 0 },
+			false,
+		);
+		store.extendSelectionBy(2);
+		store.duplicateSelection();
+		expect(store.currentVoiceEvents).toHaveLength(6);
+		expect(store.selectionLabel).toContain("3 events");
+		store.undo();
+		expect(store.currentVoiceEvents).toHaveLength(3);
+	});
+
+	it("cuts and deletes the selected events in one undo step", () => {
+		const store = threeNotes();
+		store.selectBar();
+		expect(store.deleteSelection()).toBe(true);
+		expect(store.currentVoiceEvents).toHaveLength(0);
+		store.undo();
+		expect(store.currentVoiceEvents).toHaveLength(3);
+
+		store.selectAll();
+		store.cutSelection();
+		expect(store.cursor.eventIndex).toBe(0);
+		store.pasteClipboard();
+		expect(store.currentVoiceEvents).toHaveLength(3);
+	});
+
+	it("reports the bars a selection touches", () => {
+		const store = threeNotes();
+		store.selectAll();
+		expect(store.selectionMeasures).toEqual({
+			startMeasure: 0,
+			endMeasure: 0,
+		});
+	});
+});

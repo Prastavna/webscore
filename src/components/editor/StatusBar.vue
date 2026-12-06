@@ -100,7 +100,7 @@ const readout = computed(
 	() =>
 		`${store.currentPart?.name ?? "No part"}${voiceLabel.value ? ` (${voiceLabel.value})` : ""} · bar ${position.value.bar}, beat ${
 			position.value.beat
-		} · ${selection.value}${transposes.value ? ` · ${viewLabel.value}` : ""}`,
+		} · ${selection.value}${store.selectionLabel ? ` · ${store.selectionLabel}` : ""}${transposes.value ? ` · ${viewLabel.value}` : ""}`,
 );
 
 // Every cursor move is spoken, which is how a non-sighted user follows the
@@ -137,6 +137,13 @@ watch(readout, (value) => ui.announce(value));
 			</span>
 			<span v-if="voiceLabel" class="numeral shrink-0 text-shell-ink/80">
 				{{ voiceLabel }}
+			</span>
+			<span
+				v-if="store.selectionLabel"
+				class="numeral shrink-0 rounded-[2px] border border-shell-3 px-1 text-[10px]"
+				:title="store.selectionLabel"
+			>
+				{{ store.selectionLabel }}
 			</span>
 			<span
 				v-if="practice.loop"

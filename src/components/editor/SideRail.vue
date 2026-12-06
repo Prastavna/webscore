@@ -799,6 +799,16 @@ function loopCurrentBar() {
 	practice.toggleLoopAtMeasure(store.currentMeasure);
 }
 
+/** Loop the written bars the current range touches, toggling if it is already on. */
+function loopSelection() {
+	const span = store.selectionMeasures;
+	if (!span) return;
+	const same =
+		practice.loop?.startMeasure === span.startMeasure &&
+		practice.loop?.endMeasure === span.endMeasure;
+	practice.setLoop(same ? null : span);
+}
+
 function loopStartHere() {
 	practice.setLoopStart(store.currentMeasure);
 }
@@ -1352,6 +1362,16 @@ function commitChord(e: Event) {
 					Looping uses written bars; repeats are followed in performance order.
 				</p>
 			</div>
+
+			<button
+				v-if="store.hasSelection"
+				class="btn mt-1.5 w-full text-[11px]"
+				title="Loop the written bars the selection touches"
+				@click="loopSelection()"
+			>
+				<Repeat2 class="h-3.5 w-3.5" />
+				Loop {{ store.selectionLabel }}
+			</button>
 		</section>
 
 		<!-- Mixer: mute, solo and level per part. -->

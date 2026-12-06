@@ -63,6 +63,18 @@ import {
 	performanceRangeForLoop,
 	performanceTickForSource,
 } from "@/core/practice";
+import {
+	type ClipboardPayload,
+	type SelectionPoint,
+	type SelectionRange,
+	adaptEventsForPart,
+	cloneEvent,
+	copyEvents,
+	selectedEvents as eventsInSelection,
+	selectionContains,
+	selectionMeasureSpan as measureSpanOf,
+	selectionRange as rangeOf,
+} from "@/core/selection";
 import { soundbank } from "@/core/soundbank";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
 import { isCloudConfigured } from "@/lib/supabase";
@@ -135,6 +147,16 @@ export interface HistoryEntry {
 interface ScoreState {
 	score: Score;
 	cursor: Cursor;
+	/**
+	 * The two ends of a range selection. The anchor stays where the selection
+	 * began; the focus follows shift-click and shift-arrow. Both live in one
+	 * staff and voice; see `core/selection.ts` for why a range does not span
+	 * independent timelines.
+	 */
+	selectionAnchor: SelectionPoint | null;
+	selectionFocus: SelectionPoint | null;
+	/** The last copied passage, kept in this session rather than the OS clipboard. */
+	clipboard: ClipboardPayload | null;
 	selectedDuration: Duration;
 	dotted: boolean;
 	isPlaying: boolean;
@@ -205,24 +227,6 @@ function nearestDrum(midi: number): DrumDef {
 	);
 }
 
-/**
- * A copy of an event with a fresh identity.
- *
- * A duplicated part is its own passage: anything that tracks events by id (a
- * recorded take, a later re-read) must not be able to rewrite both parts at
- * once. Deep enough for every list an event carries, voices included.
- */
-function cloneEvent(event: ScoreEvent): ScoreEvent {
-	return {
-		...event,
-		id: newId(),
-		notes: event.notes.map((note) => ({ ...note })),
-		graceNotes: event.graceNotes?.map((note) => ({ ...note })),
-		lyrics: event.lyrics?.map((lyric) => ({ ...lyric })),
-		articulations: event.articulations ? [...event.articulations] : undefined,
-	};
-}
-
 /** Boolean marks the palette and rail can toggle on the current bar. */
 export type MeasureFlag =
 	| "repeatStart"
@@ -277,6 +281,9 @@ export const useScoreStore = defineStore("score", {
 	state: (): ScoreState => ({
 		score: makeDefaultScore(),
 		cursor: { partIndex: 0, staffIndex: 0, eventIndex: 0, voiceIndex: 0 },
+		selectionAnchor: null,
+		selectionFocus: null,
+		clipboard: null,
 		selectedDuration: "q",
 		dotted: false,
 		isPlaying: false,
@@ -314,6 +321,67 @@ export const useScoreStore = defineStore("score", {
 			const part = state.score.parts[state.cursor.partIndex];
 			const staff = part?.staves[state.cursor.staffIndex];
 			return staff ? staffVoice(staff, state.cursor.voiceIndex) : [];
+		},
+		/** The normalized range, or null when the two ends are in different lanes. */
+		selection(state): SelectionRange | null {
+			return rangeOf(state.selectionAnchor, state.selectionFocus);
+		},
+		hasSelection(state): boolean {
+			const range = rangeOf(state.selectionAnchor, state.selectionFocus);
+			if (!range) return false;
+			const part = state.score.parts[range.partIndex];
+			return eventsInSelection(part, range).length > 0;
+		},
+		/** The events inside the selection, in written order. */
+		selectionEvents(state): ScoreEvent[] {
+			const range = rangeOf(state.selectionAnchor, state.selectionFocus);
+			const part = range ? state.score.parts[range.partIndex] : null;
+			return eventsInSelection(part, range);
+		},
+		/** A short sentence for the status line and rail. */
+		selectionLabel(state): string {
+			const range = rangeOf(state.selectionAnchor, state.selectionFocus);
+			const part = range ? state.score.parts[range.partIndex] : null;
+			const selected = eventsInSelection(part, range);
+			const count = selected.length;
+			if (!range || count === 0) return "";
+			const staff = part?.staves[range.staffIndex];
+			const events = staff ? staffVoice(staff, range.voiceIndex) : [];
+			const span = measureSpanOf(
+				events,
+				range,
+				state.score.timeSig,
+				state.score.pickup,
+			);
+			const bars = span
+				? span.startMeasure === span.endMeasure
+					? `Bar ${span.startMeasure + 1}`
+					: `Bars ${span.startMeasure + 1}–${span.endMeasure + 1}`
+				: "";
+			return `${bars ? `${bars} · ` : ""}${count} ${
+				count === 1 ? "event" : "events"
+			} selected`;
+		},
+		/** The written bars the selection touches, for the practice loop. */
+		selectionMeasures(
+			state,
+		): { startMeasure: number; endMeasure: number } | null {
+			const range = rangeOf(state.selectionAnchor, state.selectionFocus);
+			if (!range) return null;
+			const part = state.score.parts[range.partIndex];
+			const staff = part?.staves[range.staffIndex];
+			const events = staff ? staffVoice(staff, range.voiceIndex) : [];
+			return measureSpanOf(
+				events,
+				range,
+				state.score.timeSig,
+				state.score.pickup,
+			);
+		},
+		/** Whether a point is inside the current selection. */
+		isSelected(state): (point: SelectionPoint) => boolean {
+			const range = rangeOf(state.selectionAnchor, state.selectionFocus);
+			return (point) => selectionContains(range, point);
 		},
 		/** How many independent voices the current staff carries, voice 1 included. */
 		currentVoiceCount(state): number {
@@ -551,6 +619,7 @@ export const useScoreStore = defineStore("score", {
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;
 			this.clampCursor();
+			this.clearSelection();
 			useUiStore().announce(`Undo: ${entry.label}`);
 		},
 		redo() {
@@ -566,6 +635,7 @@ export const useScoreStore = defineStore("score", {
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;
 			this.clampCursor();
+			this.clearSelection();
 			useUiStore().announce(`Redo: ${entry.label}`);
 		},
 
@@ -609,6 +679,7 @@ export const useScoreStore = defineStore("score", {
 			// piece it was transcribed from, not to this one.
 			this.cloudId = null;
 			this.cloudDirty = false;
+			this.clearSelection();
 			this.setSourceAudio(null);
 		},
 
@@ -623,6 +694,7 @@ export const useScoreStore = defineStore("score", {
 				eventIndex: 0,
 				voiceIndex: 0,
 			};
+			this.clearSelection();
 			this.cloudId = cloudId;
 			this.cloudDirty = false;
 			// A different piece earns its own record on the next autosave.
@@ -644,6 +716,7 @@ export const useScoreStore = defineStore("score", {
 				eventIndex: 0,
 				voiceIndex: 0,
 			};
+			this.clearSelection();
 			this.cloudId = null;
 			this.localId = null;
 			this.cloudDirty = false;
@@ -942,6 +1015,414 @@ export const useScoreStore = defineStore("score", {
 			);
 			const events = staff ? staffVoice(staff, this.cursor.voiceIndex) : [];
 			this.cursor.eventIndex = Math.min(this.cursor.eventIndex, events.length);
+			this.clampSelection();
+		},
+
+		// ----- selection -----
+		/** Forget the range without moving the caret. */
+		clearSelection() {
+			this.selectionAnchor = null;
+			this.selectionFocus = null;
+		},
+
+		/** The cursor as a selection point. */
+		cursorPoint(): SelectionPoint {
+			return { ...this.cursor };
+		},
+
+		/**
+		 * Keep a selection inside the events that still exist.
+		 *
+		 * Deleting a bar, changing instrument or undoing a paste can leave either
+		 * end past the last event. A range with nothing left is dropped rather
+		 * than left pointing at the append position, which would look like a
+		 * selection of empty space.
+		 */
+		clampSelection() {
+			const range = this.selection;
+			if (!range) {
+				this.clearSelection();
+				return;
+			}
+			const part = this.score.parts[range.partIndex];
+			const staff = part?.staves[range.staffIndex];
+			const events = staff ? staffVoice(staff, range.voiceIndex) : [];
+			if (events.length === 0 || range.start >= events.length) {
+				this.clearSelection();
+				return;
+			}
+			const start = Math.max(0, Math.min(range.start, events.length - 1));
+			const end = Math.max(start, Math.min(range.end, events.length - 1));
+			this.selectionAnchor = {
+				...range,
+				eventIndex: start,
+			};
+			this.selectionFocus = {
+				...range,
+				eventIndex: end,
+			};
+		},
+
+		/**
+		 * Put the caret on a point, or extend the current range to it.
+		 *
+		 * Shift-click and shift-arrow both land here. A point in another staff,
+		 * voice or part starts a fresh range instead of drawing a rectangle
+		 * across independent timelines.
+		 */
+		selectPoint(point: SelectionPoint, extend = false) {
+			if (!extend) {
+				this.setCursor(
+					point.partIndex,
+					point.eventIndex,
+					point.staffIndex,
+					point.voiceIndex,
+				);
+				if (!this.currentEvent) {
+					this.clearSelection();
+					return;
+				}
+				this.selectionAnchor = this.cursorPoint();
+				this.selectionFocus = this.cursorPoint();
+				return;
+			}
+
+			const anchor = this.selectionAnchor ?? this.cursorPoint();
+			const sameLane =
+				anchor.partIndex === point.partIndex &&
+				anchor.staffIndex === point.staffIndex &&
+				anchor.voiceIndex === point.voiceIndex;
+			if (!sameLane) {
+				this.setCursor(
+					point.partIndex,
+					point.eventIndex,
+					point.staffIndex,
+					point.voiceIndex,
+				);
+				if (!this.currentEvent) {
+					this.clearSelection();
+					return;
+				}
+				this.selectionAnchor = this.cursorPoint();
+				this.selectionFocus = this.cursorPoint();
+				return;
+			}
+
+			this.setCursor(
+				point.partIndex,
+				point.eventIndex,
+				point.staffIndex,
+				point.voiceIndex,
+			);
+			const events = this.currentVoiceEvents;
+			if (events.length === 0) {
+				this.clearSelection();
+				return;
+			}
+			this.selectionAnchor = {
+				...anchor,
+				eventIndex: Math.min(anchor.eventIndex, events.length - 1),
+			};
+			this.selectionFocus = {
+				...this.cursorPoint(),
+				eventIndex: Math.min(this.cursor.eventIndex, events.length - 1),
+			};
+		},
+
+		/** Extend the range one event, or start it from the current caret. */
+		extendSelectionBy(delta: number) {
+			const events = this.currentVoiceEvents;
+			if (events.length === 0) return;
+			const max = events.length - 1;
+			const target = Math.max(0, Math.min(this.cursor.eventIndex + delta, max));
+			this.selectPoint(
+				{
+					partIndex: this.cursor.partIndex,
+					staffIndex: this.cursor.staffIndex,
+					voiceIndex: this.cursor.voiceIndex,
+					eventIndex: target,
+				},
+				true,
+			);
+		},
+
+		/** Extend to the start or end of the voice. */
+		extendSelectionToEdge(edge: "start" | "end") {
+			const events = this.currentVoiceEvents;
+			if (events.length === 0) return;
+			this.selectPoint(
+				{
+					partIndex: this.cursor.partIndex,
+					staffIndex: this.cursor.staffIndex,
+					voiceIndex: this.cursor.voiceIndex,
+					eventIndex: edge === "start" ? 0 : events.length - 1,
+				},
+				true,
+			);
+		},
+
+		/** Extend by whole written bars, which is what Page Up/Down mean. */
+		extendSelectionByBar(direction: 1 | -1) {
+			const events = this.currentVoiceEvents;
+			if (events.length === 0) return;
+			const starts = measureStartIndices(
+				events,
+				this.score.timeSig,
+				this.score.pickup,
+			);
+			const lastMeasure = Math.max(0, starts.length - 2);
+			const targetMeasure = Math.max(
+				0,
+				Math.min(this.currentMeasure + direction, lastMeasure),
+			);
+			const target =
+				direction > 0
+					? Math.max(
+							starts[targetMeasure] ?? 0,
+							(starts[targetMeasure + 1] ?? events.length) - 1,
+						)
+					: (starts[targetMeasure] ?? 0);
+			this.selectPoint(
+				{
+					partIndex: this.cursor.partIndex,
+					staffIndex: this.cursor.staffIndex,
+					voiceIndex: this.cursor.voiceIndex,
+					eventIndex: Math.min(target, events.length - 1),
+				},
+				true,
+			);
+		},
+
+		/** Select the whole voice being written. */
+		selectAll() {
+			const events = this.currentVoiceEvents;
+			if (events.length === 0) {
+				useUiStore().announce("There is nothing in this voice to select.");
+				return;
+			}
+			this.selectPoint(
+				{
+					partIndex: this.cursor.partIndex,
+					staffIndex: this.cursor.staffIndex,
+					voiceIndex: this.cursor.voiceIndex,
+					eventIndex: 0,
+				},
+				false,
+			);
+			this.selectionFocus = {
+				...this.cursorPoint(),
+				eventIndex: events.length - 1,
+			};
+			useUiStore().announce(this.selectionLabel);
+		},
+
+		/** Select the written bar under the caret. */
+		selectBar() {
+			const events = this.currentVoiceEvents;
+			if (events.length === 0) return;
+			const starts = measureStartIndices(
+				events,
+				this.score.timeSig,
+				this.score.pickup,
+			);
+			const measure = this.currentMeasure;
+			const start = starts[measure] ?? 0;
+			const end = Math.max(
+				start,
+				Math.min((starts[measure + 1] ?? events.length) - 1, events.length - 1),
+			);
+			this.selectPoint(
+				{
+					partIndex: this.cursor.partIndex,
+					staffIndex: this.cursor.staffIndex,
+					voiceIndex: this.cursor.voiceIndex,
+					eventIndex: start,
+				},
+				false,
+			);
+			this.selectionFocus = { ...this.cursorPoint(), eventIndex: end };
+		},
+
+		/** Copy the selected events into the session clipboard. */
+		copySelection(): boolean {
+			const range = this.selection;
+			const part = range ? this.score.parts[range.partIndex] : null;
+			const events = part ? eventsInSelection(part, range) : [];
+			if (!part || !range || events.length === 0) {
+				useUiStore().announce("Select a passage first.");
+				return false;
+			}
+			this.clipboard = copyEvents(events, part.instrumentId, part.name);
+			useUiStore().announce(
+				`Copied ${events.length} ${events.length === 1 ? "event" : "events"}.`,
+			);
+			return true;
+		},
+
+		/**
+		 * Remove the selected events, leaving the caret where they began.
+		 *
+		 * One snapshot covers the whole range: cutting eight bars is one thing a
+		 * person did, not eight.
+		 */
+		deleteSelection(): boolean {
+			const range = this.selection;
+			if (!range) return false;
+			const part = this.score.parts[range.partIndex];
+			const staff = part?.staves[range.staffIndex];
+			const voice = staff ? staffVoice(staff, range.voiceIndex) : [];
+			if (!part || !staff || voice.length === 0) return false;
+			const start = Math.max(0, Math.min(range.start, voice.length - 1));
+			const end = Math.max(start, Math.min(range.end, voice.length - 1));
+			const count = end - start + 1;
+			this.snapshot("Delete the selection");
+			if (range.voiceIndex === 0) staff.events.splice(start, count);
+			else staff.voices![range.voiceIndex - 1].splice(start, count);
+			this.clearSelection();
+			this.setCursor(
+				range.partIndex,
+				start,
+				range.staffIndex,
+				range.voiceIndex,
+			);
+			useUiStore().announce(
+				`Deleted ${count} ${count === 1 ? "event" : "events"}.`,
+			);
+			return true;
+		},
+
+		/** Cut is a copy that also removes, under one undo step. */
+		cutSelection(): boolean {
+			if (!this.copySelection()) return false;
+			const range = this.selection;
+			if (!range) return false;
+			const part = this.score.parts[range.partIndex];
+			const staff = part?.staves[range.staffIndex];
+			const voice = staff ? staffVoice(staff, range.voiceIndex) : [];
+			if (!part || !staff || voice.length === 0) return false;
+			const start = Math.max(0, Math.min(range.start, voice.length - 1));
+			const end = Math.max(start, Math.min(range.end, voice.length - 1));
+			const count = end - start + 1;
+			this.snapshot("Cut the selection");
+			if (range.voiceIndex === 0) staff.events.splice(start, count);
+			else staff.voices![range.voiceIndex - 1].splice(start, count);
+			this.clearSelection();
+			this.setCursor(
+				range.partIndex,
+				start,
+				range.staffIndex,
+				range.voiceIndex,
+			);
+			useUiStore().announce("Cut the selection.");
+			return true;
+		},
+
+		/** Paste at the caret, adapting tab and drum notes for this part. */
+		pasteClipboard(): boolean {
+			const payload = this.clipboard;
+			const part = this.currentPart;
+			const staff = this.currentStaff;
+			if (!payload || payload.events.length === 0) {
+				useUiStore().announce("The clipboard is empty.");
+				return false;
+			}
+			if (!part || !staff) return false;
+			const events = adaptEventsForPart(payload.events, part);
+			const voice = staffVoice(staff, this.cursor.voiceIndex);
+			const start = Math.min(this.cursor.eventIndex, voice.length);
+			this.snapshot("Paste the selection");
+			voice.splice(start, 0, ...events);
+			this.cursor.eventIndex = start + events.length;
+			this.selectionAnchor = {
+				partIndex: this.cursor.partIndex,
+				staffIndex: this.cursor.staffIndex,
+				voiceIndex: this.cursor.voiceIndex,
+				eventIndex: start,
+			};
+			this.selectionFocus = {
+				...this.selectionAnchor,
+				eventIndex: start + events.length - 1,
+			};
+			useUiStore().announce(
+				`Pasted ${events.length} ${events.length === 1 ? "event" : "events"}.`,
+			);
+			return true;
+		},
+
+		/** Copy the selection and place the copy directly after it. */
+		duplicateSelection(): boolean {
+			const range = this.selection;
+			const part = range ? this.score.parts[range.partIndex] : null;
+			const staff = range && part ? part.staves[range.staffIndex] : null;
+			const voice = range && staff ? staffVoice(staff, range.voiceIndex) : [];
+			if (!range || !part || !staff || voice.length === 0) {
+				useUiStore().announce("Select a passage first.");
+				return false;
+			}
+			const start = Math.max(0, Math.min(range.start, voice.length - 1));
+			const end = Math.max(start, Math.min(range.end, voice.length - 1));
+			const events = adaptEventsForPart(voice.slice(start, end + 1), part);
+			this.snapshot("Duplicate the selection");
+			voice.splice(end + 1, 0, ...events);
+			this.cursor = {
+				...this.cursor,
+				partIndex: range.partIndex,
+				staffIndex: range.staffIndex,
+				voiceIndex: range.voiceIndex,
+				eventIndex: end + 1 + events.length,
+			};
+			this.selectionAnchor = {
+				partIndex: range.partIndex,
+				staffIndex: range.staffIndex,
+				voiceIndex: range.voiceIndex,
+				eventIndex: end + 1,
+			};
+			this.selectionFocus = {
+				...this.selectionAnchor,
+				eventIndex: end + events.length,
+			};
+			useUiStore().announce("Duplicated the selection.");
+			return true;
+		},
+
+		/**
+		 * Replace the selected events with a new passage, as one undo step.
+		 *
+		 * Used by the AI selection path. An empty replacement deletes the range,
+		 * which is what "simplify this to rests" ultimately is.
+		 */
+		replaceSelection(events: ScoreEvent[], label = "Replace the selection") {
+			const range = this.selection;
+			if (!range) return false;
+			const part = this.score.parts[range.partIndex];
+			const staff = part?.staves[range.staffIndex];
+			const voice = staff ? staffVoice(staff, range.voiceIndex) : [];
+			if (!part || !staff || voice.length === 0) return false;
+			const start = Math.max(0, Math.min(range.start, voice.length - 1));
+			const end = Math.max(start, Math.min(range.end, voice.length - 1));
+			this.snapshot(label);
+			voice.splice(start, end - start + 1, ...events);
+			this.clearSelection();
+			this.cursor = {
+				...this.cursor,
+				partIndex: range.partIndex,
+				staffIndex: range.staffIndex,
+				voiceIndex: range.voiceIndex,
+				eventIndex: start + events.length,
+			};
+			if (events.length > 0) {
+				this.selectionAnchor = {
+					partIndex: range.partIndex,
+					staffIndex: range.staffIndex,
+					voiceIndex: range.voiceIndex,
+					eventIndex: start,
+				};
+				this.selectionFocus = {
+					...this.selectionAnchor,
+					eventIndex: start + events.length - 1,
+				};
+			}
+			return true;
 		},
 
 		/**
@@ -983,6 +1464,7 @@ export const useScoreStore = defineStore("score", {
 				this.selectedDuration = event.duration;
 				this.dotted = event.dotted;
 			}
+			this.clearSelection();
 		},
 		/** Move between the hands of a multi-staff part. */
 		setStaff(staffIndex: number) {
@@ -1002,6 +1484,7 @@ export const useScoreStore = defineStore("score", {
 					staffVoice(staff, voiceIndex).length,
 				),
 			};
+			this.clearSelection();
 		},
 		/** Write on another voice of the current staff. */
 		setVoice(index: number) {
@@ -1017,6 +1500,7 @@ export const useScoreStore = defineStore("score", {
 					staffVoice(staff, voiceIndex).length,
 				),
 			};
+			this.clearSelection();
 		},
 		/**
 		 * Add an empty independent voice to the current staff.
@@ -1041,6 +1525,7 @@ export const useScoreStore = defineStore("score", {
 				voiceIndex: staffVoices(staff).length - 1,
 				eventIndex: 0,
 			};
+			this.clearSelection();
 		},
 		/**
 		 * Remove the selected voice when it is empty.
@@ -1065,6 +1550,7 @@ export const useScoreStore = defineStore("score", {
 				voiceIndex: Math.min(index, staffVoices(staff).length - 1),
 				eventIndex: 0,
 			};
+			this.clearSelection();
 		},
 		moveCursor(delta: number) {
 			const events = this.currentVoiceEvents;

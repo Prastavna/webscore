@@ -416,6 +416,31 @@
 		border-color: var(--color-ink);
 		color: var(--color-paper);
 	}
+
+	/* ---- score cursor and selection ---- */
+
+	/*
+	 * VexFlow writes fills as attributes on the glyph paths, so a class needs
+	 * `!important` to win. Keeping this out of the layout pass is what makes a
+	 * cursor move cheap on a long score.
+	 */
+	.score-canvas .vf-note.is-selected *,
+	.score-canvas .vf-note.is-selected {
+		fill: var(--color-rubric-2) !important;
+		stroke: var(--color-rubric-2) !important;
+	}
+
+	.score-canvas .vf-note.is-cursor *,
+	.score-canvas .vf-note.is-cursor {
+		fill: var(--color-rubric) !important;
+		stroke: var(--color-rubric) !important;
+	}
+
+	.score-canvas .selection-band {
+		fill: var(--color-rubric);
+		fill-opacity: 0.1;
+		stroke: none;
+	}
 }
 
 @layer utilities {
@@ -459,5 +484,21 @@
 
 	.score-canvas [stroke="#c1272d"] {
 		stroke: #16181d !important;
+	}
+
+	/*
+	 * The cursor and range are editor state. A printed score is black, and a
+	 * selected note is not a different pitch or duration.
+	 */
+	.score-canvas .vf-note.is-cursor *,
+	.score-canvas .vf-note.is-cursor,
+	.score-canvas .vf-note.is-selected *,
+	.score-canvas .vf-note.is-selected {
+		fill: #16181d !important;
+		stroke: #16181d !important;
+	}
+
+	.score-canvas .selection-band {
+		display: none !important;
 	}
 }
