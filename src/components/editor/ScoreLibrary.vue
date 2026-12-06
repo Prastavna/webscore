@@ -4,6 +4,7 @@ import {
 	Copy,
 	Folder,
 	FolderOpen,
+	History,
 	Loader2,
 	Pencil,
 	Search,
@@ -427,8 +428,8 @@ async function onOpenCloud(meta: CloudScoreMeta) {
 	if (!confirmReplace(meta.title)) return;
 	openingCloudId.value = meta.id;
 	try {
-		const score = await fetchCloudScore(meta.id);
-		store.loadScore(score, meta.id);
+		const record = await fetchCloudScore(meta.id);
+		store.loadScore(record.score, record.id, record.version);
 		ui.announce(`Opened ${meta.title}.`);
 		diagnostics.record("score_opened", { source: "cloud" });
 		toast.success(`Opened "${meta.title}"`);
@@ -447,6 +448,10 @@ async function onDeleteCloud(meta: CloudScoreMeta) {
 		await deleteCloudScore(meta.id);
 		cloudScores.value = cloudScores.value.filter((s) => s.id !== meta.id);
 		if (store.cloudId === meta.id) store.cloudId = null;
+		if (store.cloudId === null) {
+			store.cloudVersion = null;
+			store.cloudConflict = null;
+		}
 		ui.announce(`Deleted ${meta.title} from the cloud.`);
 		toast.success(`Deleted "${meta.title}"`);
 	} catch (err) {
@@ -815,6 +820,20 @@ watch(folders, (list) => {
 						v-if="openingCloudId === meta.id"
 						class="h-4 w-4 animate-spin text-ink-3"
 					/>
+					<button
+						class="btn btn-quiet btn-icon"
+						:aria-label="`Versions for ${meta.title}`"
+						title="Versions"
+						@click="
+							ui.openCloudVersions({
+								scoreId: meta.id,
+								title: meta.title,
+								currentVersion: meta.version,
+							})
+						"
+					>
+						<History class="h-3.5 w-3.5" />
+					</button>
 					<button
 						class="btn btn-quiet btn-danger btn-icon opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
 						:aria-label="`Delete ${meta.title} from the cloud`"

@@ -15,6 +15,7 @@ import {
 	tidyMarks,
 } from "@/core/bars";
 import { chordTextFromNotes, normalizeChord } from "@/core/chord-symbol";
+import { type CloudConflict, CloudConflictError } from "@/core/cloud-sync";
 import {
 	MAX_HISTORY_ENTRIES,
 	MAX_HISTORY_BYTES,
@@ -82,7 +83,14 @@ import {
 	selectionRange as rangeOf,
 } from "@/core/selection";
 import { soundbank } from "@/core/soundbank";
-import { createCloudScore, updateCloudScore } from "@/lib/scores";
+import {
+	createCloudScore,
+	deleteCloudScore,
+	fetchCloudScore,
+	getCloudScoreMeta,
+	overwriteCloudScore,
+	updateCloudScore,
+} from "@/lib/scores";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
@@ -149,6 +157,7 @@ export interface HistoryEntry {
 	label: string;
 	localId: string | null;
 	cloudId: string | null;
+	cloudVersion: number | null;
 }
 
 interface ScoreState {
@@ -175,6 +184,10 @@ interface ScoreState {
 	fretBufferAt: number;
 	/** Supabase row id when the score came from / was saved to the cloud. */
 	cloudId: string | null;
+	/** The row version this device last saw, for an optimistic save. */
+	cloudVersion: number | null;
+	/** A save that lost the version race, waiting for a choice. */
+	cloudConflict: CloudConflict | null;
 	saving: boolean;
 	/** A cloud save that failed offline, waiting for the connection to return. */
 	cloudDirty: boolean;
@@ -299,6 +312,8 @@ export const useScoreStore = defineStore("score", {
 		fretBuffer: "",
 		fretBufferAt: 0,
 		cloudId: null,
+		cloudVersion: null,
+		cloudConflict: null,
 		saving: false,
 		cloudDirty: false,
 		localId: null,
@@ -608,6 +623,7 @@ export const useScoreStore = defineStore("score", {
 				label,
 				localId: this.localId,
 				cloudId: this.cloudId,
+				cloudVersion: this.cloudVersion,
 			});
 			this.undoStack = trimHistory(
 				this.undoStack,
@@ -624,6 +640,7 @@ export const useScoreStore = defineStore("score", {
 				label: entry.label,
 				localId: this.localId,
 				cloudId: this.cloudId,
+				cloudVersion: this.cloudVersion,
 			});
 			this.redoStack = trimHistory(
 				this.redoStack,
@@ -633,6 +650,8 @@ export const useScoreStore = defineStore("score", {
 			this.score = JSON.parse(entry.snapshot);
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;
+			this.cloudVersion = entry.cloudVersion;
+			this.cloudConflict = null;
 			this.clampCursor();
 			this.clearSelection();
 			useUiStore().announce(`Undo: ${entry.label}`);
@@ -645,6 +664,7 @@ export const useScoreStore = defineStore("score", {
 				label: entry.label,
 				localId: this.localId,
 				cloudId: this.cloudId,
+				cloudVersion: this.cloudVersion,
 			});
 			this.undoStack = trimHistory(
 				this.undoStack,
@@ -654,6 +674,8 @@ export const useScoreStore = defineStore("score", {
 			this.score = JSON.parse(entry.snapshot);
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;
+			this.cloudVersion = entry.cloudVersion;
+			this.cloudConflict = null;
 			this.clampCursor();
 			this.clearSelection();
 			useUiStore().announce(`Redo: ${entry.label}`);
@@ -698,13 +720,19 @@ export const useScoreStore = defineStore("score", {
 			// A local record is not a cloud row, and a recording belongs to the
 			// piece it was transcribed from, not to this one.
 			this.cloudId = null;
+			this.cloudVersion = null;
+			this.cloudConflict = null;
 			this.cloudDirty = false;
 			this.clearSelection();
 			this.setSourceAudio(null);
 		},
 
 		// ----- score / parts -----
-		loadScore(score: Score, cloudId: string | null = null) {
+		loadScore(
+			score: Score,
+			cloudId: string | null = null,
+			cloudVersion: number | null = null,
+		) {
 			this.snapshot("Open a score");
 			this.score = normalizeScore(score);
 			this.normalizeKits();
@@ -716,6 +744,8 @@ export const useScoreStore = defineStore("score", {
 			};
 			this.clearSelection();
 			this.cloudId = cloudId;
+			this.cloudVersion = cloudVersion;
+			this.cloudConflict = null;
 			this.cloudDirty = false;
 			// A different piece earns its own record on the next autosave.
 			this.localId = null;
@@ -738,6 +768,8 @@ export const useScoreStore = defineStore("score", {
 			};
 			this.clearSelection();
 			this.cloudId = null;
+			this.cloudVersion = null;
+			this.cloudConflict = null;
 			this.localId = null;
 			this.cloudDirty = false;
 			this.setSourceAudio(null);
@@ -769,22 +801,48 @@ export const useScoreStore = defineStore("score", {
 			this.saving = true;
 			try {
 				const plain: Score = JSON.parse(JSON.stringify(this.score));
-				if (this.cloudId) {
-					await updateCloudScore(this.cloudId, plain);
+				let created = false;
+				const rowId = this.cloudId;
+				if (rowId) {
+					// A row opened before versions existed has no local version yet;
+					// read it once rather than guessing.
+					const expected =
+						this.cloudVersion ??
+						(await getCloudScoreMeta(rowId))?.version ??
+						null;
+					if (expected === null) {
+						const result = await createCloudScore(plain);
+						this.cloudId = result.id;
+						this.cloudVersion = result.version;
+						created = true;
+					} else {
+						const result = await updateCloudScore(rowId, plain, expected);
+						this.cloudVersion = result.version;
+					}
 				} else {
-					this.cloudId = await createCloudScore(plain);
+					const result = await createCloudScore(plain);
+					this.cloudId = result.id;
+					this.cloudVersion = result.version;
+					created = true;
 				}
 				this.cloudDirty = false;
-				useDiagnosticsStore().record("cloud_saved", {
-					created: this.cloudId === null,
-				});
+				this.cloudConflict = null;
+				useDiagnosticsStore().record("cloud_saved", { created });
 				toast.success(`Saved "${this.score.title || "Untitled Score"}"`);
 			} catch (err) {
-				// A connection that dropped is not a lost score: the local copy is
-				// already safe. Remember the cloud copy is behind and let the
-				// `online` listener retry it instead of making the person hunt for
-				// the command again.
-				if (typeof navigator !== "undefined" && !navigator.onLine) {
+				if (err instanceof CloudConflictError) {
+					// Not a lost save: the local copy is intact. The dialog offers
+					// overwrite, open the server copy, or save a new copy.
+					this.cloudConflict = err.conflict;
+					this.cloudDirty = false;
+					toast.info(
+						"This score changed in the cloud — choose which copy to keep.",
+					);
+				} else if (typeof navigator !== "undefined" && !navigator.onLine) {
+					// A connection that dropped is not a lost score: the local copy is
+					// already safe. Remember the cloud copy is behind and let the
+					// `online` listener retry it instead of making the person hunt for
+					// the command again.
 					this.cloudDirty = true;
 					toast.info(
 						"Saved on this device. The cloud copy will retry when you are online.",
@@ -799,9 +857,117 @@ export const useScoreStore = defineStore("score", {
 
 		/** Retry a cloud save that was waiting for a connection. */
 		async retryCloudSave() {
-			if (!this.cloudDirty) return;
+			if (!this.cloudDirty || this.cloudConflict) return;
 			if (typeof navigator !== "undefined" && !navigator.onLine) return;
 			await this.saveToCloud();
+		},
+
+		/** Resolve a version conflict without losing either side. */
+		async overwriteCloudCopy() {
+			const conflict = this.cloudConflict;
+			if (!conflict || this.saving) return;
+			this.saving = true;
+			try {
+				const plain: Score = JSON.parse(JSON.stringify(this.score));
+				const result = await overwriteCloudScore(
+					conflict.scoreId,
+					plain,
+					conflict.serverVersion,
+				);
+				this.cloudId = conflict.scoreId;
+				this.cloudVersion = result.version;
+				this.cloudConflict = null;
+				this.cloudDirty = false;
+				toast.success("Overwrote the cloud copy with this device's version");
+			} catch (err) {
+				if (err instanceof CloudConflictError) {
+					this.cloudConflict = err.conflict;
+					toast.info("The cloud copy changed again — choose again.");
+				} else {
+					toast.error(err instanceof Error ? err.message : "Save failed");
+				}
+			} finally {
+				this.saving = false;
+			}
+		},
+
+		async openCloudConflict() {
+			const conflict = this.cloudConflict;
+			if (!conflict) return;
+			try {
+				const record = await fetchCloudScore(conflict.scoreId);
+				this.loadScore(record.score, record.id, record.version);
+				this.cloudConflict = null;
+				this.cloudDirty = false;
+				toast.success(`Opened the cloud copy of "${record.title}"`);
+			} catch (err) {
+				toast.error(
+					err instanceof Error ? err.message : "Could not open the cloud copy",
+				);
+			}
+		},
+
+		/** Keep this device's copy under a new cloud row. */
+		async saveCloudConflictAsCopy() {
+			const conflict = this.cloudConflict;
+			if (!conflict || this.saving) return;
+			this.saving = true;
+			try {
+				const plain: Score = JSON.parse(JSON.stringify(this.score));
+				const result = await createCloudScore(plain);
+				this.cloudId = result.id;
+				this.cloudVersion = result.version;
+				this.cloudConflict = null;
+				this.cloudDirty = false;
+				toast.success("Saved this device's copy as a new cloud score");
+			} catch (err) {
+				toast.error(err instanceof Error ? err.message : "Save failed");
+			} finally {
+				this.saving = false;
+			}
+		},
+
+		dismissCloudConflict() {
+			this.cloudConflict = null;
+		},
+
+		/**
+		 * Explicit per-score opt-in or opt-out for the cloud.
+		 *
+		 * Turning it off deletes the cloud row but leaves the local score and
+		 * its record untouched; the device copy is the primary one.
+		 */
+		async setCloudSync(enabled: boolean) {
+			if (!isCloudConfigured) {
+				toast.error(
+					"Cloud sync is not configured in this build. Scores are saved on this device.",
+				);
+				return;
+			}
+			const auth = useAuthStore();
+			if (!auth.user) {
+				toast.error("Sign in with Google to keep a cloud copy");
+				return;
+			}
+			if (enabled) {
+				await this.saveToCloud();
+				return;
+			}
+			if (!this.cloudId) return;
+			const id = this.cloudId;
+			try {
+				await deleteCloudScore(id);
+				this.cloudId = null;
+				this.cloudVersion = null;
+				this.cloudConflict = null;
+				toast.success("Removed the cloud copy; the device copy is unchanged");
+			} catch (err) {
+				toast.error(
+					err instanceof Error
+						? err.message
+						: "Could not remove the cloud copy",
+				);
+			}
 		},
 		addPart(instrumentId: string) {
 			this.snapshot("Add a part");

@@ -24,6 +24,12 @@ export type OverlayId =
 
 interface UiState {
 	overlay: OverlayId | null;
+	/** The cloud score whose version history is open. */
+	versionTarget: {
+		scoreId: string;
+		title: string;
+		currentVersion: number;
+	} | null;
 	/** The keyboard map along the bottom edge. Toggled with `?`. */
 	keyMapOpen: boolean;
 	/** Physical keys currently held, lower-cased, for the keyboard map. */
@@ -37,6 +43,7 @@ interface UiState {
 export const useUiStore = defineStore("ui", {
 	state: (): UiState => ({
 		overlay: null,
+		versionTarget: null,
 		keyMapOpen: false,
 		pressed: [],
 		announcement: "",
@@ -54,8 +61,17 @@ export const useUiStore = defineStore("ui", {
 		openOverlay(id: OverlayId) {
 			this.overlay = id;
 		},
+		openCloudVersions(target: {
+			scoreId: string;
+			title: string;
+			currentVersion: number;
+		}) {
+			this.versionTarget = target;
+			this.overlay = "cloud-versions";
+		},
 		closeOverlay() {
 			this.overlay = null;
+			this.versionTarget = null;
 		},
 		toggleOverlay(id: OverlayId) {
 			this.overlay = this.overlay === id ? null : id;

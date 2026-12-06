@@ -18,6 +18,8 @@ import AiComposeDialog from "./components/editor/AiComposeDialog.vue";
 import AiSelectionDialog from "./components/editor/AiSelectionDialog.vue";
 import AudioImportDialog from "./components/editor/AudioImportDialog.vue";
 import ChartSheet from "./components/editor/ChartSheet.vue";
+import CloudConflictDialog from "./components/editor/CloudConflictDialog.vue";
+import CloudVersionsDialog from "./components/editor/CloudVersionsDialog.vue";
 import CommandPalette from "./components/editor/CommandPalette.vue";
 import ContextTip from "./components/editor/ContextTip.vue";
 import DiagnosticsDialog from "./components/editor/DiagnosticsDialog.vue";
@@ -163,6 +165,17 @@ onBeforeUnmount(() => {
 		/>
 		<DiagnosticsDialog
 			v-if="ui.overlay === 'diagnostics'"
+			@close="closeOverlay()"
+		/>
+		<CloudConflictDialog
+			v-if="scoreStore.cloudConflict"
+			@close="closeOverlay()"
+		/>
+		<CloudVersionsDialog
+			v-if="ui.overlay === 'cloud-versions' && ui.versionTarget !== null"
+			:score-id="ui.versionTarget.scoreId"
+			:title="ui.versionTarget.title"
+			:current-version="ui.versionTarget.currentVersion"
 			@close="closeOverlay()"
 		/>
 		<TourDialog v-if="ui.overlay === 'tour'" @close="closeOverlay()" />

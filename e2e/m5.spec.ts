@@ -257,12 +257,8 @@ test("diagnostics are opt-in and show the local funnel", async ({ page }) => {
 	dialog = await open();
 	await expect(dialog).toContainText("first_note");
 	await expect(dialog).toContainText("Events");
-	await expect(
-		dialog.getByRole("button", { name: /Export/ }),
-	).toBeVisible();
-	await expect(
-		dialog.getByRole("button", { name: /Send now/ }),
-	).toHaveCount(0);
+	await expect(dialog.getByRole("button", { name: /Export/ })).toBeVisible();
+	await expect(dialog.getByRole("button", { name: /Send now/ })).toHaveCount(0);
 });
 
 test("a long score draws a window and moves the caret without re-engraving", async ({
