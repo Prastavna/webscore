@@ -19,7 +19,8 @@ the map for changing it.
 | Audio transcription | Basic Pitch + TensorFlow.js | Loaded lazily, runs locally |
 | AI | Anthropic SDK | Called directly from the page with a user key |
 | Optional cloud | Supabase | Auth, Postgres row per score, RLS |
-| Tests | Vitest (via Vite+) and Playwright | 142 unit tests in 14 files; seven Playwright paths |
+| Tests | Vitest (via Vite+) and Playwright | 186 unit tests in 20 files; twelve Playwright paths |
+| Offline shell | Web app manifest + service worker | Production only; caches chunks and fonts |
 
 ## Commands
 
@@ -59,7 +60,7 @@ src/
     useAutosave.ts        Debounced persistence, clean-close and recovery
     useScoreActions.ts    File-level actions (new, import, export, print)
   core/
-    model.ts              Score/Part/Staff/ScoreEvent, voices, marks, PPQ helpers
+    model.ts              Score/Part/Staff/ScoreEvent, voices, marks, mix, PPQ helpers
     instruments.ts        Instrument registry, clefs, families, transposition, drums
     migrate.ts            Normalizes older scores and builds/aligns staves
     pitch.ts              Pitch names, spelling, written/sounding, fret placement
@@ -67,12 +68,17 @@ src/
     sequence.ts           Written events to timed notes: ties, velocity, articulations
     form.ts               Repeats/endings/jumps to a performance measure order
     performance.ts        Performance-order events and notes for a staff or part
+    practice.ts           Loop ranges, performance tick lookup, speed bounds
+    mix.ts                Mute/solo/volume rules shared by every destination
+    chord-symbol.ts       Chord text parsing, transposition and display
     layout.ts             Page geometry and the system-per-page planner
     templates.ts          Starter scores built as ordinary Score objects
     musicxml.ts           MusicXML export/import, staves, voices, transposition
     smf.ts                Standard MIDI File read/write in performance order
     webscore.ts           Native JSON file, schema version and validation
-    playback.ts           Web Audio transport and built-in synth
+    playback.ts           Web Audio transport, loops, speed, count-in and click
+    synth.ts              Built-in pluck/synth/drum voices for live and offline
+    audio-export.ts       Offline OfflineAudioContext render to WAV/stems
     kits.ts               Kit data (no audio engine)
     soundbank.ts          Sampled kit loading/caching and fallback
     audio.ts              Audio decode for transcription
@@ -95,6 +101,7 @@ src/
     ai-transcribe.ts      Detected-notes-to-notation path
   stores/
     score.ts              Score, cursor, history, local/cloud identity, playback
+    practice.ts           Speed, click, count-in and loop, persisted per browser
     settings.ts           Default instrument, rail width, kit defaults
     ui.ts                 Overlay, keyboard map, announcements, focus requests
     midi.ts               MIDI devices, takes, routing, monitoring
@@ -102,6 +109,11 @@ src/
     ai-key.ts             BYOK key and endpoint storage
     app-config.ts         An unused placeholder for theme/language
   styles/global.css       Theme tokens and print rules
+public/
+  sw.js                   Production service worker: shell, chunks, fonts
+  manifest.webmanifest    Install surface and icons
+  icon-192.png            PWA icon
+  icon-512.png            PWA icon
 e2e/                      Playwright specs and fixtures
 supabase/migrations/      SQL migrations (one `scores` table today)
 ```
@@ -118,10 +130,11 @@ order are derived rather than stored.
 ```ts
 Score {
   title, composer, tempo, timeSig, keyFifths, parts,
-  pickup?, marks?, layout?
+  pickup?, marks?, layout?, masterVolume?
 }
 Part {
-  id, instrumentId, name, kitId?, staves, tuning?, capo?, writtenTranspose?
+  id, instrumentId, name, kitId?, staves, tuning?, capo?, writtenTranspose?,
+  volume?, mute?, solo?
 }
 Staff {
   id, clef, events, voices?
@@ -129,7 +142,7 @@ Staff {
 ScoreEvent {
   id, duration, dotted, rest, notes,
   triplet?, graceNotes?, tremolo?, lyrics?,
-  tieToNext?, slurStart?, slurEnd?, dynamic?, articulations?
+  tieToNext?, slurStart?, slurEnd?, dynamic?, articulations?, chord?
 }
 MeasureMark {
   measure, repeatStart?, repeatEnd?, endingStart?, endingStop?,
@@ -176,6 +189,15 @@ Lyric {
   nested slur structure. `dynamic` is `ppp`…`fff`; `articulations` is a list of
   `staccato`, `accent`, `tenuto` and `marcato`. A dynamic and an articulation
   apply only to the event that carries them; they do not carry forward.
+- `chord` is the chord symbol on an event, stored at **concert pitch** like the
+  notes. It is text, not a harmony model: parsing and transposition live in
+  `core/chord-symbol.ts`, the renderer and chart transpose it by the part's
+  written offset, and playback ignores it.
+- `Part.volume` is 0..1 with absent meaning full; `Part.mute` and `Part.solo`
+  are booleans. `Score.masterVolume` is the output level. `core/mix.ts` decides
+  audibility and gain: mute wins, solo silences non-soloed parts, and every
+  destination (live, MIDI, WAV) reads the same rules. The renderer ignores them,
+  so the mix never changes notation.
 - `drum` names one of sixteen kit voices; a drum note's `midi` is its GM
   percussion key. `lyrics` holds one `Lyric` per verse on the event: `text`,
   a 1-based `verse`, and `melisma` when the syllable is held through following
@@ -318,6 +340,33 @@ Bar tempo marks are stored, drawn, exported and written into MIDI, but local
 playback schedules against `Score.tempo` only. Play-along audio is a straight
 buffer with a tempo-rate correction; it does not follow repeats or jumps.
 
+## Practice, mix and chords
+
+`core/practice.ts` maps a written-bar loop to a performance span. It finds the
+first time the start bar is heard and the first end-bar occurrence after that,
+so a loop over a repeated section follows the performance order rather than
+pretending measures are always sequential. `performanceTickForSource()` does the
+same for "play from cursor". Speeds are clamped to 0.5–1.2 in 5% steps; the
+notation is untouched because speed multiplies the transport clock, not event
+durations.
+
+`stores/practice.ts` keeps speed, click, count-in and the loop in localStorage.
+They outlive a score and never enter `.webscore`: a loop names written bars,
+which mean something different in another piece. The loop UI is a bar range,
+not a range selection; M5 owns selection.
+
+`core/mix.ts` is the one answer to "does this part sound, and how loud?". Mute
+wins over solo, solo silences non-soloed parts, and volume is 0..1. Live
+playback, MIDI export and WAV all read `partGain()`; the renderer, print and
+MusicXML do not. The mix is part of the score because a file should carry its
+balance, but changing it is not a notation edit.
+
+`core/chord-symbol.ts` parses text like `Cmaj7`, `D/F♯` and `B♭m7`, transposes
+root and slash bass, and spells the result for the key that will read it.
+`ScoreEvent.chord` is concert pitch; the canvas and chart pass the part's
+written offset. The parser is deliberately not a full harmony grammar: an
+unknown suffix is still shown as text, and playback never consults it.
+
 ## The command registry
 
 `composables/useCommands.ts` builds one `Command[]` from the current store state.
@@ -395,7 +444,9 @@ The pipeline:
 5. Build tuplet brackets, beams, dynamics and lyrics per voice. The tab voice is
    voice 1 only. Lyrics are drawn under the staff after formatting, stacked by
    voice and verse, with a short extender for a melisma; dynamics sit directly
-   below the staff.
+   below the staff. Chord symbols are centered above the top staff line after
+   formatting, transposed into the part's written key; two voices carrying the
+   same chord at the same tick draw one label.
 6. Record hit boxes for every event and measure (carrying `partIndex`,
    `staffIndex` and `voiceIndex`), a tick-to-x span for the playhead, and the
    caret position. The playhead spans are built from
@@ -455,22 +506,31 @@ event, because browsers start an `AudioContext` suspended and a suspended
 context is silence.
 
 - Scheduling is just-in-time: a 5-second lookahead window builds nodes shortly
-  before they are due. A long score never builds every node up front.
+  before they are due. A long score never builds every node up front. A loop
+  repeats the filtered note list cycle by cycle; hidden-tab scheduling is
+  bounded for a loop so it cannot run forever.
 - Playback reads `performanceNotesForPart()`: every staff and voice in
   performance order, with repeats expanded, ties merged, dynamics and
   articulations applied. The score is not re-read by the audio path, so a tie
   cannot be merged for MIDI and retriggered for sound.
+- `PlayOptions` adds a start tick, an end tick, loop, speed, count-in, metronome
+  and master level. Speed multiplies the transport clock rather than rewriting
+  durations; a count-in schedules its clicks ahead of the downbeat so the notes
+  can still be prepared during it. The click uses the written beat value, so
+  6/8 counts six eighths rather than six quarters.
 - A note's `midi` is its sounding pitch. The written offset is applied only when
   drawing the staff and when writing a MusicXML `<pitch>`; playback and MIDI
   use the sounding number, and MusicXML import subtracts the offset again.
   Fretted instruments, double bass and the transposing winds and brass are
   therefore written at their players' pitch without changing what is heard.
-- The built-in voices are a Karplus-Strong pluck, an ADSR synth and synthesized
-  drums. They are always available and are the fallback when a sampled kit is
-  missing or slow. A sampled drum kit that lacks a voice returns "cannot play"
-  for that hit, and the player falls back to the built-in synth per note. The
-  sampled kits still cover the original instruments; the new strings, winds and
-  brass use the built-in voice and export their GM program.
+- The built-in voices live in `core/synth.ts`: a Karplus-Strong pluck, an ADSR
+  synth and synthesized drums, scheduled into any `BaseAudioContext`. The live
+  player and the WAV renderer use the same class, so they cannot drift. They are
+  always available and are the fallback when a sampled kit is missing or slow. A
+  sampled drum kit that lacks a voice returns "cannot play" for that hit, and the
+  player falls back to the built-in synth per note. The sampled kits still cover
+  the original instruments; the new strings, winds and brass use the built-in
+  voice and export their GM program.
 - `core/kits.ts` is pure data: what a kit is called, which instruments it can
   voice, its GM program, its sample source and its download weight.
   `core/soundbank.ts` loads samples through `smplr`, caches them in Cache
@@ -478,20 +538,32 @@ context is silence.
   starting on the synth anyway.
 - Velocity comes from `sequence.ts`: the written dynamic, with the old default
   where none is written, plus accent/marcato. There is no per-note velocity
-  editor and no dynamic carry-forward.
+  editor and no dynamic carry-forward. The mixer scales that velocity and skips
+  muted parts.
 - The transport schedules against `Score.tempo`. A bar tempo mark is drawn,
   exported and written into MIDI but does not change local playback.
 - The transport can play the transcription's source audio underneath the score,
   rate-compensating if the tempo was edited after transcription. It plays the
   buffer straight through and does not follow repeats or jumps. That
-  `AudioBuffer` is session-only and never serialized.
-- There is no metronome, loop, count-in or speed control in ordinary playback.
-  The click/count-in belongs to the MIDI recording flow.
+  `AudioBuffer` is session-only and never serialized. Play-along stays out of a
+  loop rather than drifting.
 
 The player knows nothing about Web MIDI. It accepts an optional `MidiOut`
 interface with `program`, `noteOn`, `noteOff`, `panic` and `leadSec`, which
 `stores/midi.ts` implements over the port layer. That keeps the transport
 testable and lets the same schedule drive audio and hardware.
+
+### WAV export
+
+`core/audio-export.ts` builds an `OfflineAudioContext` and schedules the same
+`SynthRenderer` voices into a per-part gain bus and a master gain. It reads
+`performanceNotesForPart()`, the same path as live playback, and applies the
+mixer before rendering. Sampled kits are loaded through `smplr` against the
+offline context using the same `CacheStorage`; a kit that cannot load falls
+back to the synth. The result is a 16-bit stereo WAV via `audioBufferToWav16`.
+A stems export repeats the render once per audible part. Progress is reported by
+stage, and an `AbortSignal` stops before a blob is made. Bar tempo is not applied,
+matching live playback.
 
 ## MIDI and transcription
 
@@ -612,32 +684,38 @@ export and subtracted on import; the attributes carry
 slurs write `<slur>`; a dynamic writes a `<direction>`; articulations write
 their MusicXML elements. A pickup is measure 0 with `implicit="yes"`. Repeats,
 endings, segno/coda, fine, D.C./D.S., rehearsal marks, section labels, text and
-bar tempi write their barline and direction elements.
+bar tempi write their barline and direction elements. A chord symbol writes a
+`<harmony>` before its note: root step/alter, a `<kind>` from the suffix and the
+printed spelling in `<kind text="…">`, with a `<bass>` for a slash chord. It is
+written in the part's written key, like its notes.
 
 Import is deliberately best-effort and accepts `score-partwise` only. It reads
 `<staves>` and the numbered clefs, routes each note to the staff and voice named
 in `<staff>`/`<voice>`, keeps chords within their lane, reads `<lyric>` text and
 extenders, reads `<staff-details>` tuning and `<capo>`, and resolves drum voices
 from `<instrument>`/`<midi-unpitched>` before falling back to staff position.
-It reads ties, slurs, dynamics, articulations, the implicit first measure, and
-the form marks above. Grace notes and cues are skipped; tremolo is exported but
-not read. A file that declares more than four voices imports them all; the
-four-voice ceiling applies to voices added in the editor.
+It reads ties, slurs, dynamics, articulations, `<harmony>` chord symbols, the
+implicit first measure, and the form marks above. Grace notes and cues are
+skipped; tremolo is exported but not read. A file that declares more than four
+voices imports them all; the four-voice ceiling applies to voices added in the
+editor.
 
 ### `.webscore`
 
-`core/webscore.ts` writes `{ schemaVersion: 3, app: "webscore", savedAt, score
+`core/webscore.ts` writes `{ schemaVersion: 4, app: "webscore", savedAt, score
 }` with an explicit key order, so two saves differ only by timestamp. Optional
 fields are included only when set, which keeps files readable and preserves
 staves, voices, tunings, capo, lyrics, triplets, graces, tremolo, drum voices,
-tab positions, ties, slurs, dynamics, articulations, pickup, marks and layout.
+tab positions, ties, slurs, dynamics, articulations, chord symbols, pickup,
+marks, layout and mixer levels.
 
 Import accepts the wrapped file or a bare `Score`. It validates every field and
 throws a message naming the path (`parts[0].staves[1].voices[0][2].duration`,
 for example). A file from a newer `schemaVersion` is refused. A version-1
 part's flat `events` list becomes staff 0, a version-2 part's staves and voices
-are read as they are, and an instrument that now starts with more staves gains
-the empty lower one, so old files open in the current shape.
+are read as they are, version-3 fields (voices, written transposition, expression,
+pickup, form, layout) are read directly, and an instrument that now starts with
+more staves gains the empty lower one, so old files open in the current shape.
 
 `core/migrate.ts` is the forgiving twin of that validator. Local library and
 cloud records are plain `Score` objects written before staves existed, so
@@ -658,12 +736,17 @@ The score belongs on the device first. `lib/local-store.ts` owns IndexedDB;
 
 - Database `webscore`, version 1.
 - Object store `scores`, keyed by `id`, with an `updatedAt` index.
-- A record is `{ id, title, createdAt, updatedAt, score }`. `title` is mirrored
-  from the score so the library can list records without reading every score.
+- A record is `{ id, title, createdAt, updatedAt, openedAt, tags, folder,
+  instruments, tempo, keyFifths, bars, score }`. `title` is mirrored from the
+  score and the musical fields are derived on write, so the library can search,
+  sort and describe a piece without opening every record.
 - Every write JSON-round-trips the Vue proxy, because IndexedDB will not clone
-  it. `createdAt` survives later writes.
+  it. `createdAt` survives later writes; `openedAt` moves when a score is
+  opened, which is what "Recent" sorts by; tags and folder are library facts and
+  do not dirty the score.
 - A record written before staves is normalized through `core/migrate.ts` when
-  it is read, rather than rewritten in place.
+  it is read, rather than rewritten in place. A record from before M4 derives
+  its missing metadata from the score on read.
 
 `localStorage` holds small pointers and preferences:
 
@@ -677,6 +760,8 @@ The score belongs on the device first. `lib/local-store.ts` owns IndexedDB;
 | `webscore.kitByInstrument` | Last kit chosen per instrument |
 | `webscore.ai.apiKey` / `baseUrl` | BYOK settings (or in `sessionStorage`) |
 | `webscore.ai.sessionOnly` | Session-storage flag |
+| `webscore.practice` | Speed, click, count-in and loop range |
+| `webscore.cloudDirty` | Not stored; runtime flag for a pending cloud retry |
 
 ### Autosave
 
@@ -723,6 +808,27 @@ Undo entries carry the score snapshot, a label, and both ids. Undoing across an
 “open another score” step therefore restores the identity as well as the notes,
 so the next autosave goes back to the record it came from rather than writing
 the old music into the new score's file.
+
+### Offline shell
+
+`public/sw.js` is registered only in a production build, with the app's base
+path as its scope. It caches the index, manifest and icons; then, on install, it
+reads `asset-manifest.json` (emitted by `build.manifest` in `vite.config.ts`)
+and caches every chunk, including the lazily imported editor and crash screen.
+It also caches the Google Fonts CSS and the font files that CSS names, so an
+offline page keeps its typography when the network is gone.
+
+A navigation request is network-first with the cached index as the fallback, so
+a new deploy is picked up when online. Hashed assets and fonts are cache-first.
+The worker deliberately ignores Supabase, Anthropic and anything outside the
+app origin or the font hosts: a stale remote reply is worse than an offline
+failure. Scores and samples were already local in IndexedDB and CacheStorage;
+the service worker is only the application shell.
+
+A cloud save that fails while the browser reports no connection sets the
+runtime `cloudDirty` flag. `App.vue` listens for `online` and calls
+`retryCloudSave()`, which saves the current score once. Local autosave is never
+waiting on that retry.
 
 ## Optional Supabase
 
@@ -783,29 +889,38 @@ programming errors.
 
 ## Tests and CI
 
-- Unit tests are colocated with modules and run through Vite+'s Vitest: 142
-  tests across 14 files. The suite covers arrangement/quantization in
-  `core/arrange.test.ts`; bars, rests and mark shifting in `core/bars.test.ts`;
-  repeat/ending/jump order in `core/form.test.ts`; page planning in
-  `core/layout.test.ts`; MusicXML staves, voices, transposition, lyrics,
-  tuning/capo, drums, ties, slurs, dynamics, articulations, pickup and form in
-  `core/musicxml.test.ts`; performance padding and repeats in
-  `core/performance.test.ts`; ties, velocities, articulations, graces and
-  tremolo in `core/sequence.test.ts`; SMF tempo and repeat expansion in
+- Unit tests are colocated with modules and run through Vite+'s Vitest: 186
+  tests across 20 files. The suite covers arrangement/quantization in
+  `core/arrange.test.ts`; WAV duration and filenames in
+  `core/audio-export.test.ts`; bars, rests and mark shifting in
+  `core/bars.test.ts`; chord parsing/transposition in
+  `core/chord-symbol.test.ts`; repeat/ending/jump order in
+  `core/form.test.ts`; page planning in `core/layout.test.ts`; mix rules in
+  `core/mix.test.ts`; MusicXML staves, voices, transposition, lyrics,
+  tuning/capo, drums, ties, slurs, dynamics, articulations, harmony, pickup and
+  form in `core/musicxml.test.ts`; performance padding and repeats in
+  `core/performance.test.ts`; loop ranges and speed bounds in
+  `core/practice.test.ts`; ties, velocities, articulations, graces and tremolo
+  in `core/sequence.test.ts`; SMF tempo and repeat expansion in
   `core/smf.test.ts`; all eight templates in `core/templates.test.ts`;
   written/sounding offsets and keys in `core/transposition.test.ts`; voices and
-  the cursor in `core/voices.test.ts`; schema-3 round-trip, v1 fallback and
-  validation in `core/webscore.test.ts`; first-error behaviour in
-  `lib/fatal.test.ts`; and undo, storage identity, expression, bars and marks in
-  `stores/score.test.ts`.
-- Playwright runs seven paths through the real app: type notes, undo, redo,
+  the cursor in `core/voices.test.ts`; schema-4 round-trip, older fallbacks and
+  validation in `core/webscore.test.ts`; library metadata in
+  `lib/local-store.test.ts`; first-error behaviour in `lib/fatal.test.ts`; and
+  undo, storage identity, expression, bars, marks, mix and performance-tick
+  lookup in `stores/score.test.ts`, plus practice preferences in
+  `stores/practice.test.ts`.
+- Playwright runs twelve paths through the real app: type notes, undo, redo,
   export MusicXML, then import a fixture and check the title and note count;
   import a two-staff piano score and write on either hand; keep voice 1 intact
   while writing on voice 2; mark a repeat and ending, set a pickup, export and
   re-import; print a score into real pages; start from a template in the
-  first-run dialog; and open the full template shelf from the palette. They
-  start `vp dev` on `127.0.0.1:4173` with empty Supabase env vars, so the tests
-  never need an account, backend or network.
+  first-run dialog; open the full template shelf from the palette; render a real
+  WAV download; loop a bar and mute a part; write a chord and read the chart;
+  check library metadata; and advertise the installable manifest. They start
+  `vp dev` on `127.0.0.1:4173` with empty Supabase env vars, so the tests never
+  need an account, backend or network. The offline service worker is validated
+  separately against a production build.
 - `.github/workflows/ci.yml` runs on pull requests and non-`main` pushes:
   `vp install`, `vp check`, `vp test run`, `vp run build`, install Chromium,
   `playwright test`, and upload the report on failure.
@@ -826,10 +941,10 @@ programming errors.
   or DOM node in `Score`. Session-only things such as the source recording live
   outside it.
 - **Bump `WEBSCORE_SCHEMA_VERSION` for a model change** that alters meaning,
-  and add a migration on the reading side. The reader opens v1, v2 and v3; keep
-  that true when you add a field. Keep the validator strict about fields that
-  would change the music, and add round-trip tests for every optional field you
-  touch.
+  and add a migration on the reading side. The reader opens v1, v2, v3 and v4;
+  keep that true when you add a field. Keep the validator strict about fields
+  that would change the music, and add round-trip tests for every optional field
+  you touch.
 - **A new staff-bearing feature starts with `staves`.** Never add a second
   `part.events` or a parallel per-staff field. A staff's voice 1 is
   `staff.events`; additional voices are `staff.voices`. Update

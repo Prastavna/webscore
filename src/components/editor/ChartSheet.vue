@@ -54,12 +54,8 @@ const chartPart = computed(() => {
 });
 
 function hasChords(part: Part): boolean {
-	return part.staves.some(
-		(staff) =>
-			staff.events.some((event) => !!event.chord) ||
-			(staff.voices ?? []).some((voice) =>
-				voice.some((event) => !!event.chord),
-			),
+	return part.staves.some((staff) =>
+		staff.events.some((event) => !!event.chord),
 	);
 }
 

@@ -4,12 +4,14 @@ WebScore is a notation and tab editor that runs in a browser tab. You write with
 the keyboard, hear the score back, and keep it on your own device. No account,
 installation or upload is required.
 
-This guide describes the current M3 feature set: twenty instruments in seven
+This guide describes the current M4 feature set: twenty instruments in seven
 families, written pitch for transposing players, up to four voices on a staff,
 ties, slurs, dynamics and articulations, repeat and ending marks, a pickup, real
-print pages and eight starter cards. The native file is still local-first and
-still yours. Where something is deliberately not built yet, it says so rather
-than describing a feature that is not there.
+print pages and eight starter cards. It also covers the practice loop, speed and
+click, the per-part mixer, chord symbols and the chart view, offline WAV export,
+the searchable local library, and the installable offline app. The native file
+is still local-first and still yours. Where something is deliberately not built
+yet, it says so rather than describing a feature that is not there.
 
 ## Getting started
 
@@ -60,10 +62,11 @@ back.
 - The **masthead** holds the score title and composer, the save status, the
   command palette, the keyboard map, settings, and — only when cloud is
   configured — a sign-in control.
-- The **side rail** holds the parts, the score settings, the **Form** controls
-  for the bar under the cursor, the **Page** setup for print, the next note's
-  length, **Expression** for the selected note, voices, and MIDI input. On a
-  narrow screen it sits across the top.
+- The **side rail** holds the parts, the **Practice** transport and the
+  **Mixer**, the score settings, the **Form** controls for the bar under the
+  cursor, the **Page** setup for print and WAV, the next note's length,
+  **Expression** and **Charts** for the selected note, voices, and MIDI input.
+  On a narrow screen it sits across the top.
 - The **score** is the staves and, for fretted instruments, the linked tab
   stave. Piano and organ draw two staves joined by a brace. Lyrics, when a part
   has them, sit under its staff, and dynamics below it. Clicking a note selects
@@ -194,6 +197,26 @@ Select a note and open **Rail → Expression**, or use the palette:
 A tie or slur that crosses a system break is not drawn, but a tie still plays
 and exports correctly. The palette has the same commands, and MusicXML carries
 ties, slurs, dynamics and articulations both ways.
+
+### Charts
+
+**Rail → Charts** writes a chord symbol on the note under the cursor. Type a
+symbol such as `Cmaj7`, `D/F♯`, `B♭m7` or `N.C.`, or press **Name from notes**
+to use the harmony the selected notes spell. The symbol is stored at concert
+pitch; on a transposing part the page and the chart show it in the part's written
+key. A chord is a text label and does not change playback.
+
+**Chart view** opens the whole piece as either:
+
+- **Lead sheet** — one cell per bar with the chord, verse-1 lyrics and the
+  written melody note names.
+- **Chord chart** — larger chord symbols, one cell per bar, without the lyrics
+  or melody names.
+
+The chart follows the part that carries the chords, or the part being edited.
+It reads the first staff's voice 1, which is where chords are normally written.
+It transposes with the written/concert view. MusicXML exports `<harmony>` in the
+part's written key and imports the spelling another program printed.
 
 ### Bars and form
 
@@ -431,18 +454,26 @@ cloud saving is separate, explicit and never automatic.
 
 ### The local library
 
-`Ctrl/Cmd+K → Open a saved score` lists the records on this device, newest
-first, with the time each was updated. Each row can be:
+`Ctrl/Cmd+K → Open a saved score` lists the records on this device with the
+musical facts a browse needs: instruments, tempo, key and bar count, plus any
+tags and folder you add.
 
-- **Opened** — replaces the editor's score; `Ctrl/Cmd+Z` can bring the previous
-  one back.
-- **Renamed** — renames the record and the score title together.
-- **Duplicated** — creates a copy named `… (copy)`.
-- **Deleted** — asks first. Deleting the score that is open leaves its notes on
-  screen but detaches them from storage; they are **Unsaved** until the next
-  edit creates a new record.
+- **Search** matches titles, tags, folders and instrument names.
+- **Sort** by recent (last opened), last saved, title or creation time.
+- **Folders** filter the list; **Unfiled** shows records with no folder.
+- **Tags** are free-form, comma-separated labels. They are library facts, not
+  score facts: editing them does not mark the music dirty.
+- Each row can be **opened**, **renamed**, **duplicated**, given **tags**, filed
+  in a **folder**, or **deleted**. Duplicating copies the tags and folder.
+- Opening replaces the editor's score; `Ctrl/Cmd+Z` can bring the previous one
+  back. Opening also moves the record to the top of **Recent** without
+  pretending the notes changed.
+- Deleting the score that is open leaves its notes on screen but detaches them
+  from storage; they are **Unsaved** until the next edit creates a new record.
 
-There is no search, sort control, folder or tag system yet.
+Tags and folders live with the local record, not in the `.webscore` file. A
+folder is one shared name, so two scores are in the same folder when they use the
+same text.
 
 ### Where the data lives
 
@@ -471,20 +502,24 @@ All file actions are in the command palette (`Ctrl/Cmd+K`).
 
 | Format | What it is for | What it preserves |
 | --- | --- | --- |
-| **`.webscore`** | Backup, moving a score, the exact project file | The whole model: title, composer, tempo, time, key, parts, staves, voices, kits, notes, chords, rests, dots, triplets, grace notes, tremolo, alternate tunings, capo, lyrics and all sixteen drum voices, tab string/fret positions, ties, slurs, dynamics, articulations, pickup, form marks and page layout |
-| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar | Staff notation including grand-staff parts as two staff lanes, independent voices as `<voice>` lanes, written pitch and `<transpose>`, parts, chords, rests, dots, triplets, tab string/fret, tuning and capo, lyrics, drums as unpitched notes with their exact voice, tempo/time/key, ties, slurs, dynamics, articulations, pickup, repeats/endings/jumps and bar text; grace notes and tremolo on export only |
-| **MIDI** | A DAW, sequencer, sampler or hardware module | Pitches and exact tick timing at 480 PPQ, repeats expanded into performance order, one track per part with its staves and voices merged, written velocities, GM programs from the kit, drums on channel 10 with their exact GM voice, bar tempi |
-| **SVG** | A scalable picture for a page, slide or another app | The drawn staves, notes, tab, lyrics and part names; white paper background; selection colour turned back to ink |
+| **`.webscore`** | Backup, moving a score, the exact project file | The whole model: title, composer, tempo, time, key, parts, staves, voices, kits, notes, chords, rests, dots, triplets, grace notes, tremolo, alternate tunings, capo, lyrics and all sixteen drum voices, tab string/fret positions, ties, slurs, dynamics, articulations, chord symbols, pickup, form marks, page layout and mixer levels |
+| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar | Staff notation including grand-staff parts as two staff lanes, independent voices as `<voice>` lanes, written pitch and `<transpose>`, parts, chords, rests, dots, triplets, tab string/fret, tuning and capo, lyrics, drums as unpitched notes with their exact voice, tempo/time/key, ties, slurs, dynamics, articulations, `<harmony>` chord symbols, pickup, repeats/endings/jumps and bar text; grace notes and tremolo on export only |
+| **MIDI** | A DAW, sequencer, sampler or hardware module | Pitches and exact tick timing at 480 PPQ, repeats expanded into performance order, one track per part with its staves and voices merged, written velocities scaled by the mixer, GM programs from the kit, drums on channel 10 with their exact GM voice, bar tempi |
+| **WAV** | Listening away from the app, a quick mix, or stems for a DAW | A stereo 16-bit render at 44.1 kHz of the performed score, with repeats, ties, dynamics, articulations, voices, mixer levels and master level; one mix or one file per audible part |
+| **SVG** | A scalable picture for a page, slide or another app | The drawn staves, notes, tab, lyrics, chord symbols and part names; white paper background; selection colour turned back to ink |
 | **PNG** | A high-resolution picture | The same drawing at 2× the on-screen size, with the notation fonts embedded when they can be fetched |
 | **Print / Save as PDF** | Paper or a PDF to send | Real pages with page size, margins, systems per page, the title/composer block and page numbers |
+| **Chart view** | A lead sheet or chord chart for a band | Bar-by-bar chords, verse-1 lyrics and written melody names in the part's key; a screen view, not a stored file |
 
 ### `.webscore`
 
-**Export .webscore file** writes JSON with a `schemaVersion` (currently 3), the
+**Export .webscore file** writes JSON with a `schemaVersion` (currently 4), the
 app name, a timestamp and the score. It is the only lossless format.
 **Import .webscore file** accepts the wrapped file or a bare score, validates
 it, and refuses a file from a newer schema with a readable message. A malformed
-field is named in the error rather than opening a half-drawn score.
+field is named in the error rather than opening a half-drawn score. Version-1,
+version-2 and version-3 files still open and migrate; M4 adds chord symbols and
+the mixer levels.
 
 Version-1 and version-2 files still open. A version-1 flat event list becomes
 the part's first staff, and a multi-staff instrument gains a staff the older file
@@ -580,11 +615,7 @@ a playhead down the whole system, and stops at the end. A grand staff's two
 hands play together rather than one after the other. Repeats, endings and one
 D.C. or D.S. jump are followed, and the playhead moves with them. Ties are held
 as one sound, written dynamics set the level, and staccato shortens the note.
-There is no loop, play-from-cursor, count-in for normal playback, metronome
-during playback, speed control or mixer.
 
-- Playback uses the score's global tempo. A bar tempo mark is drawn and exported
-  but does not change local playback.
 - If the score is empty, the app says there is nothing to play.
 - If the browser blocks audio, click anywhere on the page and press Play again.
   Browsers require a gesture before sound.
@@ -595,6 +626,58 @@ during playback, speed control or mixer.
   original recording underneath the notation. It is session-only and is not
   written into the score file. The recording plays straight through; it does not
   follow repeats or jumps.
+
+### Practice
+
+**Rail → Practice** turns the transport into a practice room:
+
+- **From cursor** (or `Shift+Space`) starts at the note under the caret.
+- **Loop this bar** loops the bar under the cursor. **From** and **To** set a
+  written-bar range; a loop follows repeats and jumps in performance order.
+  Range selection is not here yet, so a loop is a bar range rather than a
+  highlighted passage.
+- **Count-in** plays one bar of click before the first note.
+- **Click** keeps a metronome going during playback. 6/8 and other compound
+  meters click the written beat.
+- The speed slider runs from 50% to 120% without changing the notation.
+- The status bar names the current loop, speed and click when they are on.
+- Play-along uses the recording for a straight read; looping is score-side, so
+  the recording stays out of a loop rather than drifting.
+
+## Mixer
+
+**Rail → Mixer** has mute, solo and a level for each part, plus a master level.
+Solo silences every part that is not soloed; mute wins over solo. The mix is
+saved with the score and survives `.webscore`, but it is not notation: print,
+PNG/SVG, MusicXML and editing ignore it. MIDI export skips muted parts and
+scales velocities, and WAV uses the same levels. Changes apply when playback
+starts rather than to notes already scheduled.
+
+## Audio export
+
+**Ctrl/Cmd+K → Export a WAV file** or **Rail → Page → Export WAV** renders the
+score offline in this browser. Choose **One mix** or **One file per part**. The
+dialog shows the duration and part count, reports loading/rendering progress and
+can cancel before a file is written.
+
+- The result is stereo 16-bit WAV at 44.1 kHz, with a short tail so a crash or
+  release is not clipped.
+- The built-in voices use the same synthesiser as the live player. A sampled
+  kit is loaded through the same sample cache; if a sample cannot be fetched,
+  that part falls back to the synth rather than failing the export.
+- Mute, solo, per-part level and master level are applied.
+- Repeats, ties, dynamics, articulations and voices are read from the same
+  performance path as playback.
+- Bar-tempo changes are not applied, matching local playback.
+
+### Install and offline
+
+In a production build the app registers a service worker and offers an install
+prompt from the browser. Once the shell and its chunks are cached, the editor
+opens without a network; the score, library and samples were already local. An
+install adds a home-screen/standalone window but does not change where scores
+are stored. A cloud save that fails offline is remembered and retried when the
+browser reports a connection.
 
 ## MIDI in and out
 
@@ -718,7 +801,9 @@ separate from **Save now**, and `Ctrl/Cmd+S` always stays local.
 Running it writes a new Supabase row when the score is not yet in the account,
 and updates the row when the score came from the cloud or has been saved there
 before. Local autosave continues throughout, so the device copy and the cloud
-copy are independent. There are no share links, embeds or collaboration.
+copy are independent. If the browser is offline, the failure is remembered and
+the current score is retried when the connection returns; there are no share
+links, embeds or collaboration.
 
 ## Keyboard shortcuts
 
@@ -729,6 +814,9 @@ selected part.
 | Keys | Action |
 | --- | --- |
 | `Space` | Play / stop |
+| `Shift+Space` | Play from the cursor |
+| `L` | Loop the bar under the cursor / clear the loop |
+| `M` | Metronome during playback |
 | `Ctrl/Cmd+Z` | Undo |
 | `Ctrl/Cmd+Y` or `Ctrl/Cmd+Shift+Z` | Redo |
 | `Ctrl/Cmd+S` | Save now |
@@ -776,7 +864,8 @@ nothing on a one-staff part.
 | A recovery banner appeared | The previous session closed without a clean save. **Restore** brings the draft back; **Discard** starts blank and leaves the record in the library. The record is not changed until you answer. |
 | An import fails | Read the toast. `.webscore` rejects a newer schema and names an invalid field. MusicXML must be `score-partwise`. MIDI refuses SMPTE timing, a missing header/timebase, and files with no notes. The current score is left alone when parsing fails. A MusicXML part with more than one `<transpose>` keeps only the first. |
 | It will not autosave | Private/restricted browsing or a full storage quota can block IndexedDB. Export a `.webscore` file; the app warns when a write fails. |
-| The app will not load offline | There is no service worker or PWA install yet, so a reload with no network cannot fetch the app. A tab that is already open keeps working. Samples, fonts, AI and cloud need the network. |
+| The app will not load offline | Install it once from a production build (`chrome://apps` or the browser's install control) and open it online once so the service worker can cache the shell and chunks. A dev server does not register the worker. Samples and fonts are cached as they are used; AI and cloud always need the network. |
+| WAV export is slow or quiet | Rendering runs offline and can take a few seconds for a long score. A sampled kit that is not cached falls back to the synth, which is quieter than the recorded kit. Check the mixer and master levels first; a muted part is omitted. |
 | Print looks wrong | Set the page size, orientation, margin and systems per page in the rail's **Page** section first. Then use the browser's print preview and choose **Save as PDF**. Pagination can vary between browsers; Firefox and Safari have not been validated. |
 | Something crashes | The recovery screen offers **Export draft** (a JSON you can import back), **Reload**, and **Copy error details**. Nothing is sent anywhere automatically. |
 
@@ -798,12 +887,20 @@ These are real gaps, not bugs in the guide:
   removes an empty next bar. Nested repeats are not modelled, only one D.C. or
   D.S. jump is applied, in-app playback ignores bar tempo, and play-along audio
   ignores repeats and jumps.
-- No chord symbols or a chord-chart view, so the lead-sheet template is melody
-  and lyrics rather than a chord chart.
-- No practice loop, slow-down or metronome during ordinary playback, and no
-  mixer. The click and count-in belong to MIDI recording.
-- No audio export (WAV/MP3), PWA/offline install or offline reload, and the
-  local library has no folders, tags or second version.
+- A practice loop is a written-bar range, not a range selection; range
+  selection arrives with M5. Play-along stays out of a loop, and the mixer
+  applies when playback starts, not to notes already scheduled.
+- Chord symbols are text labels: they do not change playback, and detection
+  only names the common triads and sevenths. The chart view is a screen view,
+  not a stored file or a printed page.
+- WAV export renders at the global tempo and ignores bar-tempo changes. It is
+  stereo 44.1 kHz 16-bit WAV; there is no MP3, no reverb or mastering, and a
+  sampled kit that cannot be loaded falls back to the synth.
+- The PWA/service worker path has been validated in Chromium. Firefox and
+  Safari offline caching and install behaviour are not guaranteed. Tags and
+  folders are local library facts and do not travel in `.webscore`. Automatic
+  cloud sync is still not implemented: an explicit cloud save that fails
+  offline retries the current score on reconnect.
 - No automatic piano hand splitting: you choose the hand and write it.
 - No lyric hyphenation, word grouping or automatic syllable splitting; one
   syllable per event per verse.

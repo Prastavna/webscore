@@ -9,10 +9,12 @@ It is built for the first ten minutes of an idea rather than for engraving:
 guitar and bass with linked tab, piano and organ grand staves, a percussion
 staff with a full kit, voice parts with lyrics, strings, winds and brass written
 the way their players read them. Write a riff, a groove, a two-hand sketch, a
-short quartet or a march, hear it played back, play it in from a MIDI keyboard,
-or hand it to another program as MusicXML. The editor is deliberately smaller
-than a desktop notation suite, and [the roadmap](ROADMAP.md) is honest about
-what is still missing.
+short quartet or a march, hear it played back, loop the hard bar at half speed,
+mix the parts, play it in from a MIDI keyboard, or hand it to another program as
+MusicXML. Export a WAV, print pages a bandmate can read, or install the app and
+keep working offline. The editor is deliberately smaller than a desktop
+notation suite, and [the roadmap](ROADMAP.md) is honest about what is still
+missing.
 
 ## The shape of the thing
 
@@ -57,6 +59,16 @@ endings and D.C./D.S. jumps. The print page has real paper settings and prints
 the score on system boundaries. Eight starter cards — a blank page and seven
 short scores — are one click away.
 
+Practice and output are part of the same page. The transport can play from the
+caret, loop a written-bar range, count in one bar, click the beat and run at
+50–120% without touching the notation. A mixer mutes, solos and levels each part
+and the master; the mix travels with the score but never changes a note. Chord
+symbols can be typed above a note or named from its notes, and a chart view reads
+the whole piece as a lead sheet or a bar-by-bar chord chart in the part's written
+key. The same score can be rendered offline to a stereo WAV, as one mix or one
+file per part. In a production build the app installs as a PWA and opens without
+a network; the score, library and samples were already local.
+
 ## Writing
 
 Writing is keyboard-first. `A`–`G` write notes in the nearest octave;
@@ -84,6 +96,13 @@ writes a tie to the next note or a slur to a later one. A tie merges the same
 pitch into one sounding note, including across a barline. A dynamic applies to
 the note that carries it; it does not carry forward until the next mark. The
 palette has the same commands.
+
+**Rail → Charts** writes a chord symbol on the note under the cursor, or names
+the chord the selected notes spell. The symbol is stored at concert pitch and
+drawn in the part's written key, with slash basses and accidentals intact. It is
+a text label: playback follows the notes, not the symbol. **Chart view** shows
+the piece as a lead sheet with verse-1 lyrics, or as a chord chart one bar per
+cell.
 
 Bars are implicit in the model, but the **Form** section edits them directly.
 Insert adds a bar of rests across every part, staff and voice; delete removes
@@ -117,10 +136,12 @@ mark the score **Unsaved**, then autosave to IndexedDB after a short pause;
 unclean one leaves the record alone and offers **Restore** or **Discard** the
 next time you open the app.
 
-`Ctrl/Cmd+K → Open a saved score` is the local library: open, rename, duplicate
-or delete the scores kept in this browser. No account is involved. Export a
-`.webscore` file to back one up or move it to another device; the local library
-is not a sync service.
+`Ctrl/Cmd+K → Open a saved score` is the local library: search titles, tags,
+folders and instruments; sort by recent, last saved, title or creation; filter
+by folder; edit tags and folders; open, rename, duplicate or delete the scores
+kept in this browser. Each row says what the piece is — instruments, tempo, key
+and bar count. No account is involved. Export a `.webscore` file to back one up
+or move it to another device; the local library is not a sync service.
 
 Cloud is optional. A build with Supabase configured offers Google sign-in, an
 explicit **Save to your account** command in the file palette, and a cloud tab
@@ -129,7 +150,9 @@ the current score to Supabase and is separate from `Ctrl/Cmd+S`, which stays
 local; it is disabled with an explanation when cloud is not configured or you
 are signed out. A build without Supabase keeps every local feature and says
 “cloud sync is not configured” rather than failing to boot. The local copy is
-always the primary save, and local autosave is the only automatic one.
+always the primary save, and local autosave is the only automatic one. A cloud
+save that cannot reach the network is remembered and retried when the browser
+reports a connection; the local copy is never waiting on it.
 
 Crash recovery is not the only safety net. A component error, an uncaught
 promise or a failed module load swaps the editor for a recovery screen with
@@ -140,32 +163,37 @@ white page. The draft is JSON that the `.webscore` import accepts.
 
 | Format | Use it for |
 | --- | --- |
-| `.webscore` | The exact project: parts, staves, voices, kits, triplets, graces, tremolo, tunings, capo, lyrics, drum voices, tab positions, ties, slurs, dynamics, articulations, pickup, form marks and page layout |
-| MusicXML | Opening the score in a notation program, with grand staff, voices, transposition, lyrics, tuning/capo, drum voices, expression, pickup and form |
-| MIDI | A DAW, sequencer or hardware module, with a part's staves and voices merged, written dynamics, repeats expanded, and drums on channel 10 |
+| `.webscore` | The exact project: parts, staves, voices, kits, triplets, graces, tremolo, tunings, capo, lyrics, drum voices, tab positions, ties, slurs, dynamics, articulations, chord symbols, pickup, form marks, page layout and mix levels |
+| MusicXML | Opening the score in a notation program, with grand staff, voices, transposition, lyrics, tuning/capo, drum voices, expression, chord symbols, pickup and form |
+| MIDI | A DAW, sequencer or hardware module, with a part's staves and voices merged, written dynamics, repeats expanded, the mixer applied, and drums on channel 10 |
+| WAV | A stereo mix or one file per part, rendered offline with the built-in voices and any sampled kits already cached |
 | SVG / PNG | A scalable or high-resolution picture of the drawn staves |
 | Print / Save as PDF | Paper or a PDF, with page size, margins, systems per page, a title block and page numbers |
+| Chart view | A lead sheet or chord chart in the part's written key |
 
 `.webscore` is the native file and the only lossless one; it is now
-`schemaVersion` 3. Version-1 and version-2 files still open and migrate: a
-version-1 flat event list becomes the first staff, and a multi-staff instrument
-gains the staff an older file did not name. The new fields are
+`schemaVersion` 4. Version-1, version-2 and version-3 files still open and
+migrate: a version-1 flat event list becomes the first staff, and a multi-staff
+instrument gains the staff an older file did not name. The M3 fields are
 `Staff.voices`, `Part.writtenTranspose`, the event's tie/slur/dynamic/
-articulation marks, and `Score.pickup`, `Score.marks` and `Score.layout`.
+articulation marks, and `Score.pickup`, `Score.marks` and `Score.layout`. M4 adds
+`ScoreEvent.chord`, `Part.volume`/`mute`/`solo` and `Score.masterVolume`.
 
 MusicXML exports a grand staff as two staff lanes with a `<backup>` between
 them, and independent voices as `<voice>` lanes with their own backups. It
 carries written pitch with `<transpose><chromatic>`/`<octave-change>` and the
 transposed key signature, lyrics, `<staff-tuning>`/`<capo>`, each drum's exact
-`<midi-unpitched>` voice, ties, slurs, dynamics, articulations, a pickup as an
-implicit bar, and repeats, endings, jumps, rehearsal/text and bar tempi.
-Import reads the same back, best effort. MusicXML and MIDI are interchange
-formats: they preserve what those formats and this model have in common, not
-the whole project. SVG/PNG capture the score drawing, not the masthead. Print
-crops that same drawing into real pages and adds the title/composer block and
-page numbers; it does not re-engrave or reflow the music. There is no audio
-export, no downloadable PDF and no share link — the file is the distribution
-path, and the browser's print dialog makes the PDF. The
+`<midi-unpitched>` voice, ties, slurs, dynamics, articulations, `<harmony>`
+chords in the part's written key, a pickup as an implicit bar, and repeats,
+endings, jumps, rehearsal/text and bar tempi. Import reads the same back, best
+effort. MusicXML and MIDI are interchange formats: they preserve what those
+formats and this model have in common, not the whole project. SVG/PNG capture
+the score drawing, not the masthead. Print crops that same drawing into real
+pages and adds the title/composer block and page numbers; it does not re-engrave
+or reflow the music. WAV is a render of the mix, not a studio master; sampled
+kits that are not cached fall back to the synth. There is no MP3, no
+downloadable PDF and no share link — the file is the distribution path, and the
+browser's print dialog makes the PDF. The
 [user guide](docs/user-guide.md) has the detail on what each format preserves.
 
 ## Documentation
@@ -181,11 +209,13 @@ path, and the browser's print dialog makes the PDF. The
 The rest of this README is a set of essays on the parts that were hardest to get
 right: transcription, sound, MIDI, settings and the bring-your-own-key AI.
 
-CI runs `vp check`, 142 unit tests across 14 files, a production build and
-seven Playwright paths — note entry and MusicXML round trip, writing on either
-piano hand, a second voice, form marks and a pickup, print pagination, and the
-first-run and full template shelves — on every pull request, and deploys only
-from `main`. `CONTRIBUTING.md` has the commands and the invariants.
+CI runs `vp check`, 186 unit tests across 20 files, a production build and
+twelve Playwright paths — note entry and MusicXML round trip, writing on either
+piano hand, a second voice, form marks and a pickup, print pagination, the
+first-run and full template shelves, a real WAV render, practice/mixer controls,
+chord chart, library metadata, and the installable manifest — on every pull
+request, and deploys only from `main`. `CONTRIBUTING.md` has the commands and the
+invariants.
 
 ## Audio transcription
 

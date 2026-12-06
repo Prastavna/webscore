@@ -26,3 +26,15 @@ Operational follow-ups that are not product roadmap work.
   configure Google OAuth, and set the two `VITE_SUPABASE_*` secrets. The
   optional cloud code stays in the repository for this; no new sync work is
   planned in the current horizon.
+
+## M4 follow-ups
+
+- [ ] **Validate the offline shell in Firefox and Safari.** The service worker
+  and install prompt have been checked in Chromium against a production build.
+  Firefox/Safari caching, install and offline reload are not guaranteed.
+- [ ] **Exercise WAV export with a sampled kit.** The renderer and the built-in
+  synth are covered by a real browser download; a sampled kit that is already
+  cached should be rendered once on a real connection to prove the smplr
+  offline path end to end.
+- [ ] **Decide whether chart view should print.** It is a screen lead
+  sheet/chord chart today; printing still uses the engraved score.

@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, ref } from "vue";
 import { toast } from "vue-sonner";
 
 import { renderScoreToWav, scoreDurationSeconds } from "@/core/audio-export";
+import { partIsAudible } from "@/core/mix";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -31,7 +32,8 @@ const durationLabel = computed(() => {
 });
 
 const audibleCount = computed(
-	() => store.score.parts.filter((part) => part.mute !== true).length,
+	() =>
+		store.score.parts.filter((part) => partIsAudible(part, store.score)).length,
 );
 
 function download(blob: Blob, filename: string) {

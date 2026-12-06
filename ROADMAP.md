@@ -3,11 +3,11 @@
 **Status:** Revised for review · **Date:** December 2026 · **Owner:** Product
 **Scope:** Next ~6–7 months, with a longer-horizon view.
 
-> **Delivery status:** M1 (local-first foundation), M2 (instrument core) and M3
-> (credible notation) are implemented and committed locally. The capability map
-> is current; the diagnosis below records the starting point this plan was
-> written from. M4 (practice, output, PWA, library v2) and M5 (selection, AI on
-> a selection, reach) remain.
+> **Delivery status:** M1 (local-first foundation), M2 (instrument core), M3
+> (credible notation) and M4 (practice and output) are implemented and
+> committed locally. The capability map is current; the diagnosis below records
+> the starting point this plan was written from. M5 (selection, AI on a
+> selection, reach) remains.
 
 > **Product decisions locked in**
 > - **Any musician** is the target: guitarist, bassist, drummer, pianist, wind
@@ -74,18 +74,19 @@ plus optional AI is what makes it more than a generic staff editor.
 | --- | --- | --- |
 | Notation entry | Keyboard letter entry, durations, dots, rests, chords, triplets, grace notes, tremolo, written-pitch entry | Strong for simple textures; no tuplets beyond triplets |
 | Instrument coverage | 20 instruments in seven families; guitar/bass tab; grand staff; transposing winds/brass; 16 drum voices | Covers every family; sampled kits still only for the original instruments |
-| Notation depth | Up to four voices per staff; ties/slurs; dynamics/articulations; repeats/endings; pickup; bar insert/delete/split/join | Everyday notation is covered; no chord symbols or nested repeats |
-| Sound | 36 kits for the original instruments, per-part kit choice, synth fallback, written dynamics | Strong; new instruments use the built-in synth until a kit exists |
-| Playback | JIT scheduling, playhead, transcription play-along, repeats/jumps, ties, dynamics | Solid; no practice loop, slow-down or mixer |
+| Notation depth | Up to four voices per staff; ties/slurs; dynamics/articulations; repeats/endings; pickup; bar insert/delete/split/join; chord symbols | Everyday notation and charts are covered; no nested repeats or tuplets beyond triplets |
+| Sound | 36 kits for the original instruments, per-part kit choice, synth fallback, written dynamics, per-part mixer | Strong; new instruments use the built-in synth until a kit exists |
+| Playback | JIT scheduling, playhead, transcription play-along, repeats/jumps, ties, dynamics, loop, count-in, click, 50–120% speed | Solid practice transport; no live mixer updates or practice history |
 | MIDI | Web MIDI in/out, monitoring, step entry, take recording, quantize, latency, pedal/CC bindings, `.mid` I/O | Deep and unusual; hardware still unverified |
 | Audio import | In-browser Basic Pitch + drum onset detection, optional AI arrangement/notation | Genuinely differentiated; drum detector still reads nine voices |
 | AI compose | BYO-key Claude composition into the notation contract | Differentiated; whole-score only, no expression marks |
-| Files | Native `.webscore` v3, MusicXML, MIDI, SVG, PNG, real print pages | Strong local interchange; no WAV/MP3 |
-| Persistence | Autosave, local library, recovery, dirty-state guard, optional cloud | Strong local-first; cloud sync is explicit, not automatic |
+| Files | Native `.webscore` v4, MusicXML, MIDI, WAV, SVG, PNG, real print pages, chart view | Strong local interchange; no MP3 or downloadable PDF |
+| Persistence | Autosave, searchable local library with tags/folders/metadata, recovery, dirty-state guard, optional cloud | Strong local-first; cloud sync is explicit, with offline retry |
+| Offline | Installable PWA, cached shell/chunks/fonts, offline editing | Works from a production build; Chromium validated |
 | Cloud | Optional Supabase save (Google sign-in) and score list | Minimal and optional, as intended |
 | Editing | Cursor entry, undo/redo (100 snapshots), voices, bar operations | Missing range selection and clipboard |
 | Accessibility | Skip link, ARIA labels, live region, keyboard-first | Good foundation; not audited |
-| Quality | 142 unit tests in 14 files, seven Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
+| Quality | 186 unit tests in 20 files, twelve Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
 
 ### 1.3 What is working well
 
@@ -101,14 +102,14 @@ plus optional AI is what makes it more than a generic staff editor.
 "Any musician" is a broad target, so the product should be organized around
 **jobs**, not personas:
 
-| Musician | Job to be done | What is missing today |
+| Musician | Job to be done | What is still missing |
 | --- | --- | --- |
-| Guitarist / bassist | Write riffs and songs in tab; hear a band | Tab exists; no alternate tunings/capo, chord diagrams, or audio export |
-| Drummer / percussionist | Write grooves and charts; practice to a click | 9 voices only; no practice loop/slow-down; no chart symbols |
-| Pianist / keyboardist | Write two-hand music; practice | Piano is one treble staff; no grand staff or independent hands |
-| Wind / string player | Write parts and etudes with phrasing | No transposition, slurs/ties, dynamics, articulations, breath/bow marks |
-| Singer / songwriter | Lead sheets with chords and lyrics | No chord symbols, lyrics, or lead-sheet view |
-| Teacher / band leader | Make readable charts to print or send | No rehearsal marks, repeats/endings, PDF layout, or reliable local files |
+| Guitarist / bassist | Write riffs and songs in tab; hear a band | Tab, tunings, capo, mixer and WAV exist; no chord diagrams or audio import of a guitar-only take |
+| Drummer / percussionist | Write grooves and charts; practice to a click | 16 voices and a practice loop/click exist; no swing interpretation or printed drum legend |
+| Pianist / keyboardist | Write two-hand music; practice | Grand staff, independent hands and practice speed exist; no automatic hand splitting or fingerings |
+| Wind / string player | Write parts and etudes with phrasing | Transposition, slurs/ties, dynamics and articulations exist; no breath/bow marks or mid-piece transposition |
+| Singer / songwriter | Lead sheets with chords and lyrics | Chord symbols, lyrics and a lead-sheet/chart view exist; no automatic hyphenation or chord diagrams |
+| Teacher / band leader | Make readable charts to print or send | Rehearsal marks, repeats/endings, print pages and local files exist; no extracted parts, range selection or share links |
 
 The common denominator is **trustworthy local files + instrument-correct
 notation + something to listen to or practice with**. That is the roadmap.
@@ -133,6 +134,10 @@ notation + something to listen to or practice with**. That is the roadmap.
 | R10 | **No account/data lifecycle** | If sync is offered, users need export/delete and a privacy page. | No settings for account deletion/export | Data export + delete account + privacy link | S/M |
 
 ### 2.2 Missing capabilities by user job
+
+> This section preserves the starting diagnosis the plan was written from. The
+> [capability map](#12-capability-map) above is the current product; the gaps
+> below are the baseline that M1–M4 closed and M5 still addresses.
 
 **Job: "Write for my instrument"**
 - Only six instruments; no voice/vocals, no ukulele/mandolin/banjo, no cello/
@@ -357,7 +362,7 @@ winds, strings, and transposition — plus the notation every musician expects.
 | **M1 — Local-first trust** | N1–N7, N9, N11 | Week 6 | Autosave/recovery, local library, `.webscore` file, no-account boot, BYOK-only AI |
 | **M2 — Instrument core** | N8, N10, N12, X1–X5 | Week 12 | Instrument picker; piano grand staff; drum/voice/tab depth |
 | **M3 — Credible notation** | X6–X12, X17, X20 | Week 18 | Ties, dynamics, voices, bar ops, repeats; winds/strings and transposition; print layout; templates |
-| **M4 — Practice & output** | X13–X16, X18–X19 | Week 23 | Loop/slow-down/mixer; WAV; PWA/offline; local library v2 |
+| **M4 — Practice & output** | X13–X16, X18–X19 | Week 23 | **Delivered:** bar loop, 50–120% speed, count-in and click; per-part/master mixer; chord symbols and lead-sheet/chord-chart view; offline WAV mix or stems; installable PWA with offline shell; searchable, sortable local library with tags, folders and metadata |
 | **M5 — Friction & reach** | L1–L4, L5–L7, L11 | Week 30 | Selection/clipboard; AI selection editing; optional sync; onboarding; a11y; performance |
 
 Do not start M2 until M1 exit criteria are met. Instrument breadth on an editor
@@ -408,8 +413,9 @@ Instrumentation must be **opt-in**, minimal, and documented.
 ## 7. Quality & engineering hygiene
 
 - **Test pyramid:** unit tests for `model`, `musicxml`, `smf`, `ai-notation`,
-  `arrange`, `chords`; store tests for undo/save/import; Playwright e2e for
-  "type → play → undo → export → import → save/open".
+  `arrange`, `chords`, `practice`, `mix`, `audio-export`; store tests for
+  undo/save/import; Playwright e2e for "type → play → undo → export → import →
+  save/open", WAV, practice/mix, charts, library and the manifest.
 - **CI:** `vp check` + `vp test` on every PR; smoke e2e; build on PR; deploy
   only from `main`; keep artifacts for debugging.
 - **Error handling:** global handler, error boundary, actionable toasts,
@@ -454,7 +460,22 @@ Instrumentation must be **opt-in**, minimal, and documented.
   score onto pages with a title block, page numbers, margins and systems per
   page; it does not re-engrave or reflow the music for paper.
 - **Cloud sync:** keep the optional Supabase path and do no new sync work in
-  this horizon. Local autosave and `.webscore` remain the primary store.
+  this horizon. Local autosave and `.webscore` remain the primary store. A
+  cloud save that fails offline retries the current score on reconnect; there
+  is still no automatic sync.
+- **Practice loop:** a written-bar range until M5 brings range selection. It
+  follows performance order, so repeats are looped as heard.
+- **Mixer persistence:** mute, solo and levels live in the score so a
+  `.webscore` file carries its balance; notation, print and MusicXML ignore
+  them.
+- **WAV:** offline render of the same performance path, one mix or one stem per
+  part. A sampled kit that cannot load falls back to the synth; no MP3 in this
+  horizon.
+- **Charts:** chord symbols are text stored at concert pitch and drawn in the
+  part's written key. The chart view is a screen lead sheet/chord chart; it
+  does not replace the engraved score or print a separate chart.
+- **PWA:** a production-only service worker caches the shell, chunks and fonts.
+  Validated in Chromium; Firefox/Safari are not guaranteed.
 
 **Still open**
 1. **Analytics:** is opt-in usage analytics acceptable, or should the product
