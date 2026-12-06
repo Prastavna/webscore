@@ -61,15 +61,21 @@ export interface PendingRecovery {
 export type SaveState = "saved" | "saving" | "unsaved";
 
 /**
- * One undo step: the score before an edit, plus what the edit was.
+ * One undo step: the score before an edit, where it was stored, and what the
+ * edit was.
  *
  * The label travels with the snapshot rather than being looked up when the
  * command is built, so the palette can say what Undo will actually take back
  * even after a dozen edits have pushed the original action out of reach.
+ * The storage ids travel too: undoing back across opening another score must
+ * put autosave back on the record it came from, or the next write lands in the
+ * wrong score's file.
  */
 export interface HistoryEntry {
 	snapshot: string;
 	label: string;
+	localId: string | null;
+	cloudId: string | null;
 }
 
 interface ScoreState {
@@ -235,7 +241,12 @@ export const useScoreStore = defineStore("score", {
 		 * the answer to what a press of Ctrl+Z will take back.
 		 */
 		snapshot(label = "Edit") {
-			this.undoStack.push({ snapshot: JSON.stringify(this.score), label });
+			this.undoStack.push({
+				snapshot: JSON.stringify(this.score),
+				label,
+				localId: this.localId,
+				cloudId: this.cloudId,
+			});
 			if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
 			this.redoStack = [];
 		},
@@ -245,8 +256,12 @@ export const useScoreStore = defineStore("score", {
 			this.redoStack.push({
 				snapshot: JSON.stringify(this.score),
 				label: entry.label,
+				localId: this.localId,
+				cloudId: this.cloudId,
 			});
 			this.score = JSON.parse(entry.snapshot);
+			this.localId = entry.localId;
+			this.cloudId = entry.cloudId;
 			this.clampCursor();
 			useUiStore().announce(`Undo: ${entry.label}`);
 		},
@@ -256,8 +271,12 @@ export const useScoreStore = defineStore("score", {
 			this.undoStack.push({
 				snapshot: JSON.stringify(this.score),
 				label: entry.label,
+				localId: this.localId,
+				cloudId: this.cloudId,
 			});
 			this.score = JSON.parse(entry.snapshot);
+			this.localId = entry.localId;
+			this.cloudId = entry.cloudId;
 			this.clampCursor();
 			useUiStore().announce(`Redo: ${entry.label}`);
 		},
