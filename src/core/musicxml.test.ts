@@ -5,7 +5,14 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import type { Clef, Score, ScoreEvent, Staff } from "./model";
-import { exportMusicXml } from "./musicxml";
+import {
+	clefFromSign,
+	exportMusicXml,
+	guessInstrument,
+	transposeXmlParts,
+	writtenTransposeFromXml,
+} from "./musicxml";
+import { toSoundingMidi } from "./pitch";
 
 function staff(id: string, clef: Clef, events: ScoreEvent[]): Staff {
 	return { id, clef, events };
@@ -222,5 +229,189 @@ describe("musicxml drum export", () => {
 				"<display-octave>5</display-octave></unpitched>",
 		);
 		expect(xml).toContain("<notehead>x</notehead>");
+	});
+});
+
+const STEP_SEMITONE: Record<string, number> = {
+	C: 0,
+	D: 2,
+	E: 4,
+	F: 5,
+	G: 7,
+	A: 9,
+	B: 11,
+};
+
+/** The first written pitch in an exported file, read the way a parser would. */
+function firstWrittenMidi(xml: string): number {
+	const match =
+		/<pitch><step>([A-G])<\/step>(?:<alter>(-?\d+)<\/alter>)?<octave>(-?\d+)<\/octave><\/pitch>/.exec(
+			xml,
+		);
+	if (!match) throw new Error("no pitched note in the export");
+	return (
+		(Number(match[3]) + 1) * 12 +
+		STEP_SEMITONE[match[1]] +
+		Number(match[2] ?? 0)
+	);
+}
+
+/** The sounding -> written offset the first `<transpose>` element states. */
+function firstTranspose(xml: string): number {
+	const element = /<transpose>([\s\S]*?)<\/transpose>/.exec(xml);
+	if (!element) return 0;
+	const chromatic = /<chromatic>(-?\d+)<\/chromatic>/.exec(element[1]);
+	const octave = /<octave-change>(-?\d+)<\/octave-change>/.exec(element[1]);
+	return writtenTransposeFromXml(
+		Number(chromatic?.[1] ?? 0),
+		Number(octave?.[1] ?? 0),
+	);
+}
+
+describe("musicxml transposition export", () => {
+	it("writes a Bb clarinet a major second up with a -2 transpose", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-clarinet",
+					instrumentId: "clarinet",
+					name: "Clarinet in B♭",
+					staves: [
+						staff("clarinet-staff", "treble", [event("written-c", "q", 60)]),
+					],
+				},
+			]),
+		);
+		// Sounding C4 is written D4 for a Bb clarinet.
+		expect(firstWrittenMidi(xml)).toBe(62);
+		expect(firstTranspose(xml)).toBe(2);
+		expect(xml).toContain("<transpose><chromatic>-2</chromatic></transpose>");
+		// Concert C major is written as D major on a Bb part.
+		expect(xml).toContain("<key><fifths>2</fifths></key>");
+	});
+
+	it("round-trips the exported written pitch back to sounding", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-clarinet",
+					instrumentId: "clarinet",
+					name: "Clarinet in B♭",
+					staves: [
+						staff("clarinet-staff", "treble", [event("written-c", "q", 60)]),
+					],
+				},
+			]),
+		);
+		// This is what import does with the file: written pitch minus the
+		// offset the `<transpose>` element states.
+		const sounding = toSoundingMidi(firstWrittenMidi(xml), firstTranspose(xml));
+		expect(sounding).toBe(60);
+	});
+
+	it("writes an octave as octave-change, not twelve chromatic steps", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-bass",
+					instrumentId: "doublebass",
+					name: "Double Bass",
+					staves: [staff("bass-staff", "bass", [event("written-e", "q", 40)])],
+				},
+			]),
+		);
+		// Sounding E2 is written E3, an octave up.
+		expect(firstWrittenMidi(xml)).toBe(52);
+		expect(xml).toContain(
+			"<transpose><octave-change>-1</octave-change></transpose>",
+		);
+		expect(firstTranspose(xml)).toBe(12);
+	});
+
+	it("uses an imported offset rather than the registry's", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-clarinet",
+					instrumentId: "clarinet",
+					name: "Clarinet in B♭",
+					writtenTranspose: 3,
+					staves: [
+						staff("clarinet-staff", "treble", [event("written-c", "q", 60)]),
+					],
+				},
+			]),
+		);
+		expect(firstWrittenMidi(xml)).toBe(63);
+		expect(xml).toContain("<transpose><chromatic>-3</chromatic></transpose>");
+	});
+
+	it("leaves concert-pitch parts without a transpose", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-piano",
+					instrumentId: "piano",
+					name: "Piano",
+					staves: [staff("piano-staff", "treble", [event("c", "q", 60)])],
+				},
+			]),
+		);
+		expect(xml).not.toContain("<transpose>");
+	});
+
+	it("splits offsets into the chromatic and octave pair MusicXML expects", () => {
+		expect(transposeXmlParts(2)).toEqual({ chromatic: -2, octaveChange: 0 });
+		expect(transposeXmlParts(9)).toEqual({ chromatic: -9, octaveChange: 0 });
+		expect(transposeXmlParts(12)).toEqual({ chromatic: 0, octaveChange: -1 });
+		expect(transposeXmlParts(14)).toEqual({ chromatic: -2, octaveChange: -1 });
+		expect(transposeXmlParts(21)).toEqual({ chromatic: -9, octaveChange: -1 });
+		expect(transposeXmlParts(-12)).toEqual({ chromatic: 0, octaveChange: 1 });
+	});
+});
+
+describe("musicxml clef export", () => {
+	it("writes alto and tenor C clefs", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-viola",
+					instrumentId: "viola",
+					name: "Viola",
+					staves: [staff("viola-staff", "alto", [event("c", "q", 60)])],
+				},
+				{
+					id: "part-tenor",
+					instrumentId: "cello",
+					name: "Tenor",
+					staves: [staff("tenor-staff", "tenor", [event("c", "q", 60)])],
+				},
+			]),
+		);
+		expect(xml).toContain("<clef><sign>C</sign><line>3</line></clef>");
+		expect(xml).toContain("<clef><sign>C</sign><line>4</line></clef>");
+	});
+});
+
+describe("musicxml clef and name import", () => {
+	it("reads G, F and C clefs, including alto and tenor lines", () => {
+		expect(clefFromSign("G", 2)).toBe("treble");
+		expect(clefFromSign("F", 4)).toBe("bass");
+		expect(clefFromSign("percussion")).toBe("percussion");
+		expect(clefFromSign("C", 3)).toBe("alto");
+		expect(clefFromSign("C", 4)).toBe("tenor");
+		expect(clefFromSign("C")).toBe("alto");
+	});
+
+	it("recognises the transposing and string instruments by name", () => {
+		expect(guessInstrument("Clarinet in Bb", false)).toBe("clarinet");
+		expect(guessInstrument("Alto Saxophone", false)).toBe("altsax");
+		expect(guessInstrument("Tenor Sax in Bb", false)).toBe("tenorsax");
+		expect(guessInstrument("Horn in F", false)).toBe("horn");
+		expect(guessInstrument("Trumpet in Bb", false)).toBe("trumpet");
+		expect(guessInstrument("Viola", false)).toBe("viola");
+		expect(guessInstrument("Violoncello", false)).toBe("cello");
+		expect(guessInstrument("Double Bass", false)).toBe("doublebass");
+		expect(guessInstrument("Marimba", false)).toBe("marimba");
 	});
 });

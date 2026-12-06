@@ -43,6 +43,57 @@ export function midiOctave(midi: number): number {
 	return Math.floor(midi / 12) - 1;
 }
 
+/** Keep a transposed pitch within the MIDI range rather than off the end. */
+export function clampMidi(midi: number): number {
+	return Math.min(127, Math.max(0, midi));
+}
+
+/** The pitch a player reads, from the sounding pitch a note stores. */
+export function toWrittenMidi(
+	soundingMidi: number,
+	writtenTranspose: number,
+): number {
+	return clampMidi(soundingMidi + writtenTranspose);
+}
+
+/** The sounding pitch, from a written pitch read out of a file or the staff. */
+export function toSoundingMidi(
+	writtenMidi: number,
+	writtenTranspose: number,
+): number {
+	return clampMidi(writtenMidi - writtenTranspose);
+}
+
+/**
+ * The offset the staff is drawn with. Concert view is a reading of the same
+ * sounding notes, so it always draws them at zero; otherwise a part is drawn
+ * the way its player reads it.
+ */
+export function writtenViewOffset(
+	writtenTranspose: number,
+	concertPitch: boolean,
+): number {
+	return concertPitch ? 0 : writtenTranspose;
+}
+
+/**
+ * The key signature a player reads, from the concert key.
+ *
+ * A written offset moves the staff around the circle of fifths by the
+ * interval's own spelling, not by its semitone count: a major second up adds
+ * two sharps, a major sixth up adds three, a perfect fifth up adds one. That
+ * mapping repeats every octave, so only the offset within an octave matters.
+ * Guitar and double bass therefore keep the concert key, as an octave does.
+ */
+export function writtenKeyFifths(
+	concertFifths: number,
+	writtenTranspose: number,
+): number {
+	const semitones = ((writtenTranspose % 12) + 12) % 12;
+	const shift = (7 * semitones) % 12;
+	return concertFifths + (shift > 6 ? shift - 12 : shift);
+}
+
 /** VexFlow key like "c#/4" plus the accidental glyph to attach, if any. */
 export function midiToVexKey(
 	midi: number,
@@ -110,6 +161,61 @@ export function nearestMidiForLetter(letter: string, refMidi: number): number {
 }
 
 /**
+ * The sounding pitch for a letter pressed while the staff is drawn transposed.
+ *
+ * Letter entry works on the pitch the reader sees, so the reference and the
+ * chosen letter are both written pitches; the result goes back to sounding
+ * before it is stored. With an offset that is a whole number of octaves this
+ * is the same note as before transposition support, which is why guitar entry
+ * keeps working.
+ */
+export function nearestSoundingForLetter(
+	letter: string,
+	refSoundingMidi: number,
+	writtenTranspose: number,
+): number {
+	const written = nearestMidiForLetter(
+		letter,
+		refSoundingMidi + writtenTranspose,
+	);
+	return toSoundingMidi(written, writtenTranspose);
+}
+
+const INTERVAL_NAMES = [
+	"a minor second",
+	"a major second",
+	"a minor third",
+	"a major third",
+	"a perfect fourth",
+	"a tritone",
+	"a perfect fifth",
+	"a minor sixth",
+	"a major sixth",
+	"a minor seventh",
+	"a major seventh",
+];
+
+/**
+ * How a written offset reads to the player: "a major second above sounding".
+ *
+ * Used wherever an instrument's transposition is explained rather than shown,
+ * so the same wording appears in the rail, the status bar and the first run.
+ */
+export function describeWrittenOffset(semitones: number): string {
+	if (semitones === 0) return "at concert pitch";
+	const direction = semitones > 0 ? "above" : "below";
+	const distance = Math.abs(semitones);
+	const octaves = Math.floor(distance / 12);
+	const remainder = distance % 12;
+	const parts: string[] = [];
+	if (octaves > 0) {
+		parts.push(octaves === 1 ? "an octave" : `${octaves} octaves`);
+	}
+	if (remainder > 0) parts.push(INTERVAL_NAMES[remainder - 1]);
+	return `${parts.join(" and ")} ${direction} sounding`;
+}
+
+/**
  * Find a playable (string, fret) for a sounding midi pitch. Prefers the lowest
  * fret; avoids strings already used in the chord.
  *
@@ -160,5 +266,23 @@ export const KEY_SIGNATURES: { fifths: number; name: string; vex: string }[] = [
 ];
 
 export function vexKeySignature(fifths: number): string {
-	return KEY_SIGNATURES.find((k) => k.fifths === fifths)?.vex ?? "C";
+	return (
+		{
+			[-7]: "Cb",
+			[-6]: "Gb",
+			[-5]: "Db",
+			[-4]: "Ab",
+			[-3]: "Eb",
+			[-2]: "Bb",
+			[-1]: "F",
+			0: "C",
+			1: "G",
+			2: "D",
+			3: "A",
+			4: "E",
+			5: "B",
+			6: "F#",
+			7: "C#",
+		}[fifths] ?? "C"
+	);
 }

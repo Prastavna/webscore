@@ -18,6 +18,7 @@ import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 import { useScoreActions } from "./useScoreActions";
@@ -86,6 +87,7 @@ export function useCommands(): ComputedRef<Command[]> {
 	const ui = useUiStore();
 	const midi = useMidiStore();
 	const auth = useAuthStore();
+	const settings = useSettingsStore();
 	const actions = useScoreActions();
 
 	/** Index of the first event in the bar the cursor is sitting in. */
@@ -753,6 +755,21 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => store.setKeyFifths(k.fifths),
 			});
 		}
+		// Written pitch is the page a player is handed; concert pitch is what
+		// the conductor hears. Both read the same sounding notes.
+		list.push({
+			id: "concert-pitch",
+			title: settings.concertPitch
+				? "Show written pitch"
+				: "Show concert pitch",
+			hint: settings.concertPitch
+				? "Draw each part the way its player reads it"
+				: "Draw every part at sounding pitch",
+			section: "Score",
+			keywords:
+				"concert written transposed sounding transposition pitch view clarinet horn sax",
+			run: () => settings.toggleConcertPitch(),
+		});
 		for (const example of EXAMPLES) {
 			list.push({
 				id: `example-${example.id}`,

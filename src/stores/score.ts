@@ -9,6 +9,7 @@ import {
 	getDrum,
 	getInstrument,
 	tuningFor,
+	writtenTransposeFor,
 } from "@/core/instruments";
 import { kitFits } from "@/core/kits";
 import {
@@ -30,8 +31,9 @@ import {
 } from "@/core/model";
 import {
 	findStringFret,
-	nearestMidiForLetter,
+	nearestSoundingForLetter,
 	soundingFretMidi,
+	writtenViewOffset,
 } from "@/core/pitch";
 import { player } from "@/core/playback";
 import { soundbank } from "@/core/soundbank";
@@ -229,6 +231,34 @@ export const useScoreStore = defineStore("score", {
 		redoLabel(state): string | null {
 			return state.redoStack[state.redoStack.length - 1]?.label ?? null;
 		},
+		/**
+		 * Semitones the current part is written above sounding, from the file it
+		 * came from or from the instrument registry.
+		 *
+		 * This is a fact about the part, so it does not change with the view:
+		 * the status bar uses it to say whether the part transposes at all.
+		 */
+		currentWrittenTranspose(state): number {
+			const part = state.score.parts[state.cursor.partIndex];
+			return part ? writtenTransposeFor(part) : 0;
+		},
+		/**
+		 * The offset a part is drawn and entered with right now.
+		 *
+		 * A function rather than one number because the canvas draws every
+		 * part, and concert view is a global reading of all of them. Called
+		 * from getters and actions, so it has to see the settings store's
+		 * current state rather than a snapshot taken at construction.
+		 */
+		displayOffsetFor:
+			(_state) =>
+			(part: Part | null | undefined): number => {
+				if (!part) return 0;
+				return writtenViewOffset(
+					writtenTransposeFor(part),
+					useSettingsStore().concertPitch,
+				);
+			},
 		/**
 		 * How many notes in a part fall outside another instrument's range.
 		 *
@@ -561,6 +591,9 @@ export const useScoreStore = defineStore("score", {
 			// Clefs follow the new instrument; a lower staff with music in it is
 			// kept rather than dropped, and a piano gains its bass staff.
 			part.staves = stavesForPart(part, instr.id);
+			// A transposition imported with the old instrument is not a fact
+			// about the new one; the registry decides how this part now reads.
+			part.writtenTranspose = undefined;
 			// A tuning belongs to the instrument that was being played, so it is
 			// not carried onto a different fretboard or onto a keyboard.
 			part.tuning = undefined;
@@ -771,7 +804,15 @@ export const useScoreStore = defineStore("score", {
 				if (drum) this.inputDrum(drum.key, chord);
 				return;
 			}
-			const midi = nearestMidiForLetter(letter, this.refMidi());
+			// The letter names the pitch on the page. In written view that page
+			// is transposed, so the chosen letter has to be turned back into the
+			// sounding pitch the model stores. MIDI entry bypasses this: a played
+			// note is already a sounding pitch.
+			const midi = nearestSoundingForLetter(
+				letter,
+				this.refMidi(),
+				this.displayOffsetFor(part),
+			);
 			const note: NotePitch = { midi };
 			const strings = tuningFor(part);
 			if (strings) {

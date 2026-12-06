@@ -44,11 +44,13 @@ import {
 	partEvents,
 	sliceMeasures,
 } from "@/core/model";
-import { midiToVexKey, vexKeySignature } from "@/core/pitch";
+import { midiToVexKey, vexKeySignature, writtenKeyFifths } from "@/core/pitch";
 import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 const store = useScoreStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 const container = ref<HTMLDivElement>();
 const sheet = ref<HTMLDivElement>();
@@ -111,7 +113,10 @@ const INK_MUTED = "#6a717c";
 const SELECTED_STYLE = { fillStyle: RUBRIC, strokeStyle: RUBRIC };
 
 function restKey(clef: string): string {
-	return clef === "bass" ? "d/3" : "b/4";
+	if (clef === "bass") return "d/3";
+	if (clef === "alto") return "c/4";
+	if (clef === "tenor") return "a/3";
+	return "b/4";
 }
 
 function vexNoteClef(clef: string): string {
@@ -124,7 +129,7 @@ function buildStaveNote(
 	event: ScoreEvent,
 	clef: string,
 	isDrums: boolean,
-	displayTranspose: number,
+	writtenOffset: number,
 	keyFifths: number,
 ): StaveNote {
 	let keys: string[];
@@ -138,7 +143,7 @@ function buildStaveNote(
 		});
 	} else {
 		const mapped = event.notes.map((n) =>
-			midiToVexKey(n.midi + displayTranspose, keyFifths),
+			midiToVexKey(n.midi + writtenOffset, keyFifths),
 		);
 		keys = mapped.map((m) => m.key);
 		accidentals = mapped.map((m) => m.accidental);
@@ -166,7 +171,7 @@ function buildStaveNote(
 				const drum = getDrum(n.drum ?? "snare");
 				key = drum.notehead ? `${drum.staffKey}/x2` : drum.staffKey;
 			} else {
-				key = midiToVexKey(n.midi + displayTranspose, keyFifths).key;
+				key = midiToVexKey(n.midi + writtenOffset, keyFifths).key;
 			}
 			return new GraceNote({
 				keys: [key],
@@ -361,6 +366,11 @@ function render() {
 			const instr = getInstrument(part.instrumentId);
 			const hasTab = !!instr.strings;
 			const tabLines = tuningFor(part)?.length ?? instr.strings?.length ?? 6;
+			// Written pitch, or concert pitch when that view is on. A part with
+			// no transposition has the same offset either way. The key signature
+			// moves with the offset, so notes and signature agree on the page.
+			const displayOffset = store.displayOffsetFor(part);
+			const partKeyFifths = writtenKeyFifths(score.keyFifths, displayOffset);
 			const partTop = partY;
 			const partFirstStaves: Stave[] = [];
 
@@ -390,7 +400,7 @@ function render() {
 					if (m === firstMeasure) {
 						stave.addClef(clef);
 						if (!isDrums) {
-							stave.addKeySignature(vexKeySignature(score.keyFifths));
+							stave.addKeySignature(vexKeySignature(partKeyFifths));
 						}
 						partFirstStaves.push(stave);
 						systemStaves.push(stave);
@@ -454,8 +464,8 @@ function render() {
 							event,
 							clef,
 							isDrums,
-							instr.displayTranspose,
-							score.keyFifths,
+							displayOffset,
+							partKeyFifths,
 						);
 						if (selectedStaff && index === store.cursor.eventIndex) {
 							note.setStyle(SELECTED_STYLE);
@@ -719,6 +729,7 @@ onBeforeUnmount(() => resizeObserver?.disconnect());
 
 watch(() => store.score, queueRender, { deep: true });
 watch(() => store.cursor, queueRender, { deep: true });
+watch(() => settings.concertPitch, queueRender);
 watch(() => store.playbackTick, updatePlayhead);
 // Escape from a dialog or a text field hands the keyboard back here.
 watch(

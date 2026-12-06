@@ -17,6 +17,7 @@ const INSTRUMENT_STORAGE = "webscore.defaultInstrument";
 const INSTRUMENT_CHOSEN_STORAGE = "webscore.instrumentChosen";
 const RAIL_STORAGE = "webscore.railWidth";
 const KITS_STORAGE = "webscore.kitByInstrument";
+const CONCERT_PITCH_STORAGE = "webscore.concertPitch";
 
 /** What a new score is written for before anyone has said otherwise. */
 export const FALLBACK_INSTRUMENT_ID = "guitar";
@@ -118,6 +119,18 @@ function readRailWidth(): number {
 	return Number.isFinite(saved) && saved > 0 ? clampRail(saved) : RAIL_DEFAULT;
 }
 
+/**
+ * Whether the person asked to read every part at concert pitch.
+ *
+ * Written pitch is the default because that is the page a player is handed: a
+ * clarinettist reads a written C and hears a B flat. Concert view is for the
+ * conductor and the arranger, and it is remembered per browser rather than
+ * saved into the score, since it changes nothing about the music.
+ */
+function readConcertPitch(): boolean {
+	return localStorage.getItem(CONCERT_PITCH_STORAGE) === "1";
+}
+
 interface SettingsState {
 	/** The instrument a new score, and the rail's Add picker, start on. */
 	defaultInstrumentId: string;
@@ -127,6 +140,8 @@ interface SettingsState {
 	railWidth: number;
 	/** The kit a newly added part of each instrument starts on. */
 	kitByInstrument: Record<string, string>;
+	/** Draw sounding pitch everywhere instead of each part's written pitch. */
+	concertPitch: boolean;
 }
 
 export const useSettingsStore = defineStore("settings", {
@@ -135,6 +150,7 @@ export const useSettingsStore = defineStore("settings", {
 		hasChosenInstrument: readHasChosenInstrument(),
 		railWidth: readRailWidth(),
 		kitByInstrument: readKitByInstrument(),
+		concertPitch: readConcertPitch(),
 	}),
 
 	getters: {
@@ -201,6 +217,27 @@ export const useSettingsStore = defineStore("settings", {
 		resetRailWidth() {
 			this.railWidth = RAIL_DEFAULT;
 			this.saveRailWidth();
+		},
+
+		/**
+		 * Switch between the page the player reads and the pitches that sound.
+		 *
+		 * The preference outlives the score: it is how this person likes to
+		 * look at music, not a fact about any one piece.
+		 */
+		setConcertPitch(value: boolean) {
+			if (this.concertPitch === value) return;
+			this.concertPitch = value;
+			localStorage.setItem(CONCERT_PITCH_STORAGE, value ? "1" : "0");
+			useUiStore().announce(
+				value
+					? "Showing concert pitch — every part at sounding pitch."
+					: "Showing written pitch — each part as its player reads it.",
+			);
+		},
+
+		toggleConcertPitch() {
+			this.setConcertPitch(!this.concertPitch);
 		},
 	},
 });

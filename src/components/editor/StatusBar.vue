@@ -11,15 +11,30 @@ import { computed, watch } from "vue";
 import { DURATION_NAMES, MOD } from "@/composables/useCommands";
 import { getDrum, getInstrument } from "@/core/instruments";
 import { PPQ, eventStartTicks, measureTicks } from "@/core/model";
-import { midiToName } from "@/core/pitch";
+import { midiToName, toWrittenMidi } from "@/core/pitch";
 import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 const store = useScoreStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 
 const instrument = computed(() =>
 	store.currentPart ? getInstrument(store.currentPart.instrumentId) : null,
+);
+
+/**
+ * The offset the staff is drawn with. A selected pitch is named the way it is
+ * drawn, so a written D on a Bb clarinet reads as D and sounds as C.
+ */
+const writtenOffset = computed(() => store.displayOffsetFor(store.currentPart));
+
+/** Whether this part transposes at all — which the view does not change. */
+const transposes = computed(() => store.currentWrittenTranspose !== 0);
+
+const viewLabel = computed(() =>
+	settings.concertPitch ? "Concert pitch" : "Written pitch",
 );
 
 /** Bar and beat the cursor sits on, both counted from 1 the way players do. */
@@ -48,8 +63,8 @@ const selection = computed(() => {
 	return event.notes
 		.map((n) =>
 			n.fret !== undefined
-				? `${midiToName(n.midi)} (string ${n.string}, fret ${n.fret})`
-				: midiToName(n.midi),
+				? `${midiToName(toWrittenMidi(n.midi, writtenOffset.value))} (string ${n.string}, fret ${n.fret})`
+				: midiToName(toWrittenMidi(n.midi, writtenOffset.value)),
 		)
 		.join(" + ");
 });
@@ -65,7 +80,7 @@ const readout = computed(
 	() =>
 		`${store.currentPart?.name ?? "No part"} · bar ${position.value.bar}, beat ${
 			position.value.beat
-		} · ${selection.value}`,
+		} · ${selection.value}${transposes.value ? ` · ${viewLabel.value}` : ""}`,
 );
 
 // Every cursor move is spoken, which is how a non-sighted user follows the
@@ -100,6 +115,15 @@ watch(readout, (value) => ui.announce(value));
 			<span class="numeral shrink-0">
 				bar {{ position.bar }} · beat {{ position.beat }}
 			</span>
+			<button
+				v-if="transposes"
+				class="btn btn-quiet h-6 shrink-0 px-1.5 text-[10.5px]"
+				:aria-pressed="settings.concertPitch"
+				:title="`Switch between written and concert pitch (${viewLabel})`"
+				@click="settings.toggleConcertPitch()"
+			>
+				{{ settings.concertPitch ? "Concert" : "Written" }}
+			</button>
 			<span class="hidden truncate sm:inline">{{ selection }}</span>
 		</p>
 

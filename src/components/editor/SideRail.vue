@@ -30,10 +30,16 @@ import {
 	defaultTuning,
 	getInstrument,
 	tuningFor,
+	writtenTransposeFor,
 } from "@/core/instruments";
 import { getKit, kitsFor, voiceFor } from "@/core/kits";
 import type { DrumKey, Duration, Part, Staff } from "@/core/model";
-import { KEY_SIGNATURES, midiFromName, midiToName } from "@/core/pitch";
+import {
+	KEY_SIGNATURES,
+	describeWrittenOffset,
+	midiFromName,
+	midiToName,
+} from "@/core/pitch";
 import { type KitStatus, soundbank } from "@/core/soundbank";
 import {
 	CC_ACTIONS,
@@ -83,6 +89,21 @@ const addInstrumentId = ref(settings.defaultInstrumentId);
 const partKits = computed(() =>
 	store.currentPart ? kitsFor(store.currentPart.instrumentId) : [],
 );
+
+/**
+ * Why the staff does not read at concert pitch, in the player's terms.
+ *
+ * A written offset is a fact about the instrument even while concert view is
+ * on, so the line stays; the suffix says what the page is currently showing.
+ */
+const transpositionNote = computed(() => {
+	const part = store.currentPart;
+	if (!part) return "";
+	const offset = writtenTransposeFor(part);
+	if (offset === 0) return "";
+	const view = settings.concertPitch ? " Shown at concert pitch." : "";
+	return `Written ${describeWrittenOffset(offset)}.${view}`;
+});
 
 /** The one it is played with now, resolved so a stale id shows as built-in. */
 const currentKitId = computed(
@@ -665,6 +686,12 @@ function onTimeSigChange(e: Event) {
 					</option>
 				</select>
 			</label>
+			<p
+				v-if="transpositionNote"
+				class="mt-1 text-[10.5px] leading-snug text-ink-3"
+			>
+				{{ transpositionNote }}
+			</p>
 
 			<label v-if="store.currentPart" class="mt-2 block">
 				<span class="field-label">

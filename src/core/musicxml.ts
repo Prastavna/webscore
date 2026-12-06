@@ -7,7 +7,9 @@ import {
 	drumForDeviceNote,
 	getDrum,
 	getInstrument,
+	instrumentWrittenTranspose,
 	tuningFor,
+	writtenTransposeFor,
 } from "./instruments";
 import {
 	type Clef,
@@ -25,7 +27,7 @@ import {
 	newId,
 	sliceMeasures,
 } from "./model";
-import { findStringFret } from "./pitch";
+import { findStringFret, toSoundingMidi, writtenKeyFifths } from "./pitch";
 
 const TYPE_NAMES: Record<Duration, string> = {
 	w: "whole",
@@ -176,8 +178,48 @@ function clefXml(clef: Clef, number?: number): string {
 			? "<sign>percussion</sign>"
 			: clef === "bass"
 				? "<sign>F</sign><line>4</line>"
-				: "<sign>G</sign><line>2</line>";
+				: clef === "alto"
+					? "<sign>C</sign><line>3</line>"
+					: clef === "tenor"
+						? "<sign>C</sign><line>4</line>"
+						: "<sign>G</sign><line>2</line>";
 	return `<clef${attribute}>${body}</clef>`;
+}
+
+/**
+ * Split a written offset into the pair MusicXML writes.
+ *
+ * MusicXML says sounding = written + chromatic + 12 * octaveChange, while the
+ * model stores sounding -> written. A Bb clarinet's +2 is therefore
+ * `<chromatic>-2</chromatic>`, and a guitar's +12 is an octave change of -1
+ * with no chromatic shift.
+ */
+export function transposeXmlParts(writtenTranspose: number): {
+	chromatic: number;
+	octaveChange: number;
+} {
+	const octaveChange = -Math.floor(writtenTranspose / 12) || 0;
+	const chromatic = -writtenTranspose - 12 * octaveChange || 0;
+	return { chromatic, octaveChange };
+}
+
+/** Read a `<transpose>` element back as a sounding -> written offset. */
+export function writtenTransposeFromXml(
+	chromatic: number,
+	octaveChange: number,
+): number {
+	return -(chromatic + 12 * octaveChange);
+}
+
+function transposeXml(writtenTranspose: number): string {
+	const { chromatic, octaveChange } = transposeXmlParts(writtenTranspose);
+	const chromaticXml =
+		chromatic === 0 ? "" : `<chromatic>${chromatic}</chromatic>`;
+	const octaveXml =
+		octaveChange === 0 ? "" : `<octave-change>${octaveChange}</octave-change>`;
+	return chromaticXml || octaveXml
+		? `<transpose>${chromaticXml}${octaveXml}</transpose>`
+		: "";
 }
 
 function tuningXml(midi: number): string {
@@ -358,6 +400,11 @@ export function exportMusicXml(score: Score): string {
 			...sliced.map((measures) => measures.length),
 		);
 		const tuning = tuningFor(part);
+		// MusicXML always carries written pitch, whatever the screen is
+		// showing, so the file opens in another program the way its player reads
+		// it. Drums have no transposition.
+		const writtenTranspose = isDrums ? 0 : writtenTransposeFor(part);
+		const keyFifths = writtenKeyFifths(score.keyFifths, writtenTranspose);
 		lines.push(`<part id="P${i + 1}">`);
 		for (let m = 0; m < measureCount; m++) {
 			lines.push(`<measure number="${m + 1}">`);
@@ -370,12 +417,13 @@ export function exportMusicXml(score: Score): string {
 				lines.push(
 					"<attributes>" +
 						`<divisions>${PPQ}</divisions>` +
-						`<key><fifths>${score.keyFifths}</fifths></key>` +
+						`<key><fifths>${keyFifths}</fifths></key>` +
 						`<time><beats>${score.timeSig.beats}</beats>` +
 						`<beat-type>${score.timeSig.beatValue}</beat-type></time>` +
 						stavesXml +
 						clefs +
 						details +
+						transposeXml(writtenTranspose) +
 						"</attributes>",
 				);
 				lines.push(
@@ -390,7 +438,6 @@ export function exportMusicXml(score: Score): string {
 				}
 				const events = paddedMeasure(sliced[s]?.[m] ?? [], barTicks);
 				const staffNumber = multi ? s + 1 : undefined;
-				const writtenTranspose = isDrums ? 0 : instr.displayTranspose;
 				for (const event of events) {
 					const lyricXml =
 						!event.rest && event.lyrics ? lyricsXml(event, staff.events) : "";
@@ -474,17 +521,34 @@ const STEP_SEMITONE: Record<string, number> = {
 	B: 11,
 };
 
-function guessInstrument(partName: string, hasUnpitched: boolean): string {
+export function guessInstrument(
+	partName: string,
+	hasUnpitched: boolean,
+): string {
 	const name = partName.toLowerCase();
 	if (hasUnpitched || /drum|percussion|kit/.test(name)) return "drums";
 	if (/5[-\s]?string/.test(name)) return "bass5";
+	if (/double[-\s]?bass|contrabass|string bass/.test(name)) return "doublebass";
+	if (/bass clarinet/.test(name)) return "clarinet";
+	if (/bassoon|oboe/.test(name)) return "flute";
+	if (/viola/.test(name)) return "viola";
+	if (/cello|violoncello/.test(name)) return "cello";
 	if (/bass/.test(name)) return "bass";
 	if (/ukulele|uke/.test(name)) return "ukulele";
 	if (/voice|vocal|choir|singer/.test(name)) return "voice";
 	if (/guitar/.test(name)) return "guitar";
 	if (/violin|fiddle/.test(name)) return "violin";
-	if (/flute|recorder|wind/.test(name)) return "flute";
-	if (/piano|keys|keyboard|organ/.test(name)) return "piano";
+	if (/alto[-\s]?sax/.test(name)) return "altsax";
+	if (/tenor[-\s]?sax/.test(name)) return "tenorsax";
+	if (/sax/.test(name)) return "altsax";
+	if (/clarinet/.test(name)) return "clarinet";
+	if (/horn/.test(name)) return "horn";
+	if (/trumpet|cornet/.test(name)) return "trumpet";
+	if (/marimba/.test(name)) return "marimba";
+	if (/organ/.test(name)) return "organ";
+	if (/synth/.test(name)) return "synth";
+	if (/flute|recorder|oboe|bassoon|wind/.test(name)) return "flute";
+	if (/piano|keys|keyboard/.test(name)) return "piano";
 	return "piano";
 }
 
@@ -493,9 +557,17 @@ function text(el: Element | null | undefined, selector: string): string | null {
 	return child?.textContent?.trim() ?? null;
 }
 
-function clefFromSign(sign: string): Clef {
+/**
+ * The clef a file names, best effort.
+ *
+ * A C clef says which line middle C sits on: line 3 is the alto clef (viola)
+ * and line 4 the tenor clef (cello, bassoon, trombone). Files that leave the
+ * line out are read as alto, the more common of the two.
+ */
+export function clefFromSign(sign: string, line?: number): Clef {
 	if (sign === "F") return "bass";
 	if (sign === "percussion") return "percussion";
+	if (sign === "C") return line === 4 ? "tenor" : "alto";
 	return "treble";
 }
 
@@ -563,6 +635,10 @@ export function importMusicXml(xml: string): Score {
 		const staffEvents = new Map<number, ScoreEvent[]>();
 		let tuning: number[] | undefined;
 		let capo: number | undefined;
+		/** Sounding -> written offset the file states, if it states one. */
+		let declaredTranspose: number | undefined;
+		/** The key the first part is written in, converted after its offset. */
+		let declaredKeyFifths: number | undefined;
 
 		for (const measure of partEl.querySelectorAll(":scope > measure")) {
 			// A chord attaches within its own measure and its own staff, so each
@@ -585,7 +661,7 @@ export function importMusicXml(xml: string): Score {
 					}
 					const fifths = text(el, "key > fifths");
 					if (fifths && partIdx === 0) {
-						score.keyFifths = Number.parseInt(fifths, 10) || 0;
+						declaredKeyFifths = Number.parseInt(fifths, 10) || 0;
 					}
 					const staves = text(el, "staves");
 					if (staves) {
@@ -597,7 +673,27 @@ export function importMusicXml(xml: string): Score {
 					for (const clef of el.querySelectorAll("clef")) {
 						const number =
 							Number.parseInt(clef.getAttribute("number") ?? "1", 10) || 1;
-						clefs.set(number, clefFromSign(text(clef, "sign") ?? "G"));
+						const line = Number.parseInt(text(clef, "line") ?? "", 10);
+						clefs.set(
+							number,
+							clefFromSign(
+								text(clef, "sign") ?? "G",
+								Number.isFinite(line) ? line : undefined,
+							),
+						);
+					}
+					// The first transpose declaration governs the part. A score that
+					// changes transposition mid-piece is beyond what the model keeps.
+					const transpose = el.querySelector("transpose");
+					if (transpose && declaredTranspose === undefined) {
+						const chromatic =
+							Number.parseInt(text(transpose, "chromatic") ?? "0", 10) || 0;
+						const octaveChange =
+							Number.parseInt(text(transpose, "octave-change") ?? "0", 10) || 0;
+						declaredTranspose = writtenTransposeFromXml(
+							chromatic,
+							octaveChange,
+						);
 					}
 					for (const details of el.querySelectorAll("staff-details")) {
 						const strings: { line: number; midi: number }[] = [];
@@ -725,6 +821,17 @@ export function importMusicXml(xml: string): Score {
 
 		const instrumentId = guessInstrument(name, hasUnpitched);
 		const instr = getInstrument(instrumentId);
+		// A file that states a transposition wins, even when it disagrees with
+		// the instrument the name points at: the pitches in it were written for
+		// that reading. Without one, the registry offset is the best guess.
+		const writtenOffset =
+			declaredTranspose ??
+			(instr.playback === "drums" ? 0 : instrumentWrittenTranspose(instr));
+		// The file wrote part 0's key the way that player reads it; the score
+		// keeps one concert key for every part.
+		if (partIdx === 0 && declaredKeyFifths !== undefined) {
+			score.keyFifths = declaredKeyFifths - writtenKeyFifths(0, writtenOffset);
+		}
 		let staffCount = declaredStaves;
 		for (const number of staffEvents.keys()) {
 			staffCount = Math.max(staffCount, number);
@@ -758,20 +865,22 @@ export function importMusicXml(xml: string): Score {
 		if (tuning) part.tuning = tuning;
 		if (capo !== undefined) part.capo = capo;
 
-		// MusicXML carries written pitch; the model stores sounding pitch.
-		// Guitar and bass are written an octave above what they sound, so the
-		// octave has to come back off on the way in. Other instruments are at
-		// concert pitch and this is zero.
-		if (instr.playback !== "drums" && instr.displayTranspose !== 0) {
-			for (const staff of part.staves) {
-				for (const event of staff.events) {
-					for (const note of event.notes) {
-						note.midi = Math.max(
-							0,
-							Math.min(127, note.midi - instr.displayTranspose),
-						);
+		// MusicXML carries written pitch; the model stores sounding pitch, so
+		// the written offset comes back off on the way in. This is the octave a
+		// guitar or double bass is written above what it sounds, plus any
+		// chromatic transposition a wind or brass player reads.
+		if (instr.playback !== "drums") {
+			if (writtenOffset !== 0) {
+				for (const staff of part.staves) {
+					for (const event of staff.events) {
+						for (const note of event.notes) {
+							note.midi = toSoundingMidi(note.midi, writtenOffset);
+						}
 					}
 				}
+			}
+			if (declaredTranspose !== undefined) {
+				part.writtenTranspose = declaredTranspose;
 			}
 		}
 

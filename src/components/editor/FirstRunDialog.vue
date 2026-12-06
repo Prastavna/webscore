@@ -5,8 +5,8 @@
 // where notes go and what they sound like — so the blank page is only truly
 // blank if it already knows what the person plays. This asks once, remembers
 // the answer in this browser, and never comes back. Every card has to be honest
-// about what the editor does today: one or two staves, no transposing
-// instruments.
+// about what the editor does today: one or two staves, and transposing
+// instruments written the way their players read them.
 import { ref } from "vue";
 
 import {
@@ -30,15 +30,26 @@ const ui = useUiStore();
 
 /** The short line under each name — what this instrument gets today. */
 const BLURBS: Record<string, string> = {
-	guitar: "Treble staff and tab",
-	bass: "Bass staff and tab",
-	bass5: "Bass staff and 5-string tab",
+	guitar: "Treble staff and tab, written an octave up",
+	bass: "Bass staff and tab, written an octave up",
+	bass5: "Bass staff and 5-string tab, written an octave up",
 	ukulele: "Treble staff and tab",
 	piano: "Grand staff — treble and bass",
+	organ: "Grand staff — treble and bass",
+	synth: "Treble staff",
+	marimba: "Treble staff",
 	voice: "Staff and lyrics",
 	drums: `Percussion staff, ${DRUMS.length} voices`,
 	violin: "Treble staff",
+	viola: "Alto clef",
+	cello: "Bass clef",
+	doublebass: "Bass clef, written an octave up",
 	flute: "Treble staff",
+	clarinet: "Treble staff, written a major 2nd up",
+	altsax: "Treble staff, written a major 6th up",
+	tenorsax: "Treble staff, written a major 9th up",
+	horn: "Treble staff, written a perfect 5th up",
+	trumpet: "Treble staff, written a major 2nd up",
 };
 
 /** Family headings, in the order the rail's instrument list reads. */
@@ -47,7 +58,9 @@ const FAMILY_ORDER: InstrumentFamily[] = [
 	"keys",
 	"percussion",
 	"vocal",
-	"melodic",
+	"strings",
+	"winds",
+	"brass",
 ];
 
 const FAMILY_LABELS: Record<InstrumentFamily, string> = {
@@ -55,12 +68,16 @@ const FAMILY_LABELS: Record<InstrumentFamily, string> = {
 	keys: "Keys",
 	percussion: "Percussion",
 	vocal: "Vocal",
-	melodic: "Melodic",
+	strings: "Strings",
+	winds: "Winds",
+	brass: "Brass",
 };
 
 const CLEF_LABELS = {
 	treble: "Treble clef",
 	bass: "Bass clef",
+	alto: "Alto clef",
+	tenor: "Tenor clef",
 	percussion: "Percussion clef",
 } as const;
 
@@ -71,7 +88,7 @@ function hintFor(instr: InstrumentDef): string {
 	const range =
 		instr.playback === "drums"
 			? `${DRUMS.length} drum voices`
-			: `${midiToName(low)}–${midiToName(high)}`;
+			: `${midiToName(low)}–${midiToName(high)} sounding`;
 	return `${clef} · ${range}`;
 }
 
