@@ -1,13 +1,25 @@
-// Client for the `arrange-score` Edge Function.
+// Arrangement planning for a transcription, using the user's own API key.
 //
-// The AI pass is strictly optional: if the function is not deployed, has no API
-// key, or returns something unusable, `requestArrangement` resolves to null and
-// the caller falls back to the deterministic analysis. Transcription never
-// depends on it.
+// The model makes musical *judgment* calls only — key, time signature, tempo,
+// part roles, octave placement, title. It never returns notes: the
+// deterministic arranger in `src/core/arrange.ts` owns all note math, so a bad
+// response can shift a part by an octave but can never invent pitches.
+//
+// Requests go straight from the page to Anthropic, or to a configured base URL.
+// There is no WebScore server in this path; see `src/stores/ai-key.ts`. The AI
+// pass is optional: any failure — no key, a refusal, an unreadable reply — makes
+// `requestArrangement` resolve to null and the caller falls back to the
+// deterministic analysis.
 
 import type { Analysis, PartSpec } from "@/core/arrange";
+import { INSTRUMENTS } from "@/core/instruments";
 import type { RawNote } from "@/core/transcribe";
-import { supabase } from "@/lib/supabase";
+
+type Sdk = typeof import("@anthropic-ai/sdk");
+
+const MODEL = "claude-opus-5";
+const MAX_TOKENS = 4000;
+const INSTRUMENT_IDS = INSTRUMENTS.map((i) => i.id);
 
 export interface Arrangement {
 	title: string;
@@ -24,40 +36,152 @@ const MAX_SAMPLE_NOTES = 200;
 
 const VALID_BEAT_VALUES = [2, 4, 8];
 
+/**
+ * The SDK is ~170 KB and most sessions never call it, so it is fetched on first
+ * use rather than shipped in the entry chunk.
+ */
+let sdkPromise: Promise<Sdk> | null = null;
+function loadSdk(): Promise<Sdk> {
+	sdkPromise ??= import("@anthropic-ai/sdk");
+	return sdkPromise;
+}
+
 export interface ArrangementRequest {
 	analysis: Analysis;
 	notes: RawNote[];
 	instrumentIds: string[];
 	filename?: string;
+	apiKey: string;
+	/** Anthropic by default; set to reach a local proxy. */
+	baseUrl: string;
 }
 
+/**
+ * Structured output schema. Numeric bounds are deliberately expressed as enums
+ * where they matter — `minimum`/`maximum` are not supported by structured
+ * outputs, so a plain integer would be unconstrained.
+ */
+const SCHEMA = {
+	type: "object",
+	properties: {
+		title: {
+			type: "string",
+			description: "Short descriptive title for the piece, 2-5 words.",
+		},
+		tempo: {
+			type: "integer",
+			description: "Quarter notes per minute, between 40 and 220.",
+		},
+		timeSig: {
+			type: "object",
+			properties: {
+				beats: { type: "integer", enum: [2, 3, 4, 5, 6, 7, 9, 12] },
+				beatValue: { type: "integer", enum: [2, 4, 8] },
+			},
+			required: ["beats", "beatValue"],
+			additionalProperties: false,
+		},
+		keyFifths: {
+			type: "integer",
+			enum: [-4, -3, -2, -1, 0, 1, 2, 3, 4],
+			description: "Key signature as position on the circle of fifths.",
+		},
+		parts: {
+			type: "array",
+			description:
+				"One entry per requested instrument, in the same order as the request.",
+			items: {
+				type: "object",
+				properties: {
+					instrumentId: { type: "string", enum: [...INSTRUMENT_IDS] },
+					name: {
+						type: "string",
+						description: "Display name for the staff, e.g. 'Lead Guitar'.",
+					},
+					role: {
+						type: "string",
+						enum: ["melody", "harmony", "bass", "percussion"],
+					},
+					octaveShift: {
+						type: "integer",
+						enum: [-2, -1, 0, 1, 2],
+						description:
+							"Octaves to transpose this part before it is folded into the instrument's range.",
+					},
+				},
+				required: ["instrumentId", "name", "role", "octaveShift"],
+				additionalProperties: false,
+			},
+		},
+		notes: {
+			type: "string",
+			description: "One sentence explaining the arrangement choices.",
+		},
+	},
+	required: ["title", "tempo", "timeSig", "keyFifths", "parts", "notes"],
+	additionalProperties: false,
+} as const;
+
+const SYSTEM_PROMPT = `You are an arranger preparing a transcription of a real audio recording for notation.
+
+You receive a statistical summary of notes that a pitch-detection model extracted from audio, plus the list of instruments the user wants in the score. Decide how the material should be laid out.
+
+Rules:
+- Return exactly one part per requested instrument, in the order given. Never add or drop instruments.
+- Assign roles so the arrangement makes sense: the highest-register instrument usually carries the melody, the lowest carries the bass. With a single instrument, use "melody".
+- A drum kit always has role "percussion" and octaveShift 0. Its notes come from a separate onset detector, so the pitch statistics below say nothing about it.
+- Choose octaveShift so each part's material sits comfortably in that instrument's register rather than at the extreme ends. 0 is correct unless the pitch range clearly calls for a shift.
+- Treat the detected tempo and key as strong evidence. Only override them when the pitch-class weights or note spacing clearly contradict them.
+- Infer the time signature from the note spacing and the detected tempo. Prefer 4/4 unless the evidence points elsewhere.
+- The title should describe the character of the music. Do not claim to recognise a specific song.
+
+Keep responses focused and concise.`;
+
+/** Resolves to null instead of throwing — the caller always has a fallback. */
 export async function requestArrangement(
 	request: ArrangementRequest,
 ): Promise<Arrangement | null> {
-	const { analysis, notes, instrumentIds, filename } = request;
+	const { analysis, notes, instrumentIds, filename, apiKey, baseUrl } = request;
 
 	try {
-		const { data, error } = await supabase.functions.invoke("arrange-score", {
-			body: {
-				analysis: {
-					tempo: analysis.tempo,
-					keyFifths: analysis.keyFifths,
-					noteCount: analysis.noteCount,
-					lowMidi: analysis.lowMidi,
-					highMidi: analysis.highMidi,
-					polyphony: analysis.polyphony,
-					pitchClasses: analysis.pitchClasses,
-					durationSec: analysis.durationSec,
-				},
-				instrumentIds,
-				sample: sampleNotes(notes, analysis),
-				filename,
-			},
+		const sdk = await loadSdk();
+		const client = new sdk.default({
+			apiKey,
+			baseURL: baseUrl || undefined,
+			dangerouslyAllowBrowser: true,
+			// Anthropic requires this opt-in for calls made from a page. Harmless
+			// on a local proxy, which ignores headers it does not know.
+			defaultHeaders: { "anthropic-dangerous-direct-browser-access": "true" },
+			maxRetries: 1,
 		});
 
-		if (error || !data) return null;
-		return normalize(data, instrumentIds);
+		const response = await client.messages.create({
+			model: MODEL,
+			max_tokens: MAX_TOKENS,
+			system: SYSTEM_PROMPT,
+			output_config: { format: { type: "json_schema", schema: SCHEMA } },
+			messages: [
+				{
+					role: "user",
+					content: buildPrompt(
+						analysis,
+						sampleNotes(notes, analysis),
+						instrumentIds,
+						filename,
+					),
+				},
+			],
+		});
+
+		if (response.stop_reason === "refusal") return null;
+
+		const text = response.content.find((block) => block.type === "text");
+		if (!text || text.type !== "text") return null;
+
+		return normalize(JSON.parse(text.text), instrumentIds);
 	} catch {
+		// A missing key, a network failure, a malformed reply — all the same to
+		// the caller, which uses the deterministic arranger in every case.
 		return null;
 	}
 }
@@ -73,6 +197,54 @@ function sampleNotes(notes: RawNote[], analysis: Analysis): [number, number][] {
 		sample.push([Math.round(beat * 100) / 100, notes[i].midi]);
 	}
 	return sample;
+}
+
+function buildPrompt(
+	analysis: Analysis,
+	sample: [number, number][],
+	instrumentIds: string[],
+	filename?: string,
+): string {
+	const a = analysis;
+	const noteNames = [
+		"C",
+		"C#",
+		"D",
+		"D#",
+		"E",
+		"F",
+		"F#",
+		"G",
+		"G#",
+		"A",
+		"A#",
+		"B",
+	];
+	const histogram = a.pitchClasses
+		.map((weight, pc) => `${noteNames[pc]}=${weight.toFixed(2)}`)
+		.join(" ");
+
+	const onsetList = sample
+		.map(([beat, midi]) => `${beat.toFixed(2)}:${midi}`)
+		.join(" ");
+
+	return [
+		filename ? `Source file: ${filename}` : null,
+		`Duration: ${a.durationSec.toFixed(1)}s`,
+		`Detected tempo: ${a.tempo} BPM`,
+		`Detected key signature (fifths): ${a.keyFifths}`,
+		`Notes detected: ${a.noteCount}`,
+		`Pitch range: MIDI ${a.lowMidi}-${a.highMidi}`,
+		`Mean polyphony: ${a.polyphony.toFixed(2)} (1.0 = monophonic)`,
+		`Pitch-class weights: ${histogram}`,
+		"",
+		`Requested instruments, in order: ${instrumentIds.join(", ")}`,
+		"",
+		"Note onsets as beat:midi pairs (downsampled):",
+		onsetList || "(none)",
+	]
+		.filter((line) => line !== null)
+		.join("\n");
 }
 
 /**

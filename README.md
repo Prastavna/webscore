@@ -20,7 +20,7 @@ was detected, never the recording.
 | Decode → mono 22050 Hz | Browser (`OfflineAudioContext`) | `src/core/audio.ts` |
 | Audio → note events | Browser ([Basic Pitch](https://github.com/spotify/basic-pitch-ts) on TensorFlow.js) | `src/core/transcribe.ts` |
 | Audio → drum hits | Browser, band-wise onset detection + timbre classifier | `src/core/drums.ts` |
-| Arrangement decisions | Supabase Edge Function → Claude *(optional)* | `supabase/functions/arrange-score/` |
+| Arrangement decisions | Claude, called from the page with your key *(optional)* | `src/lib/ai-arrange.ts` |
 | Notes + hits → `Score` | Browser, deterministic | `src/core/arrange.ts` |
 | *or* detected notes → notation | Claude, called from the page with your key *(optional)* | `src/lib/ai-transcribe.ts` |
 | Notation → `Score` | Browser, deterministic | `src/core/ai-notation.ts` |
@@ -36,13 +36,14 @@ different things here.
 | Mode | What the model decides | Needs |
 | --- | --- | --- |
 | **Built-in arranger only** | Nothing — no request is made | — |
-| **AI arranges** | Key, time signature, tempo, part roles, octave placement, title. Never notes. | Deployed `arrange-score` function |
+| **AI arranges** | Key, time signature, tempo, part roles, octave placement, title. Never notes. | Your own API key |
 | **AI writes the notation** | The notes themselves, rewritten from the detected material | Your own API key |
 
 **AI arranges** is the original behaviour: all note math stays deterministic, so
-a bad response can shift a part by an octave but cannot invent pitches. If the
-function is not deployed, transcription falls back to the built-in analysis and
-carries on.
+a bad response can shift a part by an octave but cannot invent pitches. It uses
+the same in-browser BYOK call as the other AI paths; with no key entered, or if
+the request fails, transcription falls back to the built-in analysis and carries
+on.
 
 **AI writes the notation** (`src/lib/ai-transcribe.ts`) targets the thing the
 deterministic arranger cannot fix: Basic Pitch output is *accurate but noisy*,
@@ -129,17 +130,6 @@ If the package is upgraded, refresh the model:
 ```sh
 cp node_modules/@spotify/basic-pitch/model/* public/models/basic-pitch/
 ```
-
-### Deploying the AI arranger (optional)
-
-```sh
-bunx supabase secrets set ANTHROPIC_API_KEY=sk-ant-...
-bunx supabase functions deploy arrange-score --no-verify-jwt
-```
-
-`--no-verify-jwt` keeps transcription usable without signing in. Without this
-function deployed, the app shows "AI arranger unavailable" and uses the built-in
-arranger.
 
 ## Sound kits
 
@@ -408,22 +398,28 @@ wrap instead of clipping.
 **Ctrl+K → "Write a score with AI".** Describe the music, optionally pick instruments
 and a length, and Claude writes the score.
 
-This path has **no server component**. The key is entered in the dialog, kept in
-`localStorage`, and put directly on the request to the API — it never reaches a
-WebScore backend, Supabase, or the `arrange-score` function. That is the whole
-point of the feature, and it is also its main caveat: `localStorage` is readable
-by any script running on the origin, so use a key you are willing to revoke. The
-dialog says so, and offers **Forget key**.
+This path has **no server component**. The key is entered in the dialog and put
+directly on the request to the API — it never reaches a WebScore backend, no
+hosted function holds an Anthropic key, and nothing is proxied. That is the
+whole point of the feature, and it is also its main caveat: browser storage is
+readable by any script running on the origin, so use a key you are willing to
+revoke. The dialog says so, and offers **Forget key**.
+
+By default the key is remembered in `localStorage`. Ticking **Keep the key only
+for this tab** moves it (and the base URL) to `sessionStorage` instead, which the
+browser clears when the tab closes — the safer choice on a shared computer.
 
 | Stage | Where | File |
 | --- | --- | --- |
-| Key and endpoint | Browser `localStorage` | `src/stores/ai-key.ts` |
+| Key and endpoint | Browser `localStorage` or `sessionStorage` | `src/stores/ai-key.ts` |
 | Prompt → notation | Anthropic API, called from the page | `src/lib/ai-compose.ts` |
+| Arrangement planning | Anthropic API, called from the page | `src/lib/ai-arrange.ts` |
 | Request, schema, response parsing | Shared with the audio path | `src/lib/ai-score.ts` |
 | Notation → `Score` | Browser, deterministic | `src/core/ai-notation.ts` |
 
-The same key and the same notation contract drive **AI writes the notation** in
-the transcription dialog — see [How much the AI does](#how-much-the-ai-does).
+The same key and the same notation contract drive **AI arranges** and **AI
+writes the notation** in the transcription dialog — see
+[How much the AI does](#how-much-the-ai-does).
 
 ### The model does not emit notes
 

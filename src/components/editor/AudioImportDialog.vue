@@ -86,9 +86,9 @@ const manualTempo = ref(120);
 
 /**
  * How much of the score the model is allowed to decide. `plan` is the original
- * behaviour — the hosted function picks key, tempo, roles and octaves while
- * `arrange()` writes the notes literally. `notes` hands the detected material
- * to the user's own key and lets Claude write the notation itself.
+ * behaviour — the model picks key, tempo, roles and octaves while `arrange()`
+ * writes the notes literally. `notes` lets Claude write the notation itself.
+ * Both call the API from this page with the user's own key.
  */
 type Arranger = "none" | "plan" | "notes";
 
@@ -312,16 +312,24 @@ async function run() {
 
 		let plan: Arrangement | null = null;
 		if (arranger.value === "plan") {
-			progressLabel.value = "Arranging for your instruments…";
-			progressFraction.value = 1;
-			plan = await requestArrangement({
-				analysis: stats,
-				notes: detected,
-				instrumentIds: selectedInstruments.value,
-				filename: fileName.value,
-			});
-			if (!plan) {
-				toast.info("AI arranger unavailable — used the built-in arranger.");
+			if (keyStore.hasKey) {
+				progressLabel.value = "Arranging for your instruments…";
+				progressFraction.value = 1;
+				plan = await requestArrangement({
+					analysis: stats,
+					notes: detected,
+					instrumentIds: selectedInstruments.value,
+					filename: fileName.value,
+					apiKey: keyStore.apiKey,
+					baseUrl: keyStore.baseUrl,
+				});
+				if (!plan) {
+					toast.info("AI arranger unavailable — used the built-in arranger.");
+				}
+			} else {
+				// No key means no request at all, rather than a call that is
+				// guaranteed to fail — say plainly which arranger ran instead.
+				toast.info("No API key added — used the built-in arranger.");
 			}
 		}
 		arrangement.value = plan;
@@ -540,8 +548,9 @@ function back() {
 						<span class="font-medium">AI arranges</span>
 						<span class="mt-0.5 block text-[11.5px] text-ink-3">
 							Claude picks the key, time signature, part roles and octaves; the
-							notes stay exactly as detected. Uses the hosted function, no key
-							needed. Falls back to the built-in arranger if unavailable.
+							notes stay exactly as detected. Needs your own API key — the
+							analysis is sent straight from this page. Falls back to the
+							built-in arranger if unavailable.
 						</span>
 					</span>
 				</label>
@@ -558,6 +567,10 @@ function back() {
 						</span>
 					</span>
 				</label>
+
+				<div v-if="arranger === 'plan'" class="border-t border-rule pt-3">
+					<AiKeyPanel />
+				</div>
 
 				<div
 					v-if="arranger === 'notes'"

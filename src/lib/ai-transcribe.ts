@@ -5,12 +5,12 @@
 // notes and drum onsets, quantized onto a beat grid — and its job is to turn
 // that noisy material into clean notation.
 //
-// That is the difference from `supabase/functions/arrange-score`, which only
-// picks key, tempo, part roles and octaves while `arrange.ts` writes the notes
-// literally. Here the model rewrites the notes, which is what fixes the
-// artefacts a detector leaves behind: doubled onsets, half-step wobble,
-// sixteenth-note noise on a held chord. The tick math is still not the model's
-// job — `src/core/ai-notation.ts` owns that, exactly as on the compose path.
+// That is the difference from `src/lib/ai-arrange.ts`, which only picks key,
+// tempo, part roles and octaves while `arrange.ts` writes the notes literally.
+// Here the model rewrites the notes, which is what fixes the artefacts a
+// detector leaves behind: doubled onsets, half-step wobble, sixteenth-note noise
+// on a held chord. The tick math is still not the model's job —
+// `src/core/ai-notation.ts` owns that, exactly as on the compose path.
 //
 // A recording longer than one response can hold is transcribed in SEGMENTS:
 // independent requests over consecutive bar ranges, sharing a pinned tempo,
