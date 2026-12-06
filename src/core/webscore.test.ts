@@ -164,6 +164,84 @@ describe("webscore round trip", () => {
 			drum: "crossstick",
 		});
 	});
+
+	it("keeps every schema-v3 field", () => {
+		const score: Score = {
+			title: "M3 Round Trip",
+			composer: "",
+			tempo: 100,
+			timeSig: { beats: 4, beatValue: 4 },
+			keyFifths: 2,
+			pickup: 480,
+			layout: {
+				pageSize: "letter",
+				landscape: true,
+				margin: 32,
+				systemsPerPage: 3,
+				titleBlock: true,
+				pageNumbers: false,
+			},
+			marks: [
+				{
+					measure: 1,
+					repeatStart: true,
+					repeatEnd: 2,
+					endingStart: 1,
+					endingStop: true,
+					segno: true,
+					coda: true,
+					toCoda: true,
+					fine: true,
+					dcAlFine: true,
+					dsAlCoda: true,
+					rehearsal: "A",
+					section: "Verse",
+					text: "Quietly",
+					tempo: 84,
+				},
+			],
+			parts: [
+				{
+					id: "part-clarinet",
+					instrumentId: "clarinet",
+					name: "Clarinet in Bb",
+					writtenTranspose: 3,
+					staves: [
+						{
+							id: "staff-clarinet",
+							clef: "treble",
+							events: [
+								{
+									id: "ev-one",
+									duration: "q",
+									dotted: false,
+									rest: false,
+									notes: [{ midi: 60 }],
+									tieToNext: true,
+									slurStart: true,
+									dynamic: "mf",
+									articulations: ["accent", "staccato"],
+								},
+							],
+							voices: [
+								[
+									{
+										id: "ev-two",
+										duration: "q",
+										dotted: false,
+										rest: false,
+										notes: [{ midi: 64 }],
+										slurEnd: true,
+									},
+								],
+							],
+						},
+					],
+				},
+			],
+		};
+		expect(importWebscore(exportWebscore(score))).toEqual(score);
+	});
 });
 
 describe("webscore import of a version 1 score", () => {

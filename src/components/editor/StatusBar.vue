@@ -9,8 +9,9 @@ import { Pause, Play } from "lucide-vue-next";
 import { computed, watch } from "vue";
 
 import { DURATION_NAMES, MOD } from "@/composables/useCommands";
+import { measureStartIndices } from "@/core/bars";
 import { getDrum, getInstrument } from "@/core/instruments";
-import { PPQ, eventStartTicks, measureTicks } from "@/core/model";
+import { PPQ, eventStartTicks } from "@/core/model";
 import { midiToName, toWrittenMidi } from "@/core/pitch";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
@@ -39,14 +40,27 @@ const viewLabel = computed(() =>
 
 /** Bar and beat the cursor sits on, both counted from 1 the way players do. */
 const position = computed(() => {
-	const starts = eventStartTicks(store.currentVoiceEvents);
+	const events = store.currentVoiceEvents;
+	const starts = eventStartTicks(events);
+	const barStarts = measureStartIndices(
+		events,
+		store.score.timeSig,
+		store.score.pickup,
+	);
+	const measureCount = Math.max(1, barStarts.length - 1);
+	const at = Math.min(store.cursor.eventIndex, events.length);
+	let measure = 0;
+	for (let m = 0; m < measureCount; m++) {
+		if ((barStarts[m] ?? 0) <= at) measure = m;
+	}
+	const measureStart = starts[barStarts[measure] ?? 0] ?? 0;
 	const tick =
-		starts[Math.min(store.cursor.eventIndex, starts.length - 1)] ?? 0;
-	const perBar = measureTicks(store.score.timeSig);
+		(starts[Math.min(store.cursor.eventIndex, starts.length - 1)] ?? 0) -
+		measureStart;
 	const perBeat = (PPQ * 4) / store.score.timeSig.beatValue;
 	return {
-		bar: Math.floor(tick / perBar) + 1,
-		beat: Math.floor((tick % perBar) / perBeat) + 1,
+		bar: store.score.pickup ? measure : measure + 1,
+		beat: Math.floor(Math.max(0, tick) / perBeat) + 1,
 	};
 });
 
