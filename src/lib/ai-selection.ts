@@ -328,7 +328,7 @@ export async function editSelection(
 			instrumentId: part?.instrumentId ?? "piano",
 			bars: before,
 			after: fitted,
-			changed: changedBars(before, fitted),
+			changed: changedBars(beforeChords, fitted),
 			chords: fitted,
 			beforeChords,
 			warnings,

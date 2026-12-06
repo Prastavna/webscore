@@ -1989,6 +1989,7 @@ export const useScoreStore = defineStore("score", {
 				...this.cursor,
 				eventIndex: Math.max(0, Math.min(index, events.length)),
 			};
+			this.clearSelection();
 		},
 
 		/**
@@ -2021,6 +2022,7 @@ export const useScoreStore = defineStore("score", {
 			this.snapshot("Delete the bar");
 			deleteBarAt(this.score, measure);
 			this.clampCursor();
+			this.clearSelection();
 		},
 
 		/**
@@ -2383,6 +2385,7 @@ export const useScoreStore = defineStore("score", {
 			const idx = Math.min(this.cursor.eventIndex, voice.length);
 			voice.splice(idx, 0, ...events);
 			this.cursor.eventIndex = idx + events.length;
+			this.clearSelection();
 		},
 
 		/**
@@ -2436,6 +2439,7 @@ export const useScoreStore = defineStore("score", {
 				voiceIndex,
 				eventIndex: first + events.length,
 			};
+			this.clearSelection();
 			return true;
 		},
 

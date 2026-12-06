@@ -77,7 +77,7 @@ const isEmpty = computed(() =>
 const scoreAriaLabel = computed(
 	() =>
 		`Score editor. ${store.currentPart?.name ?? "No part"}, bar ${
-			store.currentMeasure + 1
+			store.score.pickup ? store.currentMeasure : store.currentMeasure + 1
 		}. ${
 			store.selectionLabel || "No range selected"
 		}. Press A to G to write notes, arrow keys to move, question mark for the keyboard map.`,

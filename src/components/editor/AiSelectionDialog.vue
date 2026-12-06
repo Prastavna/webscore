@@ -112,13 +112,13 @@ const canRun = computed(() => !!range.value && !!task.value && keyStore.hasKey);
 const previewRows = computed(() => {
 	const current = result.value;
 	if (!current) return [];
-	return current.bars.map((before, index) => ({
+	const harmonic = current.task === "reharmonize" || current.task === "chords";
+	return current.bars.map((bar, index) => ({
 		index,
-		before,
-		after:
-			current.task === "reharmonize" || current.task === "chords"
-				? (current.chords?.[index] ?? "")
-				: (current.after[index] ?? ""),
+		before: harmonic ? (current.beforeChords?.[index] ?? "") : bar,
+		after: harmonic
+			? (current.chords?.[index] ?? "")
+			: (current.after[index] ?? ""),
 		changed: current.changed.includes(index),
 	}));
 });
