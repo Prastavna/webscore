@@ -5,9 +5,11 @@
 // implementation instead of three copies drifting apart.
 import { toast } from "vue-sonner";
 
+import { saveStoreToLocal } from "@/composables/useAutosave";
 import { EXAMPLES } from "@/core/examples";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
 import { exportMidi, importMidi } from "@/core/smf";
+import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
@@ -31,7 +33,23 @@ export function useScoreActions() {
 		return store.score.parts.some((p) => p.events.length > 0);
 	}
 
+	/**
+	 * Warn before a replacement could lose work that has not reached disk.
+	 *
+	 * `kind` names the incoming thing — "a new score", "\"Sonatina\"" — so the
+	 * question reads as a sentence rather than as a generic guard. The caller
+	 * still keeps whatever content confirmation it already had; this one is
+	 * about the autosave state, not about whether notes exist.
+	 */
+	function confirmReplace(kind: string): boolean {
+		if (!store.hasUnsavedChanges) return true;
+		return confirm(
+			`You have changes that are not saved yet. Replace this score with ${kind}?`,
+		);
+	}
+
 	function newScore() {
+		if (!confirmReplace("a new score")) return;
 		if (
 			hasContent() &&
 			!confirm(
@@ -47,6 +65,7 @@ export function useScoreActions() {
 	function loadExample(id: string) {
 		const example = EXAMPLES.find((x) => x.id === id);
 		if (!example) return;
+		if (!confirmReplace(`"${example.name}"`)) return;
 		if (
 			hasContent() &&
 			!confirm(
@@ -92,7 +111,9 @@ export function useScoreActions() {
 			if (!file) return;
 			try {
 				const bytes = new Uint8Array(await file.arrayBuffer());
-				store.loadScore(importMidi(bytes));
+				const score = importMidi(bytes);
+				if (!confirmReplace("the imported MIDI file")) return;
+				store.loadScore(score);
 				toast.success(`Imported "${store.score.title}"`);
 			} catch (err) {
 				toast.error(err instanceof Error ? err.message : "Import failed");
@@ -110,7 +131,9 @@ export function useScoreActions() {
 			const file = input.files?.[0];
 			if (!file) return;
 			try {
-				store.loadScore(importMusicXml(await file.text()));
+				const score = importMusicXml(await file.text());
+				if (!confirmReplace("the imported MusicXML file")) return;
+				store.loadScore(score);
 				toast.success(`Imported "${store.score.title}"`);
 			} catch (err) {
 				toast.error(err instanceof Error ? err.message : "Import failed");
@@ -123,8 +146,21 @@ export function useScoreActions() {
 		window.print();
 	}
 
+	/**
+	 * Write now, along the exact path autosave uses.
+	 *
+	 * Ctrl+S is a reassurance, not a second storage mechanism: sharing the
+	 * write means it cannot fork into a duplicate record or race the timer.
+	 */
+	async function saveNow() {
+		await saveStoreToLocal(store);
+	}
+
 	function openLibrary() {
-		if (!auth.user) {
+		// The library is cloud-only today. With no backend there is no account
+		// to sign in to, so open the dialog and let it explain the situation
+		// instead of blocking with a sign-in error.
+		if (isCloudConfigured && !auth.user) {
 			toast.error("Sign in with Google to open your saved scores");
 			return;
 		}
@@ -150,6 +186,7 @@ export function useScoreActions() {
 		exportMidiFile,
 		importMidiFile,
 		print,
+		saveNow,
 		openLibrary,
 		removePart,
 	};

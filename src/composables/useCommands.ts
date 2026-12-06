@@ -544,13 +544,13 @@ export function useCommands(): ComputedRef<Command[]> {
 			},
 			{
 				id: "save",
-				title: "Save to your account",
-				hint: "Needs a Google sign-in",
+				title: "Save now",
+				hint: "Saved automatically on this device",
 				section: "File",
 				keys: [MOD, "S"],
 				primary: true,
-				keywords: "cloud store upload",
-				run: () => void store.saveToCloud(),
+				keywords: "save local device autosave keep",
+				run: () => void actions.saveNow(),
 			},
 			{
 				id: "library",

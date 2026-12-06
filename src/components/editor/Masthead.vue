@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Keyboard, Search, Settings } from "lucide-vue-next";
+import { computed } from "vue";
 
 import { MOD } from "@/composables/useCommands";
 import { useScoreStore } from "@/stores/score";
@@ -10,6 +11,19 @@ import SegnoMark from "../ui/SegnoMark.vue";
 
 const store = useScoreStore();
 const ui = useUiStore();
+
+/** Colour carries status here: ink when safe, saffron mid-write, rubric late. */
+const saveDot = computed(() => {
+	if (store.saveState === "saving") return "bg-saffron";
+	if (store.saveState === "unsaved") return "bg-rubric";
+	return "bg-ink-3";
+});
+
+const saveHint = computed(() => {
+	if (store.saveState === "saving") return "Saving to this device";
+	if (store.saveState === "unsaved") return "Changes are not saved yet";
+	return "Autosaved on this device";
+});
 </script>
 
 <template>
@@ -40,6 +54,20 @@ const ui = useUiStore();
 			/>
 			<span class="hidden flex-1 md:block" />
 		</div>
+
+		<!-- Whether the work is safe. Small screens drop it before the title. -->
+		<span
+			class="hidden shrink-0 items-center gap-1.5 text-[11px] text-shell-ink sm:flex"
+			:title="saveHint"
+			aria-live="polite"
+		>
+			<span
+				class="h-1.5 w-1.5 rounded-full"
+				:class="saveDot"
+				aria-hidden="true"
+			/>
+			{{ store.saveLabel }}
+		</span>
 
 		<button
 			class="btn btn-quiet h-7 gap-2 px-2"

@@ -2,6 +2,7 @@
 import { nextTick, onMounted } from "vue";
 import { Toaster } from "vue-sonner";
 
+import { useAutosave } from "@/composables/useAutosave";
 import { useEditorKeys } from "@/composables/useEditorKeys";
 import { player } from "@/core/playback";
 import { useAuthStore } from "@/stores/auth";
@@ -15,6 +16,7 @@ import CommandPalette from "./components/editor/CommandPalette.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
 import Masthead from "./components/editor/Masthead.vue";
 import RailHandle from "./components/editor/RailHandle.vue";
+import RecoveryBanner from "./components/editor/RecoveryBanner.vue";
 import ScoreCanvas from "./components/editor/ScoreCanvas.vue";
 import ScoreLibrary from "./components/editor/ScoreLibrary.vue";
 import SettingsDialog from "./components/editor/SettingsDialog.vue";
@@ -27,6 +29,12 @@ const midiStore = useMidiStore();
 const ui = useUiStore();
 
 useEditorKeys();
+const autosave = useAutosave();
+
+/** The banner's answers; Restore is async, so keep the template expression flat. */
+function restoreRecovery() {
+	void autosave.restorePending();
+}
 
 /**
  * A dialog hands focus back to whatever opened it. If that was nothing in
@@ -67,6 +75,13 @@ onMounted(() => {
 		</a>
 
 		<Masthead />
+
+		<RecoveryBanner
+			v-if="scoreStore.pendingRecovery"
+			:title="scoreStore.pendingRecovery?.title ?? ''"
+			@restore="restoreRecovery()"
+			@discard="autosave.discardPending()"
+		/>
 
 		<div class="flex min-h-0 flex-1 flex-col lg:flex-row">
 			<SideRail />

@@ -50,6 +50,15 @@ export interface Cursor {
 	eventIndex: number;
 }
 
+/** A crashed session's record, held until the banner is answered. */
+export interface PendingRecovery {
+	id: string;
+	title: string;
+}
+
+/** How the current score stands with the copy on this device. */
+export type SaveState = "saved" | "saving" | "unsaved";
+
 interface ScoreState {
 	score: Score;
 	cursor: Cursor;
@@ -65,6 +74,11 @@ interface ScoreState {
 	/** Supabase row id when the score came from / was saved to the cloud. */
 	cloudId: string | null;
 	saving: boolean;
+	/** IndexedDB record behind this score, once autosave has written one. */
+	localId: string | null;
+	saveState: SaveState;
+	/** A crashed session's record, waiting for Restore or Discard. */
+	pendingRecovery: PendingRecovery | null;
 	/** Recording behind the current score, when it came from Transcribe audio. */
 	sourceAudio: SourceAudio | null;
 	/** Whether Play also runs the recording underneath the score. */
@@ -117,6 +131,9 @@ export const useScoreStore = defineStore("score", {
 		fretBufferAt: 0,
 		cloudId: null,
 		saving: false,
+		localId: null,
+		saveState: "saved",
+		pendingRecovery: null,
 		sourceAudio: null,
 		playAlong: false,
 	}),
@@ -136,6 +153,16 @@ export const useScoreStore = defineStore("score", {
 		 */
 		hasNotes(state): boolean {
 			return state.score.parts.some((part) => part.events.length > 0);
+		},
+		/** Whether the copy on this device is behind the screen. */
+		hasUnsavedChanges(state): boolean {
+			return state.saveState !== "saved";
+		},
+		/** The masthead's short answer to "is my work safe?". */
+		saveLabel(state): string {
+			if (state.saveState === "saving") return "Saving…";
+			if (state.saveState === "unsaved") return "Unsaved";
+			return "Saved";
 		},
 	},
 
@@ -161,6 +188,43 @@ export const useScoreStore = defineStore("score", {
 			this.clampCursor();
 		},
 
+		// ----- local autosave -----
+		setLocalId(id: string | null) {
+			this.localId = id;
+		},
+		markUnsaved() {
+			this.saveState = "unsaved";
+		},
+		markSaving() {
+			this.saveState = "saving";
+		},
+		markSaved() {
+			this.saveState = "saved";
+		},
+		setPendingRecovery(pending: PendingRecovery | null) {
+			this.pendingRecovery = pending;
+		},
+
+		/**
+		 * Replace the score with a record recovered from this device.
+		 *
+		 * Deliberately not a snapshot: restoring is not an edit to what is on
+		 * screen, and undoing back to the blank page you were rescued from would
+		 * be a worse surprise than having no undo step at all. The cursor starts
+		 * at the top so the recovered music is the first thing in view.
+		 */
+		restoreLocal(score: Score, id: string) {
+			this.score = score;
+			this.normalizeKits();
+			this.cursor = { partIndex: 0, eventIndex: 0 };
+			this.localId = id;
+			this.pendingRecovery = null;
+			// A local record is not a cloud row, and a recording belongs to the
+			// piece it was transcribed from, not to this one.
+			this.cloudId = null;
+			this.setSourceAudio(null);
+		},
+
 		// ----- score / parts -----
 		loadScore(score: Score, cloudId: string | null = null) {
 			this.snapshot();
@@ -168,6 +232,8 @@ export const useScoreStore = defineStore("score", {
 			this.normalizeKits();
 			this.cursor = { partIndex: 0, eventIndex: 0 };
 			this.cloudId = cloudId;
+			// A different piece earns its own record on the next autosave.
+			this.localId = null;
 			// A different score no longer matches the recording. The transcription
 			// dialog re-attaches it right after loading the score it produced.
 			this.setSourceAudio(null);
@@ -181,6 +247,7 @@ export const useScoreStore = defineStore("score", {
 			);
 			this.cursor = { partIndex: 0, eventIndex: 0 };
 			this.cloudId = null;
+			this.localId = null;
 			this.setSourceAudio(null);
 		},
 
