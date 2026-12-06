@@ -4,9 +4,11 @@ WebScore is a notation and tab editor that runs in a browser tab. You write with
 the keyboard, hear the score back, and keep it on your own device. No account,
 installation or upload is required.
 
-This guide describes the current M2 feature set: nine instruments, a piano
-grand staff, lyrics, alternate tunings and a fuller drum kit, and a local-first
-file you own. Where something is deliberately not built yet, it says so rather
+This guide describes the current M3 feature set: twenty instruments in seven
+families, written pitch for transposing players, up to four voices on a staff,
+ties, slurs, dynamics and articulations, repeat and ending marks, a pickup, real
+print pages and eight starter cards. The native file is still local-first and
+still yours. Where something is deliberately not built yet, it says so rather
 than describing a feature that is not there.
 
 ## Getting started
@@ -17,15 +19,22 @@ the instrument registry:
 
 - **Fretted** — Guitar, Bass Guitar, 5-String Bass or Ukulele, each with a staff
   and a tab stave.
-- **Keys** — Piano, on a grand staff: a treble staff for the right hand and a
-  bass staff for the left.
+- **Keys** — Piano and Organ on a grand staff (treble for the right hand, bass
+  for the left), plus Synth and Marimba on a treble staff.
 - **Percussion** — Drum Kit, a percussion staff with sixteen voices.
 - **Vocal** — Voice, a treble staff with a lyric line.
-- **Melodic** — Violin or Flute, both on a treble staff.
+- **Strings** — Violin and Double Bass on a treble or bass staff, Viola on the
+  alto clef, Cello on the bass clef.
+- **Winds** — Flute, Clarinet in B♭, Alto Sax in E♭ and Tenor Sax in B♭.
+- **Brass** — Horn in F and Trumpet in B♭.
 
-Click a card, then **Use this instrument**. The choice is remembered in this
-browser and is not asked again. **Skip for now**, the close button, `Esc`, or a
-click outside the dialog all skip it; the fallback is Guitar.
+The dialog also offers four quick starting points — piano grand staff, drum
+groove, lead sheet and string quartet — below the instrument cards. Choosing one
+loads that score; it does not change your default instrument.
+
+Click an instrument card, then **Use this instrument**. The choice is remembered
+in this browser and is not asked again. **Skip for now**, the close button,
+`Esc`, or a click outside the dialog all skip it; the fallback is Guitar.
 
 Choosing an instrument sets what a **new** score starts as. If the score on
 screen is still empty, it is rewritten for your answer; if it already has notes,
@@ -38,23 +47,31 @@ it is left alone. You can change the choice later in two places:
 
 Every instrument is also one click away in the rail. A new score begins with a
 single empty part; press `A`–`G`, or click a staff to place the cursor and
-then type. On a piano part, click the staff you mean to write on. On a voice
-part, write the notes first and add the syllables afterwards.
+then type. On a piano or organ part, click the staff you mean to write on. On a
+voice part, write the notes first and add the syllables afterwards. The full
+template shelf is under **File → Start from a template**, in the palette, or in
+the rail. It has eight cards: blank, piano grand staff, drum groove, lead sheet,
+band sketch, string quartet, B♭ clarinet wind etude, and march with first and
+second endings. Every template is an ordinary score, so undo brings the old one
+back.
 
 ## The screen
 
 - The **masthead** holds the score title and composer, the save status, the
   command palette, the keyboard map, settings, and — only when cloud is
   configured — a sign-in control.
-- The **side rail** holds the parts, the score settings, the next note's length,
-  and MIDI input. On a narrow screen it sits across the top.
+- The **side rail** holds the parts, the score settings, the **Form** controls
+  for the bar under the cursor, the **Page** setup for print, the next note's
+  length, **Expression** for the selected note, voices, and MIDI input. On a
+  narrow screen it sits across the top.
 - The **score** is the staves and, for fretted instruments, the linked tab
-  stave. A piano draws two staves joined by a brace. Lyrics, when a part has
-  them, sit under its staff. Clicking a note selects it; clicking a staff also
-  chooses that hand; clicking past the last note, or in an empty bar, puts the
-  cursor at the append position.
-- The **status bar** says which part and bar/beat you are on, what is selected,
-  and what length the next note will be.
+  stave. Piano and organ draw two staves joined by a brace. Lyrics, when a part
+  has them, sit under its staff, and dynamics below it. Clicking a note selects
+  it; clicking a staff also chooses that hand; clicking past the last note, or
+  in an empty bar, puts the cursor at the append position.
+- The **status bar** says which part, bar/beat and voice you are on, whether the
+  page is showing written or concert pitch, what is selected, and what length
+  the next note will be.
 - The **splitter** between rail and score can be dragged, or focused and moved
   with the arrow keys. `Home` and `End` go to the narrowest and widest, `Enter`
   or `Space` resets it, and double-clicking resets it too.
@@ -80,18 +97,23 @@ After a note is written the cursor advances, so you can keep typing.
 The first note uses the instrument's default register; each later letter is
 placed in the octave closest to the note before it. There is no separate
 sharp/flat key: use `↑` and `↓` for accidentals. The key signature decides how
-the staff spells the result.
+the staff spells the result; this is key-signature spelling, not a full
+enharmonic engine.
+
+The letter names the pitch on the page. On a transposing instrument the page is
+written pitch, so the stored sounding pitch is derived from it. MIDI input is
+different: a played note is already a sounding pitch and is stored as one.
 
 Changing the duration or dot while an existing note is selected also changes
-that note. Chords are simultaneous notes in one event — a staff still has one
-rhythmic line, not independent voices.
+that note. Chords are simultaneous notes in one event. Independent lines on the
+same staff are separate voices — see [Voices](#voices).
 
 ### Grand staff and hands
 
-Piano is written on two staves joined by a brace: treble above for the right
-hand, bass below for the left. Each staff has its own timeline, so a whole note
-in one hand can sit against four quarters in the other. Measures still line up
-across the system, and playback starts both hands together.
+Piano and Organ are written on two staves joined by a brace: treble above for
+the right hand, bass below for the left. Each staff has its own timeline, so a
+whole note in one hand can sit against four quarters in the other. Measures
+still line up across the system, and playback starts both hands together.
 
 Choose which hand you are writing:
 
@@ -103,6 +125,100 @@ The hand keys do nothing on a one-staff part, and the commands are disabled
 rather than switching to a hand that does not exist. Writing, deleting,
 transposing and moving all apply to the selected hand only; the other hand is
 untouched.
+
+### Voices
+
+A staff can carry up to four independent voices. Each voice has its own
+timeline, rests, stems, beams, tuplets, ties, slurs, dynamics and lyrics. Voice 1
+is the staff's own line; voices 2–4 are added on top of it.
+
+- In **Rail → Parts**, use the **Voice** buttons to select a voice, or press
+  `Alt+1` to `Alt+4`.
+- Press **Add a voice** (the plus button) or use the palette. A staff carries at
+  most four voices in total.
+- Press the minus button to remove the selected voice. Voice 1 cannot be
+  removed, and a voice with notes must be emptied first.
+- With more than one voice, voice 1 draws its stems up and later voices draw
+  down. A declared voice with nothing in a bar draws a whole-measure rest.
+- The tab stave shows voice 1 only. On playback and MIDI, a part's voices are
+  merged onto its one channel.
+
+Imported MusicXML can declare more voices than four; the four-voice ceiling
+applies to voices you add in the editor.
+
+### Transposing instruments
+
+The score stores sounding pitch. By default the page is drawn at **written
+pitch**, the way the player reads it:
+
+- Guitar, Bass Guitar, 5-String Bass, Ukulele and Double Bass are written an
+  octave above sounding. That is their written convention, not chromatic
+  transposition.
+- Clarinet in B♭ and Trumpet in B♭ are written a major second above sounding.
+- Alto Sax in E♭ is written a major sixth above; Tenor Sax in B♭ a major ninth;
+  Horn in F a perfect fifth.
+- Viola uses the alto clef; cello and double bass use the bass clef. The tenor
+  clef is understood and is exported and imported, even though no instrument in
+  the registry starts on it.
+
+On a part that transposes, the status bar shows **Written** or **Concert**.
+Click it, or use `Ctrl/Cmd+K → Show concert pitch`, to draw every part at
+sounding pitch. The key
+picker edits the concert key; the written key on a transposing staff is derived
+from it. Keyboard letter entry follows the written page, so pressing `C` on a
+clarinet writes a sounding B♭. MIDI input stays sounding. Range warnings compare
+the sounding note with the instrument's sounding range.
+
+MusicXML exports and imports written pitch, including `<transpose>` and the
+transposed key signature. Only the first `<transpose>` in a part is read, so a
+score that changes transposition mid-piece comes back with one reading.
+MusicXML `<double>` is not modelled either.
+
+### Expression
+
+Select a note and open **Rail → Expression**, or use the palette:
+
+- **Dynamic** — `ppp`, `pp`, `p`, `mp`, `mf`, `f`, `ff` or `fff`. The mark sets
+  the playback and MIDI velocity, from 24 to 127. It applies to that note only;
+  it does not carry forward to later notes.
+- **Tie** — holds the same pitch into the next note. A tie across a barline
+  plays and exports as one held sound. A tie to a different pitch keeps the
+  written mark but merges only the pitches that actually continue.
+- **Slur** — draws a curved phrase mark to the next note. Start and end are two
+  independent marks, so an edit can leave one dangling; the app pairs the
+  nearest end and draws that. Nested or overlapping slurs are not modelled.
+- **Articulations** — staccato, accent, tenuto and marcato. Accent and marcato
+  raise velocity; staccato halves the sounding length; tenuto holds the written
+  length.
+
+A tie or slur that crosses a system break is not drawn, but a tie still plays
+and exports correctly. The palette has the same commands, and MusicXML carries
+ties, slurs, dynamics and articulations both ways.
+
+### Bars and form
+
+Bars are implicit: the model fills measures from event lengths rather than
+storing barlines. The **Form** section edits the bar under the cursor:
+
+- **Insert before** / **Insert after** adds a full bar of rests to every part,
+  staff and voice.
+- **Delete** removes the bar from every part.
+- **Split** fills the space before the cursor with rests, so the selected event
+  starts a new bar. It adds silence; it does not rebar the notes that are
+  already there.
+- **Join next** removes the next bar only when it is empty. A bar with music is
+  refused rather than deleted.
+- **Pickup** sets an anacrusis in beats; 0 clears it. The pickup is bar 0 and the
+  first full bar is 1.
+
+The same section marks **Repeat start**, cycles **Repeat end** through 2, 3, 4
+passes and off, and adds first and second endings. It also toggles **Segno**,
+**Coda**, **To Coda**, **Fine**, **D.C. al Fine** and **D.S. al Coda**, and
+takes a rehearsal letter, section label, free text and bar tempo. Playback,
+MIDI export and the playhead follow repeats, endings and one D.C. or D.S. jump.
+Nested repeats are not modelled: repeats are read as sections, and endings as
+ranges. A bar tempo is drawn, exported and written into MIDI, but in-app
+playback uses the global tempo instead.
 
 ### Fretted instruments and tab
 
@@ -211,6 +327,7 @@ and cues.
 | `PageUp` / `PageDown` | Jump to the previous / next bar |
 | `[` / `]` | Select the part above / below (wraps around) |
 | `Alt+Shift+↑` / `Alt+Shift+↓` | Select the upper / lower staff on a two-staff part |
+| `Alt+1` – `Alt+4` | Select voice 1–4 on the current staff |
 | `Esc` | Close a dialog, leave a text field, or return focus to the score |
 
 Clicking a note or a bar also moves the cursor; clicking a staff chooses that
@@ -219,8 +336,9 @@ only clue.
 
 ## Parts
 
-Each part has one instrument, one or two staves (piano has two), plus a linked
-tab stave for fretted instruments, its own notes, and its own sound.
+Each part has one instrument, one or two staves (piano and organ have two),
+plus a linked tab stave for fretted instruments, its own notes, and its own
+sound.
 
 - **Add** — choose an instrument in the rail's Add picker and press **Add**, or
   use `Ctrl/Cmd+K → Add Guitar` (and so on). The new empty part goes at the
@@ -237,10 +355,10 @@ tab stave for fretted instruments, its own notes, and its own sound.
 - **Change instrument** — use **Rail → Parts → Instrument**. Before changing,
   the app says what will happen to the existing notes and staves: drum hits may
   be re-read as pitches or the reverse, notes outside the new instrument's range
-  are counted, tab positions may be re-fingered or cleared, a piano gains an
-  empty bass staff, and a lower staff with music in it is kept even when the new
-  instrument has only one. An empty extra staff is dropped. The notes are kept;
-  cancelling puts the control back.
+  are counted, tab positions may be re-fingered or cleared, a piano or organ
+  gains an empty bass staff, and a lower staff with music in it is kept even
+  when the new instrument has only one. An empty extra staff is dropped. The
+  notes are kept; cancelling puts the control back.
 - **Remove** — the row's close button (or the palette) asks first. A score must
   keep at least one part, so the last one cannot be removed.
 
@@ -273,6 +391,12 @@ The rail's **Score** section holds the settings that belong to the music:
 The title and composer live in the masthead. They commit on `Enter` or when the
 field loses focus, so typing a name is one undo step rather than one per letter.
 Tempo, time signature, key, title and composer are all undoable.
+
+The key picker edits the **concert key**, the key the music sounds in. A
+transposing staff derives its own written key from that. The **Written/Concert**
+button in the status bar switches the whole score between the player's page and
+sounding pitch; the palette has the same command. The pickup is set in the
+rail's **Form** section, not here, because it is a property of the first bar.
 
 ### Undo and redo
 
@@ -347,25 +471,27 @@ All file actions are in the command palette (`Ctrl/Cmd+K`).
 
 | Format | What it is for | What it preserves |
 | --- | --- | --- |
-| **`.webscore`** | Backup, moving a score, the exact project file | The whole model: title, composer, tempo, time, key, parts, staves, kits, notes, chords, rests, dots, triplets, grace notes, tremolo, alternate tunings, capo, lyrics and all sixteen drum voices, tab string/fret positions |
-| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar | Staff notation including grand-staff parts as two staff lanes, parts, chords, rests, dots, triplets, tab string/fret, tuning and capo, lyrics, drums as unpitched notes with their exact voice, tempo/time/key; grace notes and tremolo on export only |
-| **MIDI** | A DAW, sequencer, sampler or hardware module | Pitches and exact tick timing at 480 PPQ, one track per part with its staves merged, GM programs from the kit, drums on channel 10 with their exact GM voice |
+| **`.webscore`** | Backup, moving a score, the exact project file | The whole model: title, composer, tempo, time, key, parts, staves, voices, kits, notes, chords, rests, dots, triplets, grace notes, tremolo, alternate tunings, capo, lyrics and all sixteen drum voices, tab string/fret positions, ties, slurs, dynamics, articulations, pickup, form marks and page layout |
+| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar | Staff notation including grand-staff parts as two staff lanes, independent voices as `<voice>` lanes, written pitch and `<transpose>`, parts, chords, rests, dots, triplets, tab string/fret, tuning and capo, lyrics, drums as unpitched notes with their exact voice, tempo/time/key, ties, slurs, dynamics, articulations, pickup, repeats/endings/jumps and bar text; grace notes and tremolo on export only |
+| **MIDI** | A DAW, sequencer, sampler or hardware module | Pitches and exact tick timing at 480 PPQ, repeats expanded into performance order, one track per part with its staves and voices merged, written velocities, GM programs from the kit, drums on channel 10 with their exact GM voice, bar tempi |
 | **SVG** | A scalable picture for a page, slide or another app | The drawn staves, notes, tab, lyrics and part names; white paper background; selection colour turned back to ink |
 | **PNG** | A high-resolution picture | The same drawing at 2× the on-screen size, with the notation fonts embedded when they can be fetched |
-| **Print / Save as PDF** | Paper or a PDF to send | The score plus the title/composer block, with the editor hidden |
+| **Print / Save as PDF** | Paper or a PDF to send | Real pages with page size, margins, systems per page, the title/composer block and page numbers |
 
 ### `.webscore`
 
-**Export .webscore file** writes JSON with a `schemaVersion` (currently 2), the
+**Export .webscore file** writes JSON with a `schemaVersion` (currently 3), the
 app name, a timestamp and the score. It is the only lossless format.
 **Import .webscore file** accepts the wrapped file or a bare score, validates
 it, and refuses a file from a newer schema with a readable message. A malformed
 field is named in the error rather than opening a half-drawn score.
 
-Version-1 files still open. Their flat event list becomes the part's first
-staff, and a piano part gains an empty bass staff. The current format
-round-trips staves, per-part tuning and capo, lyrics on every event, and all
-sixteen drum voices.
+Version-1 and version-2 files still open. A version-1 flat event list becomes
+the part's first staff, and a multi-staff instrument gains a staff the older file
+did not name. The current format round-trips staves and their voices, per-part
+tuning and capo, lyrics on every event, all sixteen drum voices, the written
+transposition override an import may set, ties, slurs, dynamics and
+articulations, the pickup, the form marks and the page layout.
 
 The crash screen's **Export draft** downloads the same kind of JSON as
 `webscore-draft-YYYY-MM-DD.json`; the `.webscore` import picker accepts
@@ -376,53 +502,89 @@ The crash screen's **Export draft** downloads the same kind of JSON as
 Export is a full `score-partwise` document. A multi-staff part exports as one
 `<part>` with numbered staves: `<staves>`, a `<staff>` on each note, and a
 `<backup>` of one bar between staff lanes, so a piano grand staff stays two
-staves. Lyrics export as `<lyric>` with verse numbers and an `<extend/>` for a
-melisma; fretted parts write `<staff-details>` with `<staff-tuning>` and
+staves. Independent voices export as their own `<voice>` lanes with a `<backup>`
+between them. Lyrics export as `<lyric>` with verse numbers and an `<extend/>`
+for a melisma; fretted parts write `<staff-details>` with `<staff-tuning>` and
 `<capo>`; drums name each used voice in the part list with its
 `<midi-unpitched>` number, and each hit carries `<instrument>` and a cross
-notehead where the voice has one. Pitched notes are written at staff pitch:
-guitar and bass export an octave above sounding, and import subtracts that
-displacement again.
+notehead where the voice has one.
+
+Pitched notes are written at staff pitch. Guitar, bass and double bass export an
+octave above sounding; the transposing winds and brass export their written
+pitch with `<transpose><chromatic>`/`<octave-change>` and a transposed key
+signature, and import turns that back into sounding pitch. Ties write both
+`<tie>` and `<tied>`, slurs write `<slur>`, dynamics write a `<direction>`, and
+articulations write their MusicXML elements. A pickup is measure 0 with
+`implicit="yes"`; repeats, endings, segno/coda, fine, D.C./D.S., rehearsal marks,
+text and bar tempos write their barline and direction elements.
 
 Import is best effort and supports `score-partwise` only; it guesses each
 part's instrument from its name, reads notes, chords, rests, durations, key,
-time, tempo and tab positions, routes notes to the staff named in `<staff>`,
-and reads lyrics, tuning, capo and each drum's MIDI voice. It skips grace notes
-and cues. Tremolo is written on export but not read on import. Ties, multiple
-voices and dynamics do not exist in the model, so they cannot round-trip. Use
-`.webscore` for a backup and MusicXML to move the music into another notation
-program.
+time, tempo and tab positions, routes notes to the staff and voice named in
+`<staff>`/`<voice>`, and reads lyrics, tuning, capo and each drum's MIDI voice.
+It reads ties, slurs, dynamics and articulations, the pickup, and the form marks
+above. Only the first `<transpose>` in a part is read; a mid-piece transposition
+change and `<double>` are not modelled. It skips grace notes and cues. Tremolo
+is written on export but not read on import. Use `.webscore` for a backup and
+MusicXML to move the music into another notation program.
 
 ### MIDI
 
 Writing is exact: the model already counts at 480 PPQ, a legal MIDI division.
-Format 1 keeps one track per part, and a part's staves are merged by absolute
-tick rather than played one staff after another. Program changes come from the
-chosen kit, and percussion is pinned to channel 10 with its exact GM voice.
-Velocity is fixed because the score has no dynamics.
+Format 1 keeps one track per part, and a part's staves and voices are merged by
+absolute tick rather than played one lane after another. Repeats, endings and
+jumps are expanded first, so the file follows the performance order. Ties are
+merged and written dynamics become velocities; a bar tempo is written at every
+occurrence. Program changes come from the chosen kit, and percussion is pinned
+to channel 10 with its exact GM voice.
 
 Reading is quantized through the same path as a played-in take. A format 0 file
 is split by track and channel; leading rests are trimmed by whole bars; SMPTE-
 timed files and files with no header, timebase or notes are refused with a
 message. A humanised performance is straightened to the nearest grid, and a
-detached note becomes a note plus a rest.
+detached note becomes a note plus a rest. An imported note held across a barline
+comes back as separate events, not a tie, and an imported file lands in a
+single voice lane on each staff.
 
-### Images and paper
+### Print and PDF
 
-SVG and PNG capture the drawn score, not the masthead. The title/composer block
-is added only for printing. There are no page size, margin, systems-per-page,
-page number or “fit to page” controls: print output is whatever the browser
-makes of the on-screen score. Choose **Save as PDF** in the browser's print
-dialog to make a PDF.
+The rail's **Page** section controls paper output:
+
+| Setting | Range |
+| --- | --- |
+| Size | A4 or Letter |
+| Orientation | Portrait or landscape |
+| Margin | 0–200 px |
+| Systems / page | 1–12 |
+| Title block | On or off; page 1 only |
+| Page numbers | On or off |
+
+**Print / Save as PDF** (or `Ctrl/Cmd+P`) builds real pages from the score
+already drawn on screen: each page is a crop of the drawing on a system
+boundary, not a re-engraving or a reflow. The title and composer sit on page 1,
+and the page number sits at the foot. A very wide system is scaled down to fit
+the page. When the title block is on, the first page carries one fewer system.
+Choose **Save as PDF** in the browser's print dialog to make the file.
+
+The browser's print dialog still controls paper handling beyond these settings,
+and pagination varies between browsers. Firefox and Safari print pagination has
+not been validated. This is bandmate-ready output, not publication engraving.
+
+SVG and PNG still capture the drawn score, not the masthead; the title block is
+added only for print.
 
 ## Playback
 
 Press `Space` or the status bar's **Play**. Playback starts from the top, draws
 a playhead down the whole system, and stops at the end. A grand staff's two
-hands play together rather than one after the other. There is no loop,
-play-from-cursor, count-in for normal playback, metronome during playback,
-speed control or mixer.
+hands play together rather than one after the other. Repeats, endings and one
+D.C. or D.S. jump are followed, and the playhead moves with them. Ties are held
+as one sound, written dynamics set the level, and staccato shortens the note.
+There is no loop, play-from-cursor, count-in for normal playback, metronome
+during playback, speed control or mixer.
 
+- Playback uses the score's global tempo. A bar tempo mark is drawn and exported
+  but does not change local playback.
 - If the score is empty, the app says there is nothing to play.
 - If the browser blocks audio, click anywhere on the page and press Play again.
   Browsers require a gesture before sound.
@@ -431,7 +593,8 @@ speed control or mixer.
   built-in synth while the download continues for next time.
 - After transcribing audio, **Play the recording under the score** toggles the
   original recording underneath the notation. It is session-only and is not
-  written into the score file.
+  written into the score file. The recording plays straight through; it does not
+  follow repeats or jumps.
 
 ## MIDI in and out
 
@@ -442,6 +605,8 @@ no Web MIDI, and the app says so instead of failing silently.
   listed and can be muted individually; the refresh button re-reads the port
   list for a keyboard that is plugged in but never announced itself.
 - **Monitor** makes notes sound as you press them, using the part's kit.
+  Velocity sets how loud monitoring is, but a take does not write a dynamic from
+  it; add dynamics on the rail.
 - The **octave** control shifts written notes for a controller that cannot
   reach the register; it applies to pitched parts only, since a drum pad's note
   number names a voice rather than a pitch.
@@ -490,7 +655,9 @@ fetched on first use. A drums-only score skips the pitch model.
 
 Detection is a starting point. Dense mixes, quiet hi-hats under a snare, and
 pitched instruments bleeding into drum detection can all produce hits to
-correct with `↑`/`↓` and the drum letters.
+correct with `↑`/`↓` and the drum letters. The drum detector still classifies
+the original nine voices; the staff has sixteen, and the extra voices come from
+the drum keys, the rail and imported files.
 
 ## AI, with your own key
 
@@ -576,6 +743,7 @@ selected part.
 | `PageUp` / `PageDown` | Previous / next bar |
 | `[` / `]` | Previous / next part |
 | `Alt+Shift+↑` / `Alt+Shift+↓` | Upper / lower staff on a two-staff part |
+| `Alt+1` – `Alt+4` | Select voice 1–4 on the current staff |
 | `R` | Write a rest |
 | `Delete` / `Backspace` | Delete the selected event |
 | `.` | Toggle the dot |
@@ -606,36 +774,46 @@ nothing on a one-staff part.
 | MIDI is not offered | Use Chrome or Edge over `https://` (or localhost). Safari and Firefox have no Web MIDI. If permission was refused, allow MIDI for the site and reconnect. Plugged in but missing? Press the refresh button beside **MIDI in**. |
 | AI does nothing or says a key is needed | Add a key in the AI dialog or **Settings → AI**. If the key was session-only, it is gone after closing the tab. Check the base URL if you entered one, and that the key is valid and not out of credit. |
 | A recovery banner appeared | The previous session closed without a clean save. **Restore** brings the draft back; **Discard** starts blank and leaves the record in the library. The record is not changed until you answer. |
-| An import fails | Read the toast. `.webscore` rejects a newer schema and names an invalid field. MusicXML must be `score-partwise`. MIDI refuses SMPTE timing, a missing header/timebase, and files with no notes. The current score is left alone when parsing fails. |
+| An import fails | Read the toast. `.webscore` rejects a newer schema and names an invalid field. MusicXML must be `score-partwise`. MIDI refuses SMPTE timing, a missing header/timebase, and files with no notes. The current score is left alone when parsing fails. A MusicXML part with more than one `<transpose>` keeps only the first. |
 | It will not autosave | Private/restricted browsing or a full storage quota can block IndexedDB. Export a `.webscore` file; the app warns when a write fails. |
 | The app will not load offline | There is no service worker or PWA install yet, so a reload with no network cannot fetch the app. A tab that is already open keeps working. Samples, fonts, AI and cloud need the network. |
-| Print looks wrong | There are no page-layout controls yet. Use the browser's print preview, choose **Save as PDF**, and adjust paper size/margins in the dialog. Long scores may paginate awkwardly. |
+| Print looks wrong | Set the page size, orientation, margin and systems per page in the rail's **Page** section first. Then use the browser's print preview and choose **Save as PDF**. Pagination can vary between browsers; Firefox and Safari have not been validated. |
 | Something crashes | The recovery screen offers **Export draft** (a JSON you can import back), **Reload**, and **Copy error details**. Nothing is sent anywhere automatically. |
 
 ## What is not here yet
 
 These are real gaps, not bugs in the guide:
 
-- No transposing instruments. Every part is stored and sounds at concert pitch;
-  the fretted instruments are displayed and exported an octave above sounding,
-  which is not instrument transposition.
-- One voice per staff. A chord is still one rhythmic line, and a piano's hands
-  are separate staves; there are no two independent voices on the same staff.
-- No ties, slurs, dynamics or articulations.
-- No repeats, endings, segno/coda, pickup bars, or bar insert/delete.
+- No transposition change mid-piece. MusicXML import reads only the first
+  `<transpose>` in a part, and `<double>` is not modelled.
+- Ties merge only the pitches that continue. A tie to a different pitch keeps
+  the mark but does not hold that new pitch. A tie or slur that crosses a
+  system break is not drawn, though a tie still plays and exports.
+- Dynamics apply to the note that carries them and do not carry forward.
+  Slurs are two flags paired to the nearest end; nested or overlapping slurs
+  are not modelled.
+- Four voices is the editor's ceiling per staff. Imported files can declare
+  more, and the tab stave shows voice 1 only.
+- Split adds rests rather than rebarring the notes already there. Join only
+  removes an empty next bar. Nested repeats are not modelled, only one D.C. or
+  D.S. jump is applied, in-app playback ignores bar tempo, and play-along audio
+  ignores repeats and jumps.
+- No chord symbols or a chord-chart view, so the lead-sheet template is melody
+  and lyrics rather than a chord chart.
+- No practice loop, slow-down or metronome during ordinary playback, and no
+  mixer. The click and count-in belong to MIDI recording.
+- No audio export (WAV/MP3), PWA/offline install or offline reload, and the
+  local library has no folders, tags or second version.
 - No automatic piano hand splitting: you choose the hand and write it.
-- No written chord symbols or chord diagrams.
 - No lyric hyphenation, word grouping or automatic syllable splitting; one
   syllable per event per verse.
 - No range selection, copy/cut/paste, or clipboard between parts.
-- No loop, slow-down, count-in for ordinary playback, metronome during playback
-  or mixer. (A click and count-in exist for MIDI recording.)
-- No audio export (WAV/MP3), share links, collaboration, PWA/offline install
-  or offline reload, dark mode, or in-app help beyond the command palette and
-  keyboard map.
-- No PDF layout engine: print output is the browser's pagination of the
-  on-screen score, with no page size, margins or systems-per-page controls.
+- Print crops the screen engraving; it does not re-engrave or reflow measures.
+  Browser print dialogs vary, and Firefox and Safari pagination is unvalidated.
+- The audio drum detector still classifies the original nine voices; the staff
+  has sixteen.
 - MIDI has only been exercised through simulated ports and is not verified
   against a range of real keyboards, kits or modules.
-- No automatic cloud sync. **Save to your account** is an explicit, optional
-  command; the local copy is independent and needs no account.
+- No share links, collaboration or automatic cloud sync. **Save to your
+  account** is an explicit, optional command; the local copy is independent and
+  needs no account.

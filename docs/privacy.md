@@ -7,11 +7,12 @@ there is no analytics or telemetry. This page lists the exceptions plainly.
 ## Stored in your browser
 
 - **Scores** — IndexedDB database `webscore`, object store `scores`. A record
-  holds the score, its title and creation/update timestamps. Lyrics, alternate
-  tunings, capo and the drum voices are fields of that score, so they stay on
-  this device exactly like pitches and rhythms, travel in a `.webscore` file,
-  and are uploaded only if you explicitly save the score to an optional cloud
-  account. They add no network path of their own.
+  holds the score, its title and creation/update timestamps. Voices, ties,
+  slurs, dynamics, articulations, lyrics, alternate tunings, capo, drum voices,
+  the pickup, form marks and print/page layout are fields of that score, so
+  they stay on this device exactly like pitches and rhythms, travel in a
+  `.webscore` file, and are uploaded only if you explicitly save the score to
+  an optional cloud account. They add no network path of their own.
 - **Preferences** — `localStorage`: default instrument, first-run answered
   flag, rail width, last kit per instrument, the last-score pointer, the
   clean-close flag, and your AI key/base URL (unless you choose session-only).
@@ -48,9 +49,11 @@ do:
   (from the soundfont/drum-machine hosts named in `README.md`), and the Bravura
   fonts used when making a PNG. Those hosts see a normal asset request. The
   Basic Pitch model is served with the app, not fetched from a third party.
-- **Your own file downloads** are created in the browser; they are not
-  uploaded. That includes `.webscore`, MusicXML (with its lyrics, tunings and
-  drum voices), MIDI, SVG, PNG and print/PDF output.
+- **Your own file downloads and print** are created in the browser; they are
+  not uploaded. That includes `.webscore`, MusicXML (with its lyrics, tunings,
+  voices, transposition, expression and form), MIDI, SVG, PNG and the print
+  sheet the browser turns into a PDF. A starter template is built locally too;
+  it is not fetched from a server.
 
 There are no analytics, advertising pixels, crash-reporting services or
 telemetry. The crash screen says “Nothing has been sent anywhere” because it is
@@ -79,6 +82,8 @@ true: **Export draft** and **Copy error details** are local actions you choose.
   therefore not supported yet; a tab that is already open keeps working.
 - Local data lives in one browser profile on one device. It does not sync
   unless you explicitly use the optional cloud path or move a `.webscore` file.
+  There are no share links, embeds or collaboration, so a score reaches another
+  person only as a file you export yourself.
 
 Questions about this page should be answered by the code it describes:
 `src/lib/local-store.ts`, `src/stores/ai-key.ts`, `src/lib/supabase.ts`,

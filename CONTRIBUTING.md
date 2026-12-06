@@ -38,7 +38,7 @@ Run these before opening a pull request:
 | `vp check --fix` | Apply formatting and safe lint fixes |
 | `vp test run` | Unit tests (the `test` script runs exactly this) |
 | `vp run build` | TypeScript project build plus production build |
-| `vp run test:e2e` | Playwright smoke test |
+| `vp run test:e2e` | Playwright paths through the real app |
 
 `vp build` alone is Vite+'s built-in production build and skips the
 `vue-tsc -b` step. Use `vp run build` for the gated build, which is what CI and
@@ -46,8 +46,8 @@ deploy use. `vp test` without `run` is the interactive/watch form; CI uses the
 one-shot form.
 
 The Playwright config starts its own dev server on `127.0.0.1:4173`, with
-`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` forced empty. The smoke test is
-local-first by design and must not require an account, backend or network.
+`VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` forced empty. The browser tests
+are local-first by design and must not require an account, backend or network.
 
 Artifacts:
 
@@ -95,22 +95,28 @@ Keep that behaviour explicit if you touch either side.
 
 ## Testing expectations
 
-- Add unit tests next to the module (`src/**/*.test.ts`). The current suite
-  covers arrangement/quantization, `.webscore` round-trip (including a
-  version-1 file migrated to staves with a piano bass staff), MusicXML export
-  with staff lanes, lyrics, tuning/capo and drum voices, fatal-error behaviour,
-  and undo/storage identity. Extend the nearest suite rather than building a
-  parallel one.
+- Add unit tests next to the module (`src/**/*.test.ts`). There are 142 tests
+  across 14 files. They cover arrangement/quantization, bars and rests, form
+  order, page planning, `.webscore` round-trip (including v1 fallback),
+  MusicXML staves, voices, transposition, lyrics, tuning/capo, drums,
+  expression, pickup and form, performance padding, ties/velocities,
+  articulation, SMF tempo, the template shelf, transposition, the voice cursor,
+  fatal-error behaviour, and undo/storage identity. Extend the nearest suite
+  rather than building a parallel one.
 - Test model, format and store changes at the unit level. `.webscore` changes
   should include a round-trip with every optional field they touch and, where
-  the shape changed, a version-1 fixture that still opens. MusicXML and SMF
+  the shape changed, a v1 and v2 fixture that still opens. MusicXML and SMF
   changes should include a fixture or a representative in-memory case; a
-  two-staff part must keep both staff lanes and merge them for playback/MIDI.
-- The Playwright smoke paths are deliberately a short list, not a second
-  pyramid: type notes → undo → redo → export MusicXML → import MusicXML, and
-  import a two-staff piano score → select the bass staff → write on the lower
-  hand. If you change the shell, focus handling, first-run gate, staves or file
-  flow, keep those working. Do not add live AI, network or credentials to them.
+  two-staff part must keep both staff lanes, and voices must stay in their own
+  `<voice>` lanes, then merge for playback/MIDI.
+- The Playwright paths are deliberately a short list, not a second pyramid:
+  type notes → undo → redo → export/import MusicXML; import a two-staff piano
+  score and write on either hand; write voice 2 without disturbing voice 1;
+  mark a repeat and ending, set a pickup, then export and re-import; print a
+  score onto real pages; start from a first-run template; open the full
+  template shelf. If you change the shell, focus handling, first-run gate,
+  staves, voices, form or file flow, keep those working. Do not add live AI,
+  network or credentials to them.
 - For UI changes, include a screenshot or a short description of what you
   checked in the pull request. Test keyboard-only paths, since the editor is
   keyboard-first.
@@ -137,13 +143,21 @@ Keep that behaviour explicit if you touch either side.
 - **Clean close and crash are different.** The clean-close flag is set only on
   an unload with no unsaved work and no pending recovery. Do not clear a
   recovery record just because the banner was shown.
-- **Schema discipline.** `.webscore` is at `schemaVersion` 2 and has a strict
+- **Schema discipline.** `.webscore` is at `schemaVersion` 3 and has a strict
   validator. A model change that alters meaning needs a version bump, a
-  migration and round-trip tests. Legacy local and cloud records go through
-  `normalizeScore()` in `core/migrate.ts`; that reader is total, and a v1
-  `part.events` becomes staff 0. Never reintroduce `part.events` or any second
-  flat event path: a part's events live on `Part.staves[n].events`. A malformed
-  file must produce a readable error, not a half-loaded score.
+  migration and round-trip tests. The reader must keep opening v1 and v2
+  files: a v1 `part.events` becomes staff 0, a v2 staff keeps its voices, and
+  the current fields default cleanly. Legacy local and cloud records go through
+  `normalizeScore()` in `core/migrate.ts`; that reader is total. Never
+  reintroduce `part.events` or any second flat event path: a part's events live
+  on `Part.staves[n].events` (voice 1) and `Part.staves[n].voices` (voices 2+).
+  A malformed file must produce a readable error, not a half-loaded score.
+- **Playback and MIDI share one performance path.** Both consume
+  `performanceNotesForPart()` from `core/performance.ts`, which reads
+  `core/form.ts` for order and `core/sequence.ts` for timed notes. Do not merge
+  ties, apply dynamics or expand repeats separately in `playback.ts` or
+  `smf.ts`; a difference between what is heard and what is exported is a bug in
+  the shared reading, not a place to patch one destination.
 - **Nothing is lost on a crash.** If you add state that belongs to the piece,
   it must be in the score and therefore autosaved and exported. If it is a
   preference, it belongs in `settings.ts` and `localStorage`.
@@ -217,10 +231,18 @@ than failing to boot.
 - The score store and history: `src/stores/score.ts`.
 - Autosave and recovery: `src/composables/useAutosave.ts` and
   `src/lib/local-store.ts`.
-- The model and tick helpers: `src/core/model.ts`.
+- The model, tick helpers and voices: `src/core/model.ts`.
 - Legacy-score normalization and staff creation: `src/core/migrate.ts`.
+- Bars, rests and mark shifting: `src/core/bars.ts`.
+- Ties, dynamics and articulations to timed notes: `src/core/sequence.ts`.
+- Repeats, endings and jumps: `src/core/form.ts`.
+- Performance-order notes: `src/core/performance.ts`.
+- Page geometry and the print sheet: `src/core/layout.ts`,
+  `src/lib/print-sheet.ts`.
+- Starter scores: `src/core/templates.ts`.
 - The native file: `src/core/webscore.ts`.
-- MusicXML staff lanes, lyrics, tuning and drums: `src/core/musicxml.ts`.
+- MusicXML staves, voices, transposition, lyrics, tuning and drums:
+  `src/core/musicxml.ts`.
 - The AI boundary: `src/lib/ai-score.ts` and `src/core/ai-notation.ts`.
 - The renderer: `src/components/editor/ScoreCanvas.vue`.
 - The shell and error handling: `src/App.vue`, `src/main.ts`, `src/lib/fatal.ts`.
