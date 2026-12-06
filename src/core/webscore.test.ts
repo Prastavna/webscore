@@ -242,6 +242,64 @@ describe("webscore round trip", () => {
 		};
 		expect(importWebscore(exportWebscore(score))).toEqual(score);
 	});
+
+	it("keeps every schema-v4 field", () => {
+		const score: Score = {
+			title: "M4 Round Trip",
+			composer: "",
+			tempo: 108,
+			timeSig: { beats: 4, beatValue: 4 },
+			keyFifths: -1,
+			masterVolume: 0.72,
+			parts: [
+				{
+					id: "part-keys",
+					instrumentId: "clarinet",
+					name: "Clarinet",
+					volume: 0.55,
+					solo: true,
+					staves: [
+						{
+							id: "staff-keys",
+							clef: "treble",
+							events: [
+								{
+									id: "ev-chord-symbol",
+									duration: "h",
+									dotted: false,
+									rest: false,
+									notes: [{ midi: 60 }, { midi: 64 }, { midi: 67 }],
+									chord: "Cmaj7",
+								},
+							],
+						},
+					],
+				},
+				{
+					id: "part-bass",
+					instrumentId: "bass",
+					name: "Bass",
+					mute: true,
+					staves: [
+						{
+							id: "staff-bass",
+							clef: "bass",
+							events: [
+								{
+									id: "ev-bass",
+									duration: "q",
+									dotted: false,
+									rest: false,
+									notes: [{ midi: 36 }],
+								},
+							],
+						},
+					],
+				},
+			],
+		};
+		expect(importWebscore(exportWebscore(score))).toEqual(score);
+	});
 });
 
 describe("webscore import of a version 1 score", () => {

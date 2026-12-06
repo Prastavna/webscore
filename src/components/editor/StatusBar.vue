@@ -13,12 +13,15 @@ import { measureStartIndices } from "@/core/bars";
 import { getDrum, getInstrument } from "@/core/instruments";
 import { PPQ, eventStartTicks } from "@/core/model";
 import { midiToName, toWrittenMidi } from "@/core/pitch";
+import { formatSpeed, loopLabel } from "@/core/practice";
+import { usePracticeStore } from "@/stores/practice";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 const store = useScoreStore();
 const settings = useSettingsStore();
+const practice = usePracticeStore();
 const ui = useUiStore();
 
 const instrument = computed(() =>
@@ -134,6 +137,27 @@ watch(readout, (value) => ui.announce(value));
 			</span>
 			<span v-if="voiceLabel" class="numeral shrink-0 text-shell-ink/80">
 				{{ voiceLabel }}
+			</span>
+			<span
+				v-if="practice.loop"
+				class="numeral shrink-0 rounded-[2px] border border-shell-3 px-1 text-[10px]"
+				:title="`Looping ${loopLabel(practice.loop)}`"
+			>
+				{{ loopLabel(practice.loop) }}
+			</span>
+			<span
+				v-if="practice.speed !== 1"
+				class="numeral shrink-0 text-shell-ink/80"
+				title="Practice speed"
+			>
+				{{ formatSpeed(practice.speed) }}
+			</span>
+			<span
+				v-if="practice.metronome"
+				class="numeral shrink-0 text-shell-ink/80"
+				title="Metronome on"
+			>
+				click
 			</span>
 			<button
 				v-if="transposes"

@@ -31,6 +31,7 @@ import {
 } from "./instruments";
 import { programFor } from "./kits";
 import { stavesForInstrument } from "./migrate";
+import { mixVelocity, partGain } from "./mix";
 import {
 	DURATION_TICKS,
 	PPQ,
@@ -160,7 +161,12 @@ interface RawEvent {
 	bytes: number[];
 }
 
-function partTrack(part: Part, channel: number, score: Score): number[] {
+function partTrack(
+	part: Part,
+	channel: number,
+	score: Score,
+	gain: number,
+): number[] {
 	const events: RawEvent[] = [];
 	// Staves are simultaneous, so the performance reading already merges them
 	// by absolute tick. It also carries repeats, ties, dynamics and voices, so
@@ -169,7 +175,7 @@ function partTrack(part: Part, channel: number, score: Score): number[] {
 		tick: note.startTick,
 		midi: note.midi,
 		durTicks: note.durTicks,
-		velocity: note.velocity,
+		velocity: mixVelocity(note.velocity, gain),
 	}));
 	const endTick = performanceTotalTicks(score);
 	timed.sort((a, b) => a.tick - b.tick);
@@ -220,15 +226,18 @@ function partTrack(part: Part, channel: number, score: Score): number[] {
  * single lump to be split by hand.
  */
 export function exportMidi(score: Score): Uint8Array<ArrayBuffer> {
+	const audible = score.parts
+		.map((part, index) => ({ part, index, gain: partGain(part, score) }))
+		.filter((entry) => entry.gain > 0);
 	const bytes: number[] = [
-		...chunk("MThd", [...u16(1), ...u16(score.parts.length + 1), ...u16(PPQ)]),
+		...chunk("MThd", [...u16(1), ...u16(audible.length + 1), ...u16(PPQ)]),
 		...conductorTrack(score),
 	];
 
 	const channels = gmChannels(score.parts.map((p) => p.instrumentId));
-	score.parts.forEach((part, index) => {
-		bytes.push(...partTrack(part, channels[index], score));
-	});
+	for (const { part, index, gain } of audible) {
+		bytes.push(...partTrack(part, channels[index], score, gain));
+	}
 	return new Uint8Array(bytes);
 }
 

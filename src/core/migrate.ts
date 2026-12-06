@@ -216,6 +216,9 @@ function readEvent(value: unknown): ScoreEvent {
 		);
 		if (articulations.length > 0) event.articulations = articulations;
 	}
+	if (typeof value.chord === "string" && value.chord.trim()) {
+		event.chord = value.chord.trim().slice(0, 32);
+	}
 	return event;
 }
 
@@ -301,6 +304,16 @@ function readPart(value: unknown): Part | null {
 			part.capo = value.capo;
 		}
 	}
+	if (
+		typeof value.volume === "number" &&
+		Number.isFinite(value.volume) &&
+		value.volume >= 0 &&
+		value.volume <= 1
+	) {
+		part.volume = value.volume;
+	}
+	if (value.mute === true) part.mute = true;
+	if (value.solo === true) part.solo = true;
 	return part;
 }
 
@@ -452,5 +465,13 @@ export function normalizeScore(value: unknown): Score {
 	if (marks) score.marks = marks;
 	const layout = readLayout(raw.layout);
 	if (layout) score.layout = layout;
+	if (
+		typeof raw.masterVolume === "number" &&
+		Number.isFinite(raw.masterVolume) &&
+		raw.masterVolume >= 0 &&
+		raw.masterVolume <= 1
+	) {
+		score.masterVolume = raw.masterVolume;
+	}
 	return score;
 }

@@ -8,10 +8,13 @@ import {
 	ChevronUp,
 	Circle,
 	Copy,
+	Gauge,
 	Minus,
 	Piano,
+	Play,
 	Plus,
 	RefreshCw,
+	Repeat2,
 	Timer,
 	Trash2,
 	Volume2,
@@ -53,6 +56,7 @@ import {
 	midiFromName,
 	midiToName,
 } from "@/core/pitch";
+import { formatSpeed, loopLabel } from "@/core/practice";
 import { DYNAMICS } from "@/core/sequence";
 import { type KitStatus, soundbank } from "@/core/soundbank";
 import {
@@ -61,6 +65,7 @@ import {
 	type GridSetting,
 	useMidiStore,
 } from "@/stores/midi";
+import { usePracticeStore } from "@/stores/practice";
 import { useScoreStore, type MeasureFlag } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -69,6 +74,7 @@ const store = useScoreStore();
 const ui = useUiStore();
 const midi = useMidiStore();
 const settings = useSettingsStore();
+const practice = usePracticeStore();
 const actions = useScoreActions();
 
 /** Notes under the fingers right now, named the way the status bar names them. */
@@ -751,6 +757,59 @@ function setTitleBlock(e: Event) {
 function setPageNumbers(e: Event) {
 	store.setLayout({ pageNumbers: (e.target as HTMLInputElement).checked });
 }
+
+// ----- practice -----
+// A loop is a written-bar range because range selection is not here yet. The
+// same bar numbers are what a player counts, so the rail asks for bars rather
+// than ticks.
+
+function setSpeed(e: Event) {
+	const input = e.target as HTMLInputElement;
+	practice.setSpeed(Number(input.value) / 100);
+}
+
+function setLoopStart(e: Event) {
+	const input = e.target as HTMLInputElement;
+	const value = clampNumber(input, 1, 999);
+	if (value !== null) practice.setLoopStart(value - 1);
+}
+
+function setLoopEnd(e: Event) {
+	const input = e.target as HTMLInputElement;
+	const value = clampNumber(input, 1, 999);
+	if (value !== null) practice.setLoopEnd(value - 1);
+}
+
+/** Put both ends of the loop on the bar under the cursor. */
+function loopCurrentBar() {
+	practice.toggleLoopAtMeasure(store.currentMeasure);
+}
+
+function loopStartHere() {
+	practice.setLoopStart(store.currentMeasure);
+}
+
+function loopEndHere() {
+	practice.setLoopEnd(store.currentMeasure);
+}
+
+// ----- mixer -----
+// One slider change is one undo step: `change` fires when the pointer lets go,
+// which is the gesture a person means, rather than once per pixel.
+
+function setPartVolume(index: number, e: Event) {
+	const input = e.target as HTMLInputElement;
+	store.setPartVolume(index, Number(input.value) / 100);
+}
+
+function setMasterVolume(e: Event) {
+	const input = e.target as HTMLInputElement;
+	store.setMasterVolume(Number(input.value) / 100);
+}
+
+function partVolumePercent(part: Part): number {
+	return Math.round((part.volume ?? 1) * 100);
+}
 </script>
 
 <template>
@@ -1147,6 +1206,203 @@ function setPageNumbers(e: Event) {
 			>
 				Start from a template
 			</button>
+		</section>
+
+		<!-- Practice: speed, click, count-in and the bar loop. -->
+		<section class="min-w-[15rem] lg:min-w-0">
+			<div class="mb-1.5 flex items-baseline justify-between gap-2">
+				<h2 class="stamp">Practice</h2>
+				<span class="numeral text-[10px] text-ink-3">
+					{{ formatSpeed(practice.speed) }}
+				</span>
+			</div>
+
+			<label class="flex items-center gap-2">
+				<Gauge class="h-3.5 w-3.5 shrink-0 text-ink-3" />
+				<input
+					type="range"
+					min="50"
+					max="120"
+					step="5"
+					:value="Math.round(practice.speed * 100)"
+					class="min-w-0 flex-1 accent-ink"
+					aria-label="Practice speed"
+					@change="setSpeed"
+				/>
+				<button
+					class="btn btn-quiet h-6 shrink-0 px-1.5 text-[10.5px]"
+					title="Back to full speed"
+					@click="practice.resetSpeed()"
+				>
+					100%
+				</button>
+			</label>
+
+			<div class="mt-1.5 flex flex-wrap gap-1">
+				<button
+					class="chip"
+					:class="{ 'chip-on': practice.countIn }"
+					:aria-pressed="practice.countIn"
+					title="One bar of click before playback"
+					@click="practice.toggleCountIn()"
+				>
+					Count-in
+				</button>
+				<button
+					class="chip"
+					:class="{ 'chip-on': practice.metronome }"
+					:aria-pressed="practice.metronome"
+					title="Click during playback"
+					@click="practice.toggleMetronome()"
+				>
+					Click
+				</button>
+				<button
+					class="chip gap-1"
+					title="Play from the note under the caret"
+					@click="store.playFromCursor()"
+				>
+					<Play class="h-3 w-3" /> From cursor
+				</button>
+			</div>
+
+			<div class="mt-2 rounded-[3px] border border-rule-2 bg-paper p-1.5">
+				<div class="flex items-center justify-between gap-2">
+					<span class="flex items-center gap-1.5 text-[11.5px] font-medium">
+						<Repeat2 class="h-3.5 w-3.5 text-ink-3" />
+						{{ loopLabel(practice.loop) }}
+					</span>
+					<button
+						class="btn btn-quiet h-6 px-1.5 text-[10.5px]"
+						:title="
+							practice.loop ? 'Stop looping' : 'Loop the bar under the cursor'
+						"
+						@click="loopCurrentBar()"
+					>
+						{{ practice.loop ? "Clear" : "Loop this bar" }}
+					</button>
+				</div>
+				<div class="mt-1 grid grid-cols-2 gap-1">
+					<label class="flex items-center gap-1">
+						<span class="field-label shrink-0">From</span>
+						<input
+							type="number"
+							min="1"
+							:value="(practice.loop?.startMeasure ?? store.currentMeasure) + 1"
+							class="field numeral w-11 text-[11px]"
+							aria-label="Loop start bar"
+							@change="setLoopStart"
+						/>
+					</label>
+					<button
+						class="btn btn-quiet h-6 text-[10.5px]"
+						title="Set the loop start to the current bar"
+						@click="loopStartHere()"
+					>
+						Here
+					</button>
+					<label class="flex items-center gap-1">
+						<span class="field-label shrink-0">To</span>
+						<input
+							type="number"
+							min="1"
+							:value="(practice.loop?.endMeasure ?? store.currentMeasure) + 1"
+							class="field numeral w-11 text-[11px]"
+							aria-label="Loop end bar"
+							@change="setLoopEnd"
+						/>
+					</label>
+					<button
+						class="btn btn-quiet h-6 text-[10.5px]"
+						title="Set the loop end to the current bar"
+						@click="loopEndHere()"
+					>
+						Here
+					</button>
+				</div>
+				<p class="mt-1 text-[10px] leading-snug text-ink-3">
+					Looping uses written bars; repeats are followed in performance order.
+				</p>
+			</div>
+		</section>
+
+		<!-- Mixer: mute, solo and level per part. -->
+		<section class="min-w-[15rem] lg:min-w-0">
+			<div class="mb-1.5 flex items-baseline justify-between gap-2">
+				<h2 class="stamp">Mixer</h2>
+				<button
+					class="btn btn-quiet h-6 px-1.5 text-[10.5px]"
+					title="Return every level to full and clear mute and solo"
+					@click="store.clearMix()"
+				>
+					Reset
+				</button>
+			</div>
+
+			<label class="flex items-center gap-1.5">
+				<Volume2 class="h-3.5 w-3.5 shrink-0 text-ink-3" />
+				<span class="field-label shrink-0">Master</span>
+				<input
+					type="range"
+					min="0"
+					max="100"
+					:value="Math.round((store.score.masterVolume ?? 1) * 100)"
+					class="min-w-0 flex-1 accent-ink"
+					aria-label="Master volume"
+					@change="setMasterVolume"
+				/>
+				<span class="numeral w-8 shrink-0 text-right text-[10.5px] text-ink-3">
+					{{ Math.round((store.score.masterVolume ?? 1) * 100) }}%
+				</span>
+			</label>
+
+			<ul class="mt-1 space-y-0.5">
+				<li
+					v-for="(part, i) in store.score.parts"
+					:key="part.id"
+					class="flex items-center gap-1"
+				>
+					<span class="min-w-0 flex-1 truncate text-[11px]">
+						{{ part.name }}
+					</span>
+					<button
+						class="btn btn-quiet h-6 w-6 shrink-0 text-[10px]"
+						:class="part.mute ? 'text-rubric' : ''"
+						:aria-pressed="part.mute === true"
+						:aria-label="`${part.mute ? 'Unmute' : 'Mute'} ${part.name}`"
+						title="Mute this part"
+						@click="store.setPartMute(i, part.mute !== true)"
+					>
+						M
+					</button>
+					<button
+						class="btn btn-quiet h-6 w-6 shrink-0 text-[10px]"
+						:class="part.solo ? 'text-saffron' : ''"
+						:aria-pressed="part.solo === true"
+						:aria-label="`${part.solo ? 'Stop soloing' : 'Solo'} ${part.name}`"
+						title="Solo this part"
+						@click="store.setPartSolo(i, part.solo !== true)"
+					>
+						S
+					</button>
+					<input
+						type="range"
+						min="0"
+						max="100"
+						:value="partVolumePercent(part)"
+						class="w-16 shrink-0 accent-ink"
+						:aria-label="`Volume for ${part.name}`"
+						@change="setPartVolume(i, $event)"
+					/>
+					<span class="numeral w-7 shrink-0 text-right text-[10px] text-ink-3">
+						{{ partVolumePercent(part) }}
+					</span>
+				</li>
+			</ul>
+			<p class="mt-1 text-[10px] leading-snug text-ink-3">
+				Mute and solo apply when playback starts. The mix travels with the
+				score; notation is unchanged.
+			</p>
 		</section>
 
 		<!-- Score settings -->

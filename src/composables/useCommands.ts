@@ -20,10 +20,12 @@ import {
 	measureTicks,
 } from "@/core/model";
 import { KEY_SIGNATURES, midiFromName, midiToName } from "@/core/pitch";
+import { formatSpeed, loopLabel } from "@/core/practice";
 import { DYNAMICS } from "@/core/sequence";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
+import { usePracticeStore } from "@/stores/practice";
 import { useScoreStore, type MeasureFlag } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -104,6 +106,7 @@ export function useCommands(): ComputedRef<Command[]> {
 	const midi = useMidiStore();
 	const auth = useAuthStore();
 	const settings = useSettingsStore();
+	const practice = usePracticeStore();
 	const actions = useScoreActions();
 
 	/** Index of the first event in the bar the cursor is sitting in. */
@@ -180,13 +183,89 @@ export function useCommands(): ComputedRef<Command[]> {
 		list.push({
 			id: "play",
 			title: store.isPlaying ? "Stop" : "Play the score",
-			hint: store.isPlaying ? "Stop playback" : "From the top",
+			hint: store.isPlaying
+				? "Stop playback"
+				: practice.loop
+					? `From ${loopLabel(practice.loop)}`
+					: "From the top",
 			section: "Transport",
 			keys: ["Space"],
 			primary: true,
 			keywords: "playback listen audition",
 			run: () => void store.togglePlay(),
 		});
+		list.push(
+			{
+				id: "play-from-cursor",
+				title: store.isPlaying ? "Stop" : "Play from the cursor",
+				hint: "Starts at the note under the caret",
+				section: "Transport",
+				keys: ["Shift", "Space"],
+				keywords: "play here current note caret practice",
+				run: () => void store.playFromCursor(),
+			},
+			{
+				id: "loop-bar",
+				title: practice.loop
+					? "Clear the practice loop"
+					: "Loop the bar at the cursor",
+				hint: practice.loop
+					? `${loopLabel(practice.loop)} — loops until stopped`
+					: "A written-bar range; repeats are followed",
+				section: "Transport",
+				keys: ["L"],
+				keywords: "loop repeat practice bar range",
+				run: () => practice.toggleLoopAtMeasure(store.currentMeasure),
+			},
+			{
+				id: "metronome",
+				title: practice.metronome
+					? "Stop the metronome"
+					: "Metronome during playback",
+				hint: "A click on every beat while the score plays",
+				section: "Transport",
+				keys: ["M"],
+				keywords: "metronome click beat practice tempo",
+				run: () => practice.toggleMetronome(),
+			},
+			{
+				id: "count-in",
+				title: practice.countIn
+					? "Play without a count-in"
+					: "Count in one bar",
+				hint: "A bar of click before the first note",
+				section: "Transport",
+				keywords: "count in pickup precede start practice",
+				run: () => practice.toggleCountIn(),
+			},
+			{
+				id: "speed-down",
+				title: "Practise a little slower",
+				hint: `Currently ${formatSpeed(practice.speed)}`,
+				section: "Transport",
+				keywords: "slower speed tempo practice slow",
+				disabled: practice.speed <= 0.5,
+				run: () => practice.nudgeSpeed(-1),
+			},
+			{
+				id: "speed-up",
+				title: "Practise a little faster",
+				hint: `Currently ${formatSpeed(practice.speed)}`,
+				section: "Transport",
+				keywords: "faster speed tempo practice",
+				disabled: practice.speed >= 1.2,
+				run: () => practice.nudgeSpeed(1),
+			},
+			{
+				id: "speed-reset",
+				title: "Practise at full speed",
+				hint: "Back to 100%",
+				section: "Transport",
+				keywords: "speed reset normal tempo 100",
+				disabled: practice.speed === 1,
+				run: () => practice.resetSpeed(),
+			},
+		);
 		if (store.sourceAudio) {
 			list.push({
 				id: "play-along",

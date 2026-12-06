@@ -474,13 +474,20 @@ export const useMidiStore = defineStore("midi", {
 				tempo,
 				timeSig.beats,
 				this.countInBars,
+				timeSig.beatValue,
 			);
 			this.countingIn = false;
 			// Stopped, or the ports went away, while the count-in was running.
 			if (!this.recording) return;
 
 			this.takeStart = downbeat.performanceTime;
-			player.startClick(tempo, timeSig.beats, downbeat.contextTime);
+			player.startClick(
+				tempo,
+				timeSig.beats,
+				downbeat.contextTime,
+				timeSig.beatValue,
+				true,
+			);
 			ui.announce("Recording.");
 		},
 
@@ -741,11 +748,22 @@ export const useMidiStore = defineStore("midi", {
 			this.calibrationBeatSec = 60 / tempo;
 			ui.announce("One bar of click, then tap any pad on each beat.");
 
-			const downbeat = await player.countIn(tempo, timeSig.beats, 1);
+			const downbeat = await player.countIn(
+				tempo,
+				timeSig.beats,
+				1,
+				timeSig.beatValue,
+			);
 			// Cancelled, or the ports went away, while the count-in was running.
 			if (!this.calibrating) return;
 			this.calibrationStart = downbeat.performanceTime;
-			player.startClick(tempo, timeSig.beats, downbeat.contextTime);
+			player.startClick(
+				tempo,
+				timeSig.beats,
+				downbeat.contextTime,
+				timeSig.beatValue,
+				true,
+			);
 			// Settle with whatever arrived once the window has clearly passed, so
 			// a player who stops tapping is not left with a click running forever.
 			this.calibrationTimer = window.setTimeout(
@@ -835,7 +853,7 @@ export const useMidiStore = defineStore("midi", {
 			if (this.recording || this.calibrating) return;
 			const { tempo, timeSig } = useScoreStore().score;
 			player.unlock();
-			player.startClick(tempo, timeSig.beats);
+			player.startClick(tempo, timeSig.beats, undefined, timeSig.beatValue);
 			this.rehearsing = true;
 			useUiStore().announce(
 				`The click is running at ${tempo} bpm. Record when it feels right.`,
@@ -853,7 +871,12 @@ export const useMidiStore = defineStore("midi", {
 			const score = useScoreStore();
 			score.setTempo(bpm);
 			if (this.rehearsing) {
-				player.startClick(score.score.tempo, score.score.timeSig.beats);
+				player.startClick(
+					score.score.tempo,
+					score.score.timeSig.beats,
+					undefined,
+					score.score.timeSig.beatValue,
+				);
 			}
 		},
 

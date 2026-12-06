@@ -129,7 +129,15 @@ export function useEditorKeys() {
 		switch (e.key) {
 			case " ":
 				e.preventDefault();
-				run("play");
+				run(e.shiftKey ? "play-from-cursor" : "play");
+				return;
+			case "l":
+				e.preventDefault();
+				run("loop-bar");
+				return;
+			case "m":
+				e.preventDefault();
+				run("metronome");
 				return;
 			case "?":
 				e.preventDefault();

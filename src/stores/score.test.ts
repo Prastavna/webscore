@@ -458,3 +458,82 @@ describe("score form marks", () => {
 		expect(store.score.marks?.map((mark) => mark.measure)).toEqual([0, 1]);
 	});
 });
+
+describe("score mix", () => {
+	function quarterBars(count: number): Score {
+		const events = Array.from({ length: count * 4 }, (_, i) => ({
+			id: `e${i}`,
+			duration: "q" as const,
+			dotted: false,
+			rest: false,
+			notes: [{ midi: 60 }],
+		}));
+		return score("Bars", 120, [
+			part("guitar", {
+				staves: [{ id: "s", clef: "treble", events }],
+			}),
+		]);
+	}
+
+	it("stores mute, solo and level on the part without touching notes", () => {
+		const store = useScoreStore();
+		const events = [
+			{
+				id: "e",
+				duration: "q" as const,
+				dotted: false,
+				rest: false,
+				notes: [{ midi: 60 }],
+			},
+		];
+		const lead = part("guitar", {
+			staves: [{ id: "s", clef: "treble", events }],
+		});
+		const bass = part("bass");
+		store.loadScore(score("Mix", 120, [lead, bass]));
+
+		store.setPartMute(0, true);
+		store.setPartSolo(1, true);
+		store.setPartVolume(1, 0.4);
+		store.setMasterVolume(0.75);
+
+		expect(store.score.parts[0].mute).toBe(true);
+		expect(store.score.parts[1].solo).toBe(true);
+		expect(store.score.parts[1].volume).toBe(0.4);
+		expect(store.score.masterVolume).toBe(0.75);
+		expect(store.score.parts[0].staves[0].events).toEqual(events);
+	});
+
+	it("resets the mix to full and clears the flags", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Mix", 120, [part("a"), part("b")]));
+		store.setPartMute(0, true);
+		store.setPartSolo(1, true);
+		store.setPartVolume(0, 0.2);
+		store.setMasterVolume(0.5);
+
+		store.clearMix();
+		expect(store.score.parts[0].mute).toBeUndefined();
+		expect(store.score.parts[1].solo).toBeUndefined();
+		expect(store.score.parts[0].volume).toBeUndefined();
+		expect(store.score.masterVolume).toBeUndefined();
+		expect(store.undoLabel).toBe("Reset the mix");
+	});
+
+	it("does not snapshot while a slider is moving", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Mix", 120, [part("a")]));
+		const depth = store.undoStack.length;
+		store.setPartVolume(0, 0.8, false);
+		store.setPartVolume(0, 0.7, false);
+		expect(store.undoStack).toHaveLength(depth);
+		expect(store.score.parts[0].volume).toBe(0.7);
+	});
+
+	it("starts from the loop, or the caret when asked", async () => {
+		const store = useScoreStore();
+		store.loadScore(quarterBars(4));
+		store.setCursor(0, 4);
+		expect(store.cursorPerformanceTick()).toBe(1920);
+	});
+});

@@ -13,8 +13,10 @@
 import { performanceTotalTicks } from "./form";
 import { type PlaybackKind, gmChannels } from "./instruments";
 import { type Voice, programFor, voiceFor } from "./kits";
+import { clampVolume, mixVelocity, partGain } from "./mix";
 import { PPQ, type Score } from "./model";
 import { performanceNotesForPart } from "./performance";
+import { clampSpeed } from "./practice";
 import { soundbank } from "./soundbank";
 
 /** How long to wait for a blocked AudioContext before giving up on it. */
@@ -81,6 +83,20 @@ export interface AudioTrack {
 
 export interface PlayOptions {
 	audio?: AudioTrack;
+	/** First performance tick to sound. Defaults to the top. */
+	startTick?: number;
+	/** Performance tick to stop at. Ignored for a plain read (which runs to the end). */
+	endTick?: number;
+	/** Repeat the `startTick..endTick` span until stopped. */
+	loop?: boolean;
+	/** Playback speed, 0.5..1.2. Notation is untouched. */
+	speed?: number;
+	/** One bar of click before the first note. */
+	countIn?: boolean;
+	/** Click during playback. */
+	metronome?: boolean;
+	/** Master level, 0..1. */
+	masterVolume?: number;
 }
 
 interface PendingNote {
@@ -92,6 +108,8 @@ interface PendingNote {
 	velocity: number;
 	/** Which MIDI channel this note belongs to when played out. */
 	channel: number;
+	/** The part's mixer level, 0..1. */
+	gain: number;
 }
 
 function midiToFreq(midi: number): number {
@@ -129,12 +147,14 @@ export class Player {
 	private timer: number | null = null;
 	private startTime = 0;
 	private ticksPerSecond = 0;
+	/** Master level, 0..1, applied on top of the fixed headroom. */
+	private masterLevel = 1;
 
 	private ensureCtx(): AudioContext {
 		if (!this.ctx) {
 			this.ctx = new AudioContext();
 			this.master = this.ctx.createGain();
-			this.master.gain.value = 0.5;
+			this.master.gain.value = 0.5 * this.masterLevel;
 			this.master.connect(this.ctx.destination);
 		}
 		// Sampled kits write to the master rather than to the per-playback bus:
@@ -143,6 +163,15 @@ export class Player {
 		// rather than by cutting the node they hang off.
 		soundbank.attach(this.ctx, this.master as GainNode);
 		return this.ctx;
+	}
+
+	/** Set the master level; applied immediately, including mid-playback. */
+	setMasterVolume(level: number) {
+		this.masterLevel = clampVolume(level);
+		if (this.master) {
+			const now = this.ctx?.currentTime ?? 0;
+			this.master.gain.setTargetAtTime(0.5 * this.masterLevel, now, 0.01);
+		}
 	}
 
 	/**
@@ -169,6 +198,12 @@ export class Player {
 	private previewDest: AudioNode | null = null;
 
 	/**
+	 * Set only for the length of one scheduled note, to apply that part's mixer
+	 * level without threading a destination through every synthesiser.
+	 */
+	private voiceGain: GainNode | null = null;
+
+	/**
 	 * Where the next scheduled node connects.
 	 *
 	 * A preview outranks the per-playback bus so a monitored keypress survives
@@ -179,7 +214,12 @@ export class Player {
 	 */
 	private out(): AudioNode {
 		this.ensureCtx();
-		return this.previewDest ?? this.bus ?? (this.master as GainNode);
+		return (
+			this.previewDest ??
+			this.voiceGain ??
+			this.bus ??
+			(this.master as GainNode)
+		);
 	}
 
 	private schedulePluck(midi: number, time: number, seconds: number) {
@@ -362,9 +402,35 @@ export class Player {
 		time: number,
 		seconds: number,
 		velocity: number,
+		gain = 1,
 	) {
-		if (soundbank.play(voice, midi, time, seconds, velocity)) return;
-		this.scheduleNote(voice.kind, midi, time, seconds);
+		const level = clampVolume(gain);
+		if (level <= 0) return;
+		if (
+			soundbank.play(voice, midi, time, seconds, mixVelocity(velocity, level))
+		)
+			return;
+		if (level === 1) {
+			this.scheduleNote(voice.kind, midi, time, seconds);
+			return;
+		}
+		// The built-in voices have fixed output levels, so the part's mixer is a
+		// gain node in front of them. A sampled kit has no per-part node to hang
+		// that on; its velocity already carries the level above.
+		const ctx = this.ensureCtx();
+		const node = ctx.createGain();
+		node.gain.value = level;
+		node.connect(this.out());
+		this.voiceGain = node;
+		try {
+			this.scheduleNote(voice.kind, midi, time, seconds);
+		} finally {
+			this.voiceGain = null;
+		}
+		window.setTimeout(
+			() => node.disconnect(),
+			Math.max(0, time - ctx.currentTime + seconds + 2) * 1000,
+		);
 	}
 
 	/** Gain the click hangs off, so stopping it silences what is already queued. */
@@ -421,6 +487,7 @@ export class Player {
 		tempo: number,
 		beatsPerBar: number,
 		bars: number,
+		beatValue = 4,
 	): Promise<{ performanceTime: number; contextTime: number }> {
 		const ctx = this.ensureCtx();
 		if (ctx.state !== "running") {
@@ -429,7 +496,28 @@ export class Player {
 				new Promise((resolve) => setTimeout(resolve, RESUME_TIMEOUT_MS)),
 			]);
 		}
-		const beatSec = 60 / tempo;
+		const scheduled = this.scheduleCountIn(tempo, beatsPerBar, bars, beatValue);
+		await new Promise((resolve) =>
+			setTimeout(
+				resolve,
+				Math.max(0, (scheduled.contextTime - ctx.currentTime) * 1000),
+			),
+		);
+		return scheduled;
+	}
+
+	/** Schedule the count-in clicks and return the downbeat without waiting. */
+	private scheduleCountIn(
+		tempo: number,
+		beatsPerBar: number,
+		bars: number,
+		beatValue: number,
+	): { performanceTime: number; contextTime: number } {
+		const ctx = this.ensureCtx();
+		// A beat is the time signature's beat, not always a quarter. 6/8 counts
+		// six eighths at twice the quarter-note rate, which is what a player
+		// hears when the page says 6/8.
+		const beatSec = (60 / tempo) * (4 / beatValue);
 		// Enough pre-roll to build the first blip's nodes, as with playback.
 		const origin = ctx.currentTime + START_DELAY_S;
 		const beats = Math.max(0, Math.round(bars * beatsPerBar));
@@ -439,9 +527,6 @@ export class Player {
 		const downbeat = origin + beats * beatSec;
 		this.scheduleClick(downbeat, true);
 		const performanceTime = this.toPerformanceTime(downbeat);
-		await new Promise((resolve) =>
-			setTimeout(resolve, Math.max(0, (downbeat - ctx.currentTime) * 1000)),
-		);
 		return { performanceTime, contextTime: downbeat };
 	}
 
@@ -450,18 +535,24 @@ export class Player {
 	 * until stopped. Beats are scheduled a window ahead, the way notes are, so a
 	 * busy main thread cannot make the click itself uneven.
 	 */
-	startClick(tempo: number, beatsPerBar: number, from?: number) {
+	startClick(
+		tempo: number,
+		beatsPerBar: number,
+		from?: number,
+		beatValue = 4,
+		skipFirst = false,
+	) {
 		const ctx = this.ensureCtx();
 		this.stopClick();
-		const beatSec = 60 / tempo;
+		const beatSec = (60 / tempo) * (4 / beatValue);
 		const origin = from ?? ctx.currentTime + START_DELAY_S;
 		let beat = 0;
 		const pump = () => {
 			const horizon = ctx.currentTime + 0.6;
 			while (origin + beat * beatSec < horizon) {
 				const time = origin + beat * beatSec;
-				// The count-in already sounded its own downbeat.
-				if (time > ctx.currentTime && beat > 0) {
+				// A count-in already sounded its own downbeat.
+				if (time > ctx.currentTime && (beat > 0 || !skipFirst)) {
 					this.scheduleClick(time, beat % beatsPerBar === 0);
 				}
 				beat++;
@@ -550,16 +641,21 @@ export class Player {
 		totalTicks: number;
 		channelVoices: { channel: number; program: number }[];
 		kitIds: string[];
+		audible: boolean;
 	} {
 		const pending: PendingNote[] = [];
 		const channels = gmChannels(score.parts.map((p) => p.instrumentId));
 		const channelVoices: { channel: number; program: number }[] = [];
 		const kitIds: string[] = [];
+		let audible = false;
 		// The performance reading is the one source of truth: repeats, endings,
 		// jumps, ties, dynamics and voices all arrive already merged. A bar that
 		// is played twice contributes its notes twice.
 		const totalTicks = performanceTotalTicks(score);
 		score.parts.forEach((part, index) => {
+			const gain = partGain(part, score);
+			if (gain <= 0) return;
+			audible = true;
 			const voice = voiceFor(part.instrumentId, part.kitId);
 			const channel = channels[index];
 			kitIds.push(voice.kitId);
@@ -576,11 +672,12 @@ export class Player {
 					durTicks: note.durTicks,
 					velocity: note.velocity,
 					channel,
+					gain,
 				});
 			}
 		});
 		pending.sort((a, b) => a.startTick - b.startTick);
-		return { pending, totalTicks, channelVoices, kitIds };
+		return { pending, totalTicks, channelVoices, kitIds, audible };
 	}
 
 	/** Where the score is played, or null for this browser's own synth. */
@@ -652,7 +749,19 @@ export class Player {
 
 		const { pending, totalTicks, channelVoices, kitIds } =
 			Player.flatten(score);
-		if (pending.length === 0 && !options.audio) {
+		const speed = clampSpeed(options.speed ?? 1);
+		const startTick = Math.max(0, Math.min(options.startTick ?? 0, totalTicks));
+		const loopEnd = Math.max(
+			startTick,
+			Math.min(options.endTick ?? totalTicks, totalTicks),
+		);
+		const loop = options.loop === true && loopEnd > startTick;
+		const endTick = loop ? loopEnd : totalTicks;
+		const notes = pending.filter((note) => {
+			if (note.startTick < startTick) return false;
+			return !loop || note.startTick < endTick;
+		});
+		if (notes.length === 0 && !options.audio) {
 			onEnd();
 			return "empty";
 		}
@@ -664,37 +773,59 @@ export class Player {
 		await soundbank.warm(kitIds);
 		if (generation !== this.generation) return "superseded";
 
+		if (options.masterVolume !== undefined) {
+			this.setMasterVolume(options.masterVolume);
+		}
+
 		this.bus = ctx.createGain();
 		this.bus.connect(this.master as GainNode);
 
-		const tps = (score.tempo / 60) * PPQ;
+		// Speed scales the clock, not the notation: every tick keeps its written
+		// place, and the scheduler simply reaches it sooner or later.
+		const tps = (score.tempo / 60) * PPQ * speed;
 		this.ticksPerSecond = tps;
 		// Enough pre-roll to build the opening, and enough for a destination that
-		// wants its messages early to still get them in the future.
-		const preRoll = Math.max(
-			START_DELAY_S,
-			this.midiOut ? this.midiOut.leadSec() + START_DELAY_S : 0,
-		);
-		const t0 = ctx.currentTime + preRoll;
+		// wants its messages early to still get them in the future. A count-in
+		// provides its own runway, so the notes can follow it directly.
+		let t0: number;
+		if (options.countIn) {
+			const count = this.scheduleCountIn(
+				score.tempo * speed,
+				score.timeSig.beats,
+				1,
+				score.timeSig.beatValue,
+			);
+			t0 = count.contextTime;
+		} else {
+			const preRoll = Math.max(
+				START_DELAY_S,
+				this.midiOut ? this.midiOut.leadSec() + START_DELAY_S : 0,
+			);
+			t0 = ctx.currentTime + preRoll;
+		}
 		this.startTime = t0;
 
 		// The recording runs on the same bus, so stop() fades it with the notes.
-		let endTick = totalTicks;
-		if (options.audio) {
+		// A loop is score-side only; repeating a recording under it is a separate
+		// feature, so play-along is left out of the loop rather than drifting.
+		let finalTick = endTick;
+		if (options.audio && !loop) {
 			const { buffer, offsetSec, rate } = options.audio;
+			const startSec = (startTick / tps) * rate;
+			const bufferOffset = Math.max(
+				0,
+				Math.min(offsetSec + startSec, buffer.duration),
+			);
 			const src = ctx.createBufferSource();
 			src.buffer = buffer;
 			src.playbackRate.value = rate;
 			const gain = ctx.createGain();
 			gain.gain.value = 0.9;
 			src.connect(gain).connect(this.bus);
-			// Score tick 0 is `offsetSec` into the recording; anything before it
-			// (a lead-in breath, a count-off) is skipped rather than shifting the
-			// score. Played at `rate`, the remainder covers this many ticks:
-			src.start(t0, Math.max(0, Math.min(offsetSec, buffer.duration)));
+			src.start(t0, bufferOffset);
 			this.sourceNode = src;
-			const remainingSec = Math.max(0, buffer.duration - offsetSec) / rate;
-			endTick = Math.max(endTick, remainingSec * tps);
+			const remainingSec = Math.max(0, buffer.duration - bufferOffset) / rate;
+			finalTick = Math.max(finalTick, startTick + remainingSec * tps);
 		}
 
 		// Both captured for this playback, so changing the route or the local
@@ -709,64 +840,109 @@ export class Player {
 			}
 		}
 
+		// A count-in already sounded the downbeat; the playback click continues
+		// from it without repeating that beat. Without a count-in, the click owns
+		// the first beat too.
+		if (options.metronome) {
+			this.startClick(
+				score.tempo * speed,
+				score.timeSig.beats,
+				t0,
+				score.timeSig.beatValue,
+				options.countIn === true,
+			);
+		}
+
 		// JIT scheduling: keep a rolling window of nodes built ahead of the clock.
+		// A loop repeats the same filtered list, cycle by cycle, rather than
+		// asking the score to grow a second copy of itself.
+		const loopTicks = loop ? endTick - startTick : 0;
+		const loopSec = loopTicks > 0 ? loopTicks / tps : 0;
 		let next = 0;
+		let cycle = 0;
+
+		const emit = (note: PendingNote, startSec: number, anchor: number) => {
+			const seconds = note.durTicks / tps;
+			if (out) {
+				// Percussion ignores note length, and holding a kick for a whole
+				// note on a module that does not is a stuck drum; give every hit
+				// a short gate instead.
+				const gate =
+					note.voice.kind === "drums" ? Math.min(seconds, 0.1) : seconds;
+				out.noteOn(
+					note.channel,
+					note.midi,
+					mixVelocity(note.velocity, note.gain),
+					anchor + startSec * 1000,
+				);
+				out.noteOff(note.channel, note.midi, anchor + (startSec + gate) * 1000);
+			}
+			if (alsoLocal) {
+				this.scheduleVoice(
+					note.voice,
+					note.midi,
+					t0 + startSec,
+					seconds,
+					note.velocity,
+					note.gain,
+				);
+			}
+		};
+
 		const scheduleUntil = (untilSec: number) => {
 			// Audio time and `performance.now()` run on different hardware clocks
 			// and drift apart over a long piece, so the mapping between them is
 			// taken again on every pump rather than once at the start.
 			const anchor = out ? this.toPerformanceTime(t0) : 0;
-			while (
-				next < pending.length &&
-				pending[next].startTick / tps <= untilSec
-			) {
-				const note = pending[next++];
-				const startSec = note.startTick / tps;
-				const seconds = note.durTicks / tps;
-				if (out) {
-					// Percussion ignores note length, and holding a kick for a whole
-					// note on a module that does not is a stuck drum; give every hit
-					// a short gate instead.
-					const gate =
-						note.voice.kind === "drums" ? Math.min(seconds, 0.1) : seconds;
-					out.noteOn(
-						note.channel,
-						note.midi,
-						note.velocity,
-						anchor + startSec * 1000,
-					);
-					out.noteOff(
-						note.channel,
-						note.midi,
-						anchor + (startSec + gate) * 1000,
-					);
+			const relative = (note: PendingNote) =>
+				(note.startTick - startTick) / tps;
+			if (!loop) {
+				while (next < notes.length && relative(notes[next]) <= untilSec) {
+					const note = notes[next++];
+					emit(note, relative(note), anchor);
 				}
-				if (alsoLocal) {
-					this.scheduleVoice(
-						note.voice,
-						note.midi,
-						t0 + startSec,
-						seconds,
-						note.velocity,
-					);
+				return;
+			}
+			while (true) {
+				const cycleStart = cycle * loopSec;
+				if (cycleStart > untilSec) break;
+				while (
+					next < notes.length &&
+					cycleStart + relative(notes[next]) <= untilSec
+				) {
+					const note = notes[next++];
+					emit(note, cycleStart + relative(note), anchor);
 				}
+				if (next < notes.length) break;
+				if (cycleStart + loopSec > untilSec) break;
+				cycle++;
+				next = 0;
 			}
 		};
 		scheduleUntil(LOOKAHEAD_S);
 
-		// Hidden tabs throttle timers hard enough to starve the window, so hand
-		// the rest to Web Audio in one go — it schedules fine, just eagerly.
+		// Hidden tabs throttle timers hard enough to starve the window. A plain
+		// read can be handed over in full; a loop must stay bounded, or it would
+		// schedule forever.
 		this.onVisibility = () => {
-			if (document.hidden) scheduleUntil(Number.POSITIVE_INFINITY);
+			if (!document.hidden) return;
+			scheduleUntil(
+				loop
+					? Math.max(LOOKAHEAD_S, loopSec * 2 + 1)
+					: Number.POSITIVE_INFINITY,
+			);
 		};
 		document.addEventListener("visibilitychange", this.onVisibility);
-		if (document.hidden) scheduleUntil(Number.POSITIVE_INFINITY);
+		if (document.hidden) this.onVisibility();
 
 		this.timer = window.setInterval(() => {
 			const elapsed = ctx.currentTime - this.startTime;
 			scheduleUntil(elapsed + LOOKAHEAD_S);
-			const tick = elapsed * tps;
-			if (tick >= endTick) {
+			const positionSec = loop
+				? Math.max(0, elapsed) % Math.max(0.001, loopSec)
+				: Math.max(0, elapsed);
+			const tick = startTick + positionSec * tps;
+			if (!loop && tick >= finalTick) {
 				this.stop();
 				onEnd();
 			} else {
@@ -779,6 +955,9 @@ export class Player {
 
 	stop() {
 		this.generation++;
+		// The click is part of the transport, not a separate performance; every
+		// stop silences it, including a stop triggered by reaching the end.
+		this.stopClick();
 		// A destination holds the rest of the piece already queued, so silencing
 		// it is not optional — otherwise the module plays on after the app stops.
 		this.midiOut?.panic();

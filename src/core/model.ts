@@ -113,6 +113,14 @@ export interface ScoreEvent {
 	dynamic?: Dynamic;
 	/** Articulations drawn on the note and applied to playback. */
 	articulations?: Articulation[];
+	/**
+	 * Chord symbol above the staff, stored at concert pitch.
+	 *
+	 * Everything the model calls a pitch is sounding pitch; a chord is the same
+	 * fact in letters. It is drawn transposed for a written-pitch part, the way
+	 * the notes are, and the chart view reads this one field.
+	 */
+	chord?: string;
 }
 
 /**
@@ -163,6 +171,19 @@ export interface Part {
 	 * part names a transposition the registry does not know.
 	 */
 	writtenTranspose?: number;
+	/**
+	 * Mixer level for this part, 0..1. Absent means full.
+	 *
+	 * The mix is a fact about how the piece is heard, not about how it is
+	 * written: the renderer ignores it, and MusicXML does not carry it. It is
+	 * saved with the score so a bandmate opening the same file hears the same
+	 * balance.
+	 */
+	volume?: number;
+	/** Silence this part in playback, MIDI export and WAV rendering. */
+	mute?: boolean;
+	/** Play only soloed parts; mute still wins on a part that is both. */
+	solo?: boolean;
 }
 
 export interface TimeSignature {
@@ -228,6 +249,8 @@ export interface Score {
 	marks?: MeasureMark[];
 	/** Print/page settings, kept with the piece so a file prints the same way. */
 	layout?: ScoreLayout;
+	/** Master output level, 0..1. Absent means full. */
+	masterVolume?: number;
 }
 
 let idCounter = 0;

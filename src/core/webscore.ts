@@ -8,9 +8,11 @@
 // could not use instead of opening a half-drawn score.
 //
 // Version 2 gave a part a list of staves instead of one flat event list, and
-// added alternate tunings, capo and lyrics. Version 1 files still open: their
-// flat events become the first staff, and an instrument that now has two
-// staves gains the empty second one.
+// added alternate tunings, capo and lyrics. Version 3 added voices, written
+// transposition, expression, a pickup, form marks and page layout. Version 4
+// adds chord symbols and the mixer. Earlier files still open: version 1's flat
+// events become the first staff, and an instrument that now has two staves
+// gains the empty second one.
 import { DRUMS, INSTRUMENTS, getInstrument } from "./instruments";
 import {
 	type Articulation,
@@ -31,7 +33,7 @@ import {
 	newId,
 } from "./model";
 
-export const WEBSCORE_SCHEMA_VERSION = 3;
+export const WEBSCORE_SCHEMA_VERSION = 4;
 
 export interface WebscoreFile {
 	schemaVersion: number;
@@ -116,6 +118,9 @@ function scoreSnapshot(score: Score): Score {
 			if (part.writtenTranspose !== undefined) {
 				partCopy.writtenTranspose = part.writtenTranspose;
 			}
+			if (part.volume !== undefined) partCopy.volume = part.volume;
+			if (part.mute) partCopy.mute = true;
+			if (part.solo) partCopy.solo = true;
 			return partCopy;
 		}),
 	};
@@ -124,6 +129,9 @@ function scoreSnapshot(score: Score): Score {
 		snapshot.marks = score.marks.map((mark) => ({ ...mark }));
 	}
 	if (score.layout !== undefined) snapshot.layout = { ...score.layout };
+	if (score.masterVolume !== undefined) {
+		snapshot.masterVolume = score.masterVolume;
+	}
 	return snapshot;
 }
 
@@ -150,6 +158,7 @@ function snapshotEvent(event: ScoreEvent): ScoreEvent {
 	if (event.articulations !== undefined) {
 		copy.articulations = [...event.articulations];
 	}
+	if (event.chord !== undefined) copy.chord = event.chord;
 	return copy;
 }
 
@@ -255,6 +264,17 @@ function readScore(value: unknown): Score {
 	}
 	if (value.layout !== undefined) {
 		score.layout = readLayout(value.layout, "layout");
+	}
+	if (value.masterVolume !== undefined) {
+		if (
+			typeof value.masterVolume !== "number" ||
+			!Number.isFinite(value.masterVolume) ||
+			value.masterVolume < 0 ||
+			value.masterVolume > 1
+		) {
+			invalid("The score's masterVolume must be between 0 and 1.");
+		}
+		score.masterVolume = value.masterVolume;
 	}
 	return score;
 }
@@ -443,11 +463,30 @@ function readPart(value: unknown, path: string): Part {
 		}
 		part.writtenTranspose = value.writtenTranspose;
 	}
+	if (value.volume !== undefined) {
+		if (
+			typeof value.volume !== "number" ||
+			!Number.isFinite(value.volume) ||
+			value.volume < 0 ||
+			value.volume > 1
+		) {
+			invalid(`${path}.volume must be between 0 and 1.`);
+		}
+		part.volume = value.volume;
+	}
+	for (const flag of ["mute", "solo"] as const) {
+		if (value[flag] !== undefined) {
+			if (typeof value[flag] !== "boolean") {
+				invalid(`${path}.${flag} must be true or false.`);
+			}
+			if (value[flag]) part[flag] = true;
+		}
+	}
 	// A tuning belongs to a fretboard. A file that carries one on a keyboard is
 	// not wrong so much as meaningless; drop it rather than draw a tab staff.
 	if (!getInstrument(instrumentId).strings) {
-		part.tuning = undefined;
-		part.capo = undefined;
+		delete part.tuning;
+		delete part.capo;
 	}
 	return part;
 }
@@ -592,6 +631,16 @@ function readEvent(value: unknown, path: string): ScoreEvent {
 			}
 			return a as Articulation;
 		});
+	}
+	if (value.chord !== undefined) {
+		if (typeof value.chord !== "string") {
+			invalid(`${path}.chord must be text.`);
+		}
+		const chord = value.chord.trim();
+		if (chord.length > 32) {
+			invalid(`${path}.chord cannot be longer than 32 characters.`);
+		}
+		if (chord) event.chord = chord;
 	}
 	return event;
 }

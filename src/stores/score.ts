@@ -30,6 +30,7 @@ import {
 	stavesForInstrument,
 	stavesForPart,
 } from "@/core/migrate";
+import { clampVolume, hasAudiblePart } from "@/core/mix";
 import {
 	type Articulation,
 	type DrumKey,
@@ -44,6 +45,7 @@ import {
 	type ScoreEvent,
 	type ScoreLayout,
 	type Staff,
+	eventStartTicks,
 	newId,
 	partEvents,
 	staffVoice,
@@ -56,10 +58,15 @@ import {
 	writtenViewOffset,
 } from "@/core/pitch";
 import { player } from "@/core/playback";
+import {
+	performanceRangeForLoop,
+	performanceTickForSource,
+} from "@/core/practice";
 import { soundbank } from "@/core/soundbank";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
+import { usePracticeStore } from "@/stores/practice";
 import {
 	readDefaultInstrumentId,
 	readKitFor,
@@ -1851,15 +1858,74 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		// ----- playback -----
+		/**
+		 * The performance tick the cursor is on, not the written one.
+		 *
+		 * Playback follows the performance order, so a cursor in a written bar
+		 * that repeats has to name the first time that bar is heard. Starting at
+		 * the exact event is what makes "play from cursor" mean the note under
+		 * the caret rather than the top of its bar.
+		 */
+		cursorPerformanceTick(): number {
+			const events = this.currentVoiceEvents;
+			const starts = eventStartTicks(events);
+			const barStarts = measureStartIndices(
+				events,
+				this.score.timeSig,
+				this.score.pickup,
+			);
+			const measure = this.currentMeasure;
+			const first = barStarts[measure] ?? 0;
+			const eventStart =
+				starts[Math.min(this.cursor.eventIndex, events.length)] ?? 0;
+			const tickInMeasure = Math.max(0, eventStart - (starts[first] ?? 0));
+			return performanceTickForSource(this.score, measure, tickInMeasure);
+		},
+
+		/** Start or stop the transport. Starting runs from the loop start or top. */
 		async togglePlay() {
 			if (this.isPlaying) {
-				player.stop();
-				this.isPlaying = false;
-				this.playbackTick = -1;
+				this.stopPlayback();
 				return;
 			}
+			await this.startPlayback(false);
+		},
+
+		/** Start or stop the transport, starting at the caret when it starts. */
+		async playFromCursor() {
+			if (this.isPlaying) {
+				this.stopPlayback();
+				return;
+			}
+			await this.startPlayback(true);
+		},
+
+		stopPlayback() {
+			player.stop();
+			this.isPlaying = false;
+			this.playbackTick = -1;
+		},
+
+		async startPlayback(fromCursor: boolean) {
+			if (!hasAudiblePart(this.score)) {
+				toast.info("Every part is muted — unmute one to hear the score.");
+				return;
+			}
+			const practice = usePracticeStore();
+			const loopRange = performanceRangeForLoop(this.score, practice.loop);
+			let startTick = loopRange?.startTick ?? 0;
+			if (fromCursor) {
+				const cursorTick = this.cursorPerformanceTick();
+				startTick =
+					loopRange &&
+					(cursorTick < loopRange.startTick || cursorTick >= loopRange.endTick)
+						? loopRange.startTick
+						: cursorTick;
+			}
 			this.isPlaying = true;
-			const source = this.playAlong ? this.sourceAudio : null;
+			// A loop is score-side; the original recording only knows one pass,
+			// so play-along stays off while looping rather than running adrift.
+			const source = this.playAlong && !loopRange ? this.sourceAudio : null;
 			const status = await player.play(
 				JSON.parse(JSON.stringify(this.score)),
 				(tick) => {
@@ -1869,17 +1935,24 @@ export const useScoreStore = defineStore("score", {
 					this.isPlaying = false;
 					this.playbackTick = -1;
 				},
-				source
-					? {
-							audio: {
+				{
+					audio: source
+						? {
 								buffer: source.buffer,
 								offsetSec: source.offsetSec,
 								// The alignment holds at the tempo it was computed for; if
 								// the tempo was edited since, speed the recording to match.
-								rate: this.score.tempo / source.tempo,
-							},
-						}
-					: {},
+								rate: (this.score.tempo / source.tempo) * practice.speed,
+							}
+						: undefined,
+					startTick,
+					endTick: loopRange?.endTick,
+					loop: loopRange !== null,
+					speed: practice.speed,
+					countIn: practice.countIn,
+					metronome: practice.metronome,
+					masterVolume: this.score.masterVolume ?? 1,
+				},
 			);
 			// A stop, or a second Play, landed while this one was still waiting on
 			// the context or on a kit's samples. Whoever superseded it has already
@@ -1896,6 +1969,66 @@ export const useScoreStore = defineStore("score", {
 					toast.info("Nothing to play yet — the score is empty.");
 				}
 			}
+		},
+
+		// ----- mix -----
+		/**
+		 * Set a part's mixer level.
+		 *
+		 * `record` is false while a slider is moving: one undo step per gesture,
+		 * not one per pixel. The final position is a fact about the score and is
+		 * saved with it; the notation never changes.
+		 */
+		setPartVolume(partIndex: number, volume: number, record = true) {
+			const part = this.score.parts[partIndex];
+			if (!part) return;
+			const next = clampVolume(volume);
+			const current = part.volume ?? 1;
+			if (next === current) return;
+			if (record) this.snapshot("Change the mix");
+			if (next === 1) part.volume = undefined;
+			else part.volume = next;
+		},
+
+		setPartMute(partIndex: number, mute: boolean) {
+			const part = this.score.parts[partIndex];
+			if (!part || (part.mute === true) === mute) return;
+			this.snapshot(mute ? "Mute the part" : "Unmute the part");
+			part.mute = mute ? true : undefined;
+		},
+
+		setPartSolo(partIndex: number, solo: boolean) {
+			const part = this.score.parts[partIndex];
+			if (!part || (part.solo === true) === solo) return;
+			this.snapshot(solo ? "Solo the part" : "Stop soloing the part");
+			part.solo = solo ? true : undefined;
+		},
+
+		setMasterVolume(volume: number, record = true) {
+			const next = clampVolume(volume);
+			const current = this.score.masterVolume ?? 1;
+			if (next === current) return;
+			if (record) this.snapshot("Change the master level");
+			this.score.masterVolume = next === 1 ? undefined : next;
+			player.setMasterVolume(next);
+		},
+
+		clearMix() {
+			const hasMix = this.score.parts.some(
+				(part) =>
+					part.volume !== undefined ||
+					part.mute !== undefined ||
+					part.solo !== undefined,
+			);
+			if (!hasMix && this.score.masterVolume === undefined) return;
+			this.snapshot("Reset the mix");
+			for (const part of this.score.parts) {
+				part.volume = undefined;
+				part.mute = undefined;
+				part.solo = undefined;
+			}
+			this.score.masterVolume = undefined;
+			player.setMasterVolume(1);
 		},
 
 		// ----- score settings -----
