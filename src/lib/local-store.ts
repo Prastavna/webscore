@@ -9,6 +9,8 @@
 // the same file can be pulled into a Node test. A runtime without IndexedDB
 // gets empty answers from reads and a rejected write, never an import crash.
 
+import { barCount } from "@/core/bars";
+import { getInstrument } from "@/core/instruments";
 import type { Score } from "@/core/model";
 
 export const DB_NAME = "webscore";
@@ -26,12 +28,38 @@ export const LAST_SCORE_KEY = "webscore.lastScoreId";
  */
 export const CLEAN_CLOSE_KEY = "webscore.cleanClose";
 
-/** The cheap part of a record, for listing without reading every score. */
+/**
+ * The cheap part of a record, for listing without reading every score.
+ *
+ * The musical fields are copied from the score when it is written so the
+ * library can search and sort without opening every record. They are derived
+ * rather than edited: changing the tempo in the editor updates them on the next
+ * autosave, and a record written before M4 fills them in when it is read.
+ */
 export interface LocalScoreMeta {
 	id: string;
 	title: string;
 	createdAt: string;
 	updatedAt: string;
+	/** Last time the score was opened; `updatedAt` when it has never been. */
+	openedAt?: string;
+	/** Free-form labels, normalised on write. */
+	tags?: string[];
+	/** A single folder name, or null/absent when unfiled. */
+	folder?: string | null;
+	/** Instrument names in score order, for a quick "what is this?" line. */
+	instruments?: string[];
+	tempo?: number;
+	keyFifths?: number;
+	/** Written bars in the longest part. */
+	bars?: number;
+}
+
+/** What a caller may set when creating or updating a record. */
+export interface LocalScoreMetaInput {
+	tags?: string[];
+	folder?: string | null;
+	openedAt?: string;
 }
 
 /** A score and the bookkeeping that lets it be found again. */
@@ -122,6 +150,76 @@ export function newLocalScoreId(): string {
 	return `s${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
 }
 
+/** Trim, de-duplicate and cap tags so a list stays readable. */
+export function normalizeTags(tags: readonly string[] | undefined): string[] {
+	if (!tags) return [];
+	const seen = new Set<string>();
+	const out: string[] = [];
+	for (const raw of tags) {
+		const tag = raw.trim().slice(0, 24);
+		if (!tag) continue;
+		const key = tag.toLocaleLowerCase();
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push(tag);
+		if (out.length >= 12) break;
+	}
+	return out;
+}
+
+/** A folder name, or null for unfiled. */
+export function normalizeFolder(
+	folder: string | null | undefined,
+): string | null {
+	if (folder === null || folder === undefined) return null;
+	const clean = folder.trim().slice(0, 40);
+	return clean ? clean : null;
+}
+
+/**
+ * The musical facts the library shows, derived from the score.
+ *
+ * Kept in one exported function so a test can prove a saved tempo, key and bar
+ * count are what the row will display, and so an old record and a new write
+ * cannot disagree about where those numbers come from.
+ */
+export function describeScore(score: Score): {
+	instruments: string[];
+	tempo: number;
+	keyFifths: number;
+	bars: number;
+} {
+	const instruments = [
+		...new Set(
+			score.parts.map((part) => getInstrument(part.instrumentId).name),
+		),
+	];
+	return {
+		instruments,
+		tempo: score.tempo,
+		keyFifths: score.keyFifths,
+		bars: barCount(score),
+	};
+}
+
+/** Fill in the metadata an older record did not carry. */
+export function metaFromRecord(record: LocalScoreRecord): LocalScoreMeta {
+	const facts = describeScore(record.score);
+	return {
+		id: record.id,
+		title: record.title,
+		createdAt: record.createdAt,
+		updatedAt: record.updatedAt,
+		openedAt: record.openedAt ?? record.updatedAt,
+		tags: normalizeTags(record.tags),
+		folder: normalizeFolder(record.folder),
+		instruments: record.instruments ?? facts.instruments,
+		tempo: record.tempo ?? facts.tempo,
+		keyFifths: record.keyFifths ?? facts.keyFifths,
+		bars: record.bars ?? facts.bars,
+	};
+}
+
 /** Newest first, which is the order a "recent scores" list wants. */
 export async function listLocalScores(): Promise<LocalScoreMeta[]> {
 	if (!hasIndexedDb()) return [];
@@ -131,14 +229,7 @@ export async function listLocalScores(): Promise<LocalScoreMeta[]> {
 		tx.objectStore(STORE).index(UPDATED_INDEX).getAll(),
 	);
 	// The index sorts ascending; a list is read from the most recent down.
-	return (records as LocalScoreRecord[])
-		.reverse()
-		.map(({ id, title, createdAt, updatedAt }) => ({
-			id,
-			title,
-			createdAt,
-			updatedAt,
-		}));
+	return (records as LocalScoreRecord[]).reverse().map(metaFromRecord);
 }
 
 export async function getLocalScore(
@@ -150,7 +241,8 @@ export async function getLocalScore(
 	const record = await request<LocalScoreRecord | undefined>(
 		tx.objectStore(STORE).get(id),
 	);
-	return record ?? null;
+	if (!record) return null;
+	return { ...record, ...metaFromRecord(record) };
 }
 
 /**
@@ -163,6 +255,7 @@ export async function getLocalScore(
 export async function putLocalScore(
 	id: string,
 	score: Score,
+	meta: LocalScoreMetaInput = {},
 ): Promise<LocalScoreRecord> {
 	const db = await openDb();
 	const now = new Date().toISOString();
@@ -179,6 +272,16 @@ export async function putLocalScore(
 				title: plain.title.trim() || "Untitled Score",
 				createdAt: existing?.createdAt ?? now,
 				updatedAt: now,
+				openedAt: meta.openedAt ?? existing?.openedAt ?? now,
+				tags:
+					meta.tags !== undefined
+						? normalizeTags(meta.tags)
+						: normalizeTags(existing?.tags),
+				folder:
+					meta.folder !== undefined
+						? normalizeFolder(meta.folder)
+						: normalizeFolder(existing?.folder),
+				...describeScore(plain),
 				score: plain,
 			};
 			store.put(saved);
@@ -230,12 +333,7 @@ export async function renameLocalScore(
 				updatedAt: new Date().toISOString(),
 				score: { ...existing.score, title: clean },
 			};
-			meta = {
-				id: next.id,
-				title: next.title,
-				createdAt: next.createdAt,
-				updatedAt: next.updatedAt,
-			};
+			meta = metaFromRecord(next);
 			store.put(next);
 		};
 		tx.oncomplete = () => resolve(meta);
@@ -250,9 +348,87 @@ export async function duplicateLocalScore(id: string): Promise<string | null> {
 	const source = await getLocalScore(id);
 	if (!source) return null;
 	const copyId = newLocalScoreId();
-	await putLocalScore(copyId, {
-		...source.score,
-		title: `${source.title} (copy)`,
-	});
+	await putLocalScore(
+		copyId,
+		{
+			...source.score,
+			title: `${source.title} (copy)`,
+		},
+		{ tags: source.tags, folder: source.folder },
+	);
 	return copyId;
+}
+
+/**
+ * Mark a record as opened, without pretending it was edited.
+ *
+ * "Recent" means most recently opened, which is not the same as most recently
+ * saved: reading a score should not reorder the list by its old write time.
+ */
+export async function touchLocalScore(
+	id: string,
+): Promise<LocalScoreMeta | null> {
+	if (!hasIndexedDb()) return null;
+	const db = await openDb();
+	return new Promise<LocalScoreMeta | null>((resolve, reject) => {
+		const tx = db.transaction(STORE, "readwrite");
+		const store = tx.objectStore(STORE);
+		let meta: LocalScoreMeta | null = null;
+		const read = store.get(id);
+		read.onsuccess = () => {
+			const existing = read.result as LocalScoreRecord | undefined;
+			if (!existing) return;
+			const next: LocalScoreRecord = {
+				...existing,
+				openedAt: new Date().toISOString(),
+			};
+			meta = metaFromRecord(next);
+			store.put(next);
+		};
+		tx.oncomplete = () => resolve(meta);
+		tx.onerror = () =>
+			reject(tx.error ?? new Error("Could not update the score."));
+		tx.onabort = () => reject(tx.error ?? new Error("The update was aborted."));
+	});
+}
+
+/**
+ * Change the library-only facts on a record: tags and folder.
+ *
+ * These are not part of the score and do not make it dirty; the notes are the
+ * same before and after. The score's own title stays in step through rename.
+ */
+export async function setLocalScoreMeta(
+	id: string,
+	patch: { tags?: string[]; folder?: string | null },
+): Promise<LocalScoreMeta | null> {
+	if (!hasIndexedDb()) return null;
+	const db = await openDb();
+	return new Promise<LocalScoreMeta | null>((resolve, reject) => {
+		const tx = db.transaction(STORE, "readwrite");
+		const store = tx.objectStore(STORE);
+		let meta: LocalScoreMeta | null = null;
+		const read = store.get(id);
+		read.onsuccess = () => {
+			const existing = read.result as LocalScoreRecord | undefined;
+			if (!existing) return;
+			const next: LocalScoreRecord = {
+				...existing,
+				tags:
+					patch.tags !== undefined
+						? normalizeTags(patch.tags)
+						: normalizeTags(existing.tags),
+				folder:
+					patch.folder !== undefined
+						? normalizeFolder(patch.folder)
+						: normalizeFolder(existing.folder),
+			};
+			meta = metaFromRecord(next);
+			store.put(next);
+		};
+		tx.oncomplete = () => resolve(meta);
+		tx.onerror = () =>
+			reject(tx.error ?? new Error("Could not update the score."));
+		tx.onabort = () => reject(tx.error ?? new Error("The update was aborted."));
+	});
 }

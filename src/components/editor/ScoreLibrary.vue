@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { Copy, FolderOpen, Loader2, Pencil, Trash2 } from "lucide-vue-next";
+import {
+	ArrowUpDown,
+	Copy,
+	Folder,
+	FolderOpen,
+	Loader2,
+	Pencil,
+	Search,
+	Tag,
+	Trash2,
+} from "lucide-vue-next";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { toast } from "vue-sonner";
 
@@ -15,6 +25,8 @@ import {
 	getLocalScore,
 	listLocalScores,
 	renameLocalScore,
+	setLocalScoreMeta,
+	touchLocalScore,
 } from "@/lib/local-store";
 import {
 	type CloudScoreMeta,
@@ -43,6 +55,83 @@ const localScores = ref<LocalScoreMeta[]>([]);
 const localLoading = ref(true);
 const localError = ref<string | null>(null);
 const openingLocalId = ref<string | null>(null);
+
+/** Library filters; all of it is in-memory because a browser list is small. */
+type SortBy = "recent" | "updated" | "title" | "created";
+const search = ref("");
+const sortBy = ref<SortBy>("recent");
+const folderFilter = ref<"all" | "__unfiled__" | string>("all");
+
+const KEY_NAMES: Record<number, string> = {
+	[-7]: "C♭ major",
+	[-6]: "G♭ major",
+	[-5]: "D♭ major",
+	[-4]: "A♭ major",
+	[-3]: "E♭ major",
+	[-2]: "B♭ major",
+	[-1]: "F major",
+	0: "C major",
+	1: "G major",
+	2: "D major",
+	3: "A major",
+	4: "E major",
+	5: "B major",
+	6: "F♯ major",
+	7: "C♯ major",
+};
+
+const folders = computed(() =>
+	[
+		...new Set(
+			localScores.value
+				.map((meta) => meta.folder)
+				.filter((folder): folder is string => !!folder),
+		),
+	].sort((a, b) => a.localeCompare(b)),
+);
+const hasUnfiled = computed(() =>
+	localScores.value.some((meta) => !meta.folder),
+);
+
+const filteredLocal = computed(() => {
+	const query = search.value.trim().toLocaleLowerCase();
+	const list = localScores.value.filter((meta) => {
+		if (folderFilter.value === "__unfiled__" && meta.folder) return false;
+		if (
+			folderFilter.value !== "all" &&
+			folderFilter.value !== "__unfiled__" &&
+			meta.folder !== folderFilter.value
+		) {
+			return false;
+		}
+		if (!query) return true;
+		const haystack = [
+			meta.title,
+			meta.folder ?? "",
+			...(meta.tags ?? []),
+			...(meta.instruments ?? []),
+			meta.tempo ? `${meta.tempo} bpm` : "",
+			meta.keyFifths !== undefined ? (KEY_NAMES[meta.keyFifths] ?? "") : "",
+		]
+			.join(" ")
+			.toLocaleLowerCase();
+		return haystack.includes(query);
+	});
+	return [...list].sort((a, b) => {
+		switch (sortBy.value) {
+			case "title":
+				return a.title.localeCompare(b.title);
+			case "created":
+				return b.createdAt.localeCompare(a.createdAt);
+			case "updated":
+				return b.updatedAt.localeCompare(a.updatedAt);
+			default:
+				return (b.openedAt ?? b.updatedAt).localeCompare(
+					a.openedAt ?? a.updatedAt,
+				);
+		}
+	});
+});
 
 // The cloud half is optional: an unconfigured build still has a full library
 // on this device, so a missing backend is an explanation rather than an error.
@@ -90,6 +179,24 @@ function formatDate(iso: string): string {
 		dateStyle: "medium",
 		timeStyle: "short",
 	});
+}
+
+/** What the score is, in one line: Piano · 120 bpm · C major · 32 bars. */
+function formatMeta(meta: LocalScoreMeta): string {
+	const bits: string[] = [];
+	if (meta.instruments && meta.instruments.length > 0) {
+		bits.push(meta.instruments.join(" + "));
+	}
+	if (meta.tempo) bits.push(`${meta.tempo} bpm`);
+	if (meta.keyFifths !== undefined) {
+		bits.push(KEY_NAMES[meta.keyFifths] ?? `key ${meta.keyFifths}`);
+	}
+	if (meta.bars) bits.push(`${meta.bars} ${meta.bars === 1 ? "bar" : "bars"}`);
+	return bits.join(" · ");
+}
+
+function tagText(meta: LocalScoreMeta): string {
+	return (meta.tags ?? []).join(", ");
 }
 
 /** Same question the File menu asks before new, example, or imported scores. */
@@ -157,6 +264,9 @@ async function onOpenLocal(meta: LocalScoreMeta) {
 		cancelPendingAutosave();
 		store.markSaved();
 		setLastScore(record.id);
+		// Opening is not an edit; it only moves the record to the top of
+		// "Recent" without pretending the notes changed.
+		void touchLocalScore(record.id);
 		ui.announce(`Opened ${record.title}.`);
 		toast.success(`Opened "${record.title}"`);
 		emit("close");
@@ -211,6 +321,62 @@ async function onDuplicate(meta: LocalScoreMeta) {
 	} catch (err) {
 		toast.error(
 			err instanceof Error ? err.message : "Could not duplicate that score",
+		);
+	}
+}
+
+/** Tags are library facts, not score facts; editing them does not dirty it. */
+async function onEditTags(meta: LocalScoreMeta) {
+	const answer = prompt(
+		`Tags for "${meta.title}" (comma separated)`,
+		tagText(meta),
+	);
+	if (answer === null) return;
+	const tags = answer
+		.split(",")
+		.map((tag) => tag.trim())
+		.filter(Boolean);
+	try {
+		const updated = await setLocalScoreMeta(meta.id, { tags });
+		if (!updated) {
+			toast.error("That score is no longer on this device");
+			await refreshLocal();
+			return;
+		}
+		await refreshLocal();
+		ui.announce(updated.tags?.length ? "Tags updated." : "Tags cleared.");
+		toast.success("Tags updated");
+	} catch (err) {
+		toast.error(err instanceof Error ? err.message : "Could not update tags");
+	}
+}
+
+/** A folder is one name, shared by every score filed in it. */
+async function onEditFolder(meta: LocalScoreMeta) {
+	const answer = prompt(
+		`Folder for "${meta.title}" (leave empty to unfile)`,
+		meta.folder ?? "",
+	);
+	if (answer === null) return;
+	const folder = answer.trim() || null;
+	try {
+		const updated = await setLocalScoreMeta(meta.id, { folder });
+		if (!updated) {
+			toast.error("That score is no longer on this device");
+			await refreshLocal();
+			return;
+		}
+		// A filter pointing at a folder that no longer exists would hide
+		// everything; fall back to the full list.
+		if (folderFilter.value !== "all" && folderFilter.value !== "__unfiled__") {
+			folderFilter.value = "all";
+		}
+		await refreshLocal();
+		ui.announce(folder ? `Filed in ${folder}.` : "Removed from its folder.");
+		toast.success(folder ? `Filed in "${folder}"` : "Unfiled");
+	} catch (err) {
+		toast.error(
+			err instanceof Error ? err.message : "Could not file the score",
 		);
 	}
 }
@@ -296,6 +462,18 @@ watch(
 		if (user && tab.value === "cloud") void refreshCloud();
 	},
 );
+
+// A folder can disappear when its last score is deleted or refiled. A filter
+// pointing at it would hide the whole library, so return to the full list.
+watch(folders, (list) => {
+	if (
+		folderFilter.value !== "all" &&
+		folderFilter.value !== "__unfiled__" &&
+		!list.includes(folderFilter.value)
+	) {
+		folderFilter.value = "all";
+	}
+});
 </script>
 
 <template>
@@ -366,68 +544,185 @@ watch(
 				</p>
 			</div>
 
-			<ul v-else class="divide-y divide-rule">
-				<li
-					v-for="meta in localScores"
-					:key="meta.id"
-					class="flex items-center gap-1 py-1"
+			<template v-else>
+				<div class="mb-2 flex items-center gap-1.5">
+					<label class="relative min-w-0 flex-1">
+						<Search
+							class="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3"
+						/>
+						<input
+							v-model="search"
+							type="search"
+							class="field w-full py-1 pr-2 pl-7 text-[12px]"
+							placeholder="Search titles, tags, instruments"
+							aria-label="Search saved scores"
+						/>
+					</label>
+					<label class="flex shrink-0 items-center gap-1">
+						<ArrowUpDown class="h-3.5 w-3.5 text-ink-3" />
+						<select
+							v-model="sortBy"
+							class="field py-1 text-[11px]"
+							aria-label="Sort saved scores"
+						>
+							<option value="recent">Recent</option>
+							<option value="updated">Last saved</option>
+							<option value="title">Title</option>
+							<option value="created">Created</option>
+						</select>
+					</label>
+				</div>
+
+				<div
+					v-if="folders.length > 0 || hasUnfiled"
+					class="mb-2 flex flex-wrap gap-1"
+					role="group"
+					aria-label="Folders"
 				>
-					<div class="min-w-0 flex-1 px-2 py-1.5">
-						<div class="w-full truncate font-medium">
-							{{ meta.title }}
-							<span
-								v-if="meta.id === store.localId"
-								class="ml-1 text-[11px] font-normal text-rubric"
-							>
-								open now
-							</span>
+					<button
+						class="chip py-0.5 text-[10.5px]"
+						:class="{ 'chip-on': folderFilter === 'all' }"
+						:aria-pressed="folderFilter === 'all'"
+						@click="folderFilter = 'all'"
+					>
+						All
+					</button>
+					<button
+						v-if="hasUnfiled"
+						class="chip py-0.5 text-[10.5px]"
+						:class="{ 'chip-on': folderFilter === '__unfiled__' }"
+						:aria-pressed="folderFilter === '__unfiled__'"
+						@click="folderFilter = '__unfiled__'"
+					>
+						Unfiled
+					</button>
+					<button
+						v-for="folder in folders"
+						:key="folder"
+						class="chip py-0.5 text-[10.5px]"
+						:class="{ 'chip-on': folderFilter === folder }"
+						:aria-pressed="folderFilter === folder"
+						@click="folderFilter = folder"
+					>
+						{{ folder }}
+					</button>
+				</div>
+
+				<div
+					v-if="filteredLocal.length === 0"
+					class="py-8 text-center text-ink-3"
+				>
+					<p>No scores match this search or folder.</p>
+					<button
+						class="btn mt-3"
+						@click="
+							search = '';
+							folderFilter = 'all';
+						"
+					>
+						Clear the filters
+					</button>
+				</div>
+
+				<ul v-else class="divide-y divide-rule">
+					<li
+						v-for="meta in filteredLocal"
+						:key="meta.id"
+						class="flex items-center gap-0.5 py-1"
+					>
+						<div class="min-w-0 flex-1 px-2 py-1.5">
+							<div class="flex min-w-0 flex-wrap items-baseline gap-1">
+								<span class="truncate font-medium">{{ meta.title }}</span>
+								<span
+									v-if="meta.id === store.localId"
+									class="text-[11px] font-normal text-rubric"
+								>
+									open now
+								</span>
+								<span
+									v-if="meta.folder"
+									class="rounded-[2px] border border-rule-2 px-1 text-[10px] text-ink-3"
+								>
+									{{ meta.folder }}
+								</span>
+							</div>
+							<div class="truncate text-[11px] text-ink-3">
+								{{ formatMeta(meta) }}
+							</div>
+							<div v-if="meta.tags?.length" class="mt-0.5 flex flex-wrap gap-1">
+								<span
+									v-for="tag in meta.tags"
+									:key="tag"
+									class="rounded-[2px] bg-plate px-1 text-[10px] text-ink-3"
+								>
+									#{{ tag }}
+								</span>
+							</div>
+							<div class="text-[10.5px] text-ink-3">
+								Updated {{ formatDate(meta.updatedAt) }}
+							</div>
 						</div>
-						<div class="text-[11px] text-ink-3">
-							Updated {{ formatDate(meta.updatedAt) }}
-						</div>
-					</div>
-					<Loader2
-						v-if="openingLocalId === meta.id"
-						class="h-4 w-4 shrink-0 animate-spin text-ink-3"
-					/>
-					<button
-						class="btn btn-quiet btn-icon shrink-0"
-						:aria-label="`Open ${meta.title}`"
-						title="Open"
-						:disabled="openingLocalId !== null"
-						@click="onOpenLocal(meta)"
-					>
-						<FolderOpen class="h-3.5 w-3.5" />
-					</button>
-					<button
-						class="btn btn-quiet btn-icon shrink-0"
-						:aria-label="`Rename ${meta.title}`"
-						title="Rename"
-						:disabled="openingLocalId !== null"
-						@click="onRename(meta)"
-					>
-						<Pencil class="h-3.5 w-3.5" />
-					</button>
-					<button
-						class="btn btn-quiet btn-icon shrink-0"
-						:aria-label="`Duplicate ${meta.title}`"
-						title="Duplicate"
-						:disabled="openingLocalId !== null"
-						@click="onDuplicate(meta)"
-					>
-						<Copy class="h-3.5 w-3.5" />
-					</button>
-					<button
-						class="btn btn-quiet btn-danger btn-icon shrink-0"
-						:aria-label="`Delete ${meta.title} from this device`"
-						title="Delete"
-						:disabled="openingLocalId !== null"
-						@click="onDelete(meta)"
-					>
-						<Trash2 class="h-3.5 w-3.5" />
-					</button>
-				</li>
-			</ul>
+						<Loader2
+							v-if="openingLocalId === meta.id"
+							class="h-4 w-4 shrink-0 animate-spin text-ink-3"
+						/>
+						<button
+							class="btn btn-quiet btn-icon shrink-0"
+							:aria-label="`Open ${meta.title}`"
+							title="Open"
+							:disabled="openingLocalId !== null"
+							@click="onOpenLocal(meta)"
+						>
+							<FolderOpen class="h-3.5 w-3.5" />
+						</button>
+						<button
+							class="btn btn-quiet btn-icon shrink-0"
+							:aria-label="`Rename ${meta.title}`"
+							title="Rename"
+							:disabled="openingLocalId !== null"
+							@click="onRename(meta)"
+						>
+							<Pencil class="h-3.5 w-3.5" />
+						</button>
+						<button
+							class="btn btn-quiet btn-icon shrink-0"
+							:aria-label="`Duplicate ${meta.title}`"
+							title="Duplicate"
+							:disabled="openingLocalId !== null"
+							@click="onDuplicate(meta)"
+						>
+							<Copy class="h-3.5 w-3.5" />
+						</button>
+						<button
+							class="btn btn-quiet btn-icon shrink-0"
+							:aria-label="`Edit tags for ${meta.title}`"
+							title="Tags"
+							:disabled="openingLocalId !== null"
+							@click="onEditTags(meta)"
+						>
+							<Tag class="h-3.5 w-3.5" />
+						</button>
+						<button
+							class="btn btn-quiet btn-icon shrink-0"
+							:aria-label="`File ${meta.title} in a folder`"
+							title="Folder"
+							:disabled="openingLocalId !== null"
+							@click="onEditFolder(meta)"
+						>
+							<Folder class="h-3.5 w-3.5" />
+						</button>
+						<button
+							class="btn btn-quiet btn-danger btn-icon shrink-0"
+							:aria-label="`Delete ${meta.title} from this device`"
+							title="Delete"
+							:disabled="openingLocalId !== null"
+							@click="onDelete(meta)"
+						>
+							<Trash2 class="h-3.5 w-3.5" />
+						</button>
+					</li>
+				</ul>
+			</template>
 
 			<p
 				v-if="!cloudConfigured"
