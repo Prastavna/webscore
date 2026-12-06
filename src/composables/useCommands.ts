@@ -665,6 +665,36 @@ export function useCommands(): ComputedRef<Command[]> {
 					run: () => store.toggleArticulation(articulation.value),
 				});
 			}
+			list.push(
+				{
+					id: "chord-symbol",
+					title: store.currentChord
+						? "Change the chord symbol"
+						: "Write a chord symbol",
+					hint: store.currentChord
+						? `Currently ${store.currentChord}`
+						: "Stored at concert pitch; the chart transposes it",
+					section: "Expression",
+					keywords: "chord harmony symbol chart lead sheet changes",
+					disabled: !store.currentEvent,
+					run: () => {
+						const answer = prompt(
+							"Chord symbol (for example Cmaj7 or D/F♯)",
+							store.currentChord ?? "",
+						);
+						if (answer !== null) store.setChord(answer);
+					},
+				},
+				{
+					id: "chord-detect",
+					title: "Name the chord from these notes",
+					hint: "Writes the symbol the selected notes spell",
+					section: "Expression",
+					keywords: "chord detect name harmony symbol lead sheet",
+					disabled: !noteAtCursor || (current?.notes.length ?? 0) < 2,
+					run: () => store.detectChord(),
+				},
+			);
 		}
 
 		// ---- Move ----
@@ -1443,6 +1473,15 @@ export function useCommands(): ComputedRef<Command[]> {
 				primary: true,
 				keywords: "pdf paper sheet print dialog",
 				run: actions.downloadPdf,
+			},
+			{
+				id: "chart",
+				title: "Open the chord chart",
+				hint: "Lead sheet or chord chart, in the part's written key",
+				section: "File",
+				primary: true,
+				keywords: "chart chords lead sheet harmony changes lyrics view",
+				run: () => ui.openOverlay("chart"),
 			},
 		);
 

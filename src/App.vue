@@ -15,6 +15,7 @@ import { useUiStore } from "@/stores/ui";
 
 import AiComposeDialog from "./components/editor/AiComposeDialog.vue";
 import AudioImportDialog from "./components/editor/AudioImportDialog.vue";
+import ChartSheet from "./components/editor/ChartSheet.vue";
 import CommandPalette from "./components/editor/CommandPalette.vue";
 import FirstRunDialog from "./components/editor/FirstRunDialog.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
@@ -120,6 +121,7 @@ onMounted(() => {
 
 		<CommandPalette v-if="ui.overlay === 'palette'" @close="closeOverlay()" />
 		<ScoreLibrary v-if="ui.overlay === 'library'" @close="closeOverlay()" />
+		<ChartSheet v-if="ui.overlay === 'chart'" @close="closeOverlay()" />
 		<TemplateGallery
 			v-if="ui.overlay === 'templates'"
 			@close="closeOverlay()"

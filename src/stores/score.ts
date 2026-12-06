@@ -14,6 +14,7 @@ import {
 	splitBarAtEvent,
 	tidyMarks,
 } from "@/core/bars";
+import { chordTextFromNotes, normalizeChord } from "@/core/chord-symbol";
 import {
 	DRUMS,
 	type DrumDef,
@@ -334,6 +335,16 @@ export const useScoreStore = defineStore("score", {
 			return (
 				staffVoice(staff, state.cursor.voiceIndex)[state.cursor.eventIndex]
 					?.dynamic ?? null
+			);
+		},
+		/** The chord symbol on the event under the cursor, or null. */
+		currentChord(state): string | null {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			if (!staff) return null;
+			return (
+				staffVoice(staff, state.cursor.voiceIndex)[state.cursor.eventIndex]
+					?.chord ?? null
 			);
 		},
 		/** The articulations on the note under the cursor, in written order. */
@@ -1855,6 +1866,40 @@ export const useScoreStore = defineStore("score", {
 			} else {
 				event.lyrics = undefined;
 			}
+		},
+
+		/**
+		 * Write or clear the chord symbol on the note under the cursor.
+		 *
+		 * The text is stored at concert pitch, so the chart transposes with the
+		 * part rather than baking one player's key into the score.
+		 */
+		setChord(text: string) {
+			const event = this.currentEvent;
+			if (!event) return;
+			const chord = normalizeChord(text);
+			if ((event.chord ?? "") === chord) return;
+			this.snapshot(chord ? "Write a chord symbol" : "Remove the chord symbol");
+			event.chord = chord || undefined;
+		},
+
+		/** Suggest a symbol from the notes on the event and write it. */
+		detectChord() {
+			const event = this.currentEvent;
+			if (!event || event.notes.length < 2) {
+				toast.info("Select a chord of two or more notes to name it.");
+				return;
+			}
+			const chord = chordTextFromNotes(
+				event.notes.map((note) => note.midi),
+				this.score.keyFifths,
+			);
+			if (!chord) {
+				toast.info("Those notes do not spell a chord this can name.");
+				return;
+			}
+			this.setChord(chord);
+			toast.success(`Named the chord ${chord}`);
 		},
 
 		// ----- playback -----

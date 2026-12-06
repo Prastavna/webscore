@@ -30,6 +30,7 @@ import {
 } from "@/composables/useCommands";
 import { useScoreActions } from "@/composables/useScoreActions";
 import type { Grid } from "@/core/arrange";
+import { chordForDisplay, transposeChord } from "@/core/chord-symbol";
 import { nameChord } from "@/core/chords";
 import {
 	DRUMS,
@@ -55,6 +56,7 @@ import {
 	describeWrittenOffset,
 	midiFromName,
 	midiToName,
+	writtenKeyFifths,
 } from "@/core/pitch";
 import { formatSpeed, loopLabel } from "@/core/practice";
 import { DYNAMICS } from "@/core/sequence";
@@ -124,6 +126,18 @@ const transpositionNote = computed(() => {
 	const view = settings.concertPitch ? " Shown at concert pitch." : "";
 	return `Written ${describeWrittenOffset(offset)}.${view}`;
 });
+
+/** The offset the current part's chord symbols are drawn with. */
+const chordOffset = computed(() => store.displayOffsetFor(store.currentPart));
+
+/** The chord as it appears on the page, which is what the input edits. */
+const chordDisplay = computed(() =>
+	chordForDisplay(
+		store.currentChord ?? "",
+		chordOffset.value,
+		writtenKeyFifths(store.score.keyFifths, chordOffset.value),
+	),
+);
 
 /** The one it is played with now, resolved so a stale id shows as built-in. */
 const currentKitId = computed(
@@ -809,6 +823,20 @@ function setMasterVolume(e: Event) {
 
 function partVolumePercent(part: Part): number {
 	return Math.round((part.volume ?? 1) * 100);
+}
+
+// ----- charts -----
+// The input shows the written chord, the model stores the concert chord. A B♭
+// player typing the D they read writes a C into the file.
+
+function commitChord(e: Event) {
+	const input = e.target as HTMLInputElement;
+	const text = input.value.trim();
+	const concert = text
+		? transposeChord(text, -chordOffset.value, store.score.keyFifths)
+		: "";
+	store.setChord(concert);
+	input.value = chordDisplay.value;
 }
 </script>
 
@@ -1860,6 +1888,56 @@ function partVolumePercent(part: Part): number {
 			</template>
 			<p v-else class="text-[11px] leading-snug text-ink-3">
 				Select a note to write a dynamic, articulation, tie or slur.
+			</p>
+		</section>
+
+		<!-- Charts: chord symbols on the note, and the chart view. -->
+		<section v-if="!isDrumPart" class="min-w-[13rem] lg:min-w-0">
+			<div class="mb-1.5 flex items-center justify-between gap-2">
+				<h2 class="stamp">Charts</h2>
+				<button
+					class="btn btn-quiet h-6 px-1.5 text-[10.5px]"
+					title="Open the chord chart and lead-sheet view"
+					@click="ui.openOverlay('chart')"
+				>
+					Chart view
+				</button>
+			</div>
+			<label class="block">
+				<span class="field-label">Chord at this note</span>
+				<input
+					:value="chordDisplay"
+					class="field w-full text-[12px]"
+					placeholder="Cmaj7, D/F♯, N.C."
+					aria-label="Chord symbol on the selected note"
+					:disabled="!store.currentEvent"
+					@change="commitChord"
+					@keydown.enter.prevent="commitChord"
+				/>
+			</label>
+			<div class="mt-1 flex gap-1">
+				<button
+					class="btn flex-1 text-[11px]"
+					:disabled="
+						!store.currentEvent || (store.currentEvent.notes.length ?? 0) < 2
+					"
+					title="Name the notes on this event and write the symbol"
+					@click="store.detectChord()"
+				>
+					Name from notes
+				</button>
+				<button
+					class="btn btn-quiet text-[11px]"
+					:disabled="!store.currentChord"
+					title="Clear the chord symbol on this note"
+					@click="store.setChord('')"
+				>
+					Clear
+				</button>
+			</div>
+			<p class="mt-1 text-[10.5px] leading-snug text-ink-3">
+				Stored at concert pitch. The chart transposes with the part; the symbol
+				is a text label and does not change playback.
 			</p>
 		</section>
 

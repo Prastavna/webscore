@@ -1,6 +1,7 @@
 // MusicXML export (full) and best-effort import (score-partwise).
 
 import { measureLength } from "./bars";
+import { parseChord, transposeChord } from "./chord-symbol";
 import {
 	type DrumDef,
 	DRUMS,
@@ -32,7 +33,12 @@ import {
 	sliceMeasures,
 	staffVoices,
 } from "./model";
-import { findStringFret, toSoundingMidi, writtenKeyFifths } from "./pitch";
+import {
+	findStringFret,
+	pitchClassName,
+	toSoundingMidi,
+	writtenKeyFifths,
+} from "./pitch";
 
 const TYPE_NAMES: Record<Duration, string> = {
 	w: "whole",
@@ -227,6 +233,110 @@ function dynamicsXml(dynamic: Dynamic): string {
 		`<${dynamic}/>` +
 		"</dynamics></direction-type></direction>"
 	);
+}
+
+/** MusicXML's harmony kinds for the chord qualities this model knows. */
+const HARMONY_KINDS: Record<string, string> = {
+	"": "major",
+	m: "minor",
+	7: "dominant",
+	maj7: "major-seventh",
+	m7: "minor-seventh",
+	dim: "diminished",
+	aug: "augmented",
+	sus4: "suspended-fourth",
+	sus2: "suspended-second",
+	"6": "major-sixth",
+	m6: "minor-sixth",
+	dim7: "diminished-seventh",
+	"m7♭5": "half-diminished",
+	m7b5: "half-diminished",
+	"9": "dominant-ninth",
+	maj9: "major-ninth",
+	m9: "minor-ninth",
+	"7sus4": "dominant-suspended-fourth",
+};
+
+/** The inverse table, for reading a harmony element. */
+const HARMONY_SUFFIX: Record<string, string> = {
+	major: "",
+	minor: "m",
+	dominant: "7",
+	"major-seventh": "maj7",
+	"minor-seventh": "m7",
+	diminished: "dim",
+	augmented: "aug",
+	"suspended-fourth": "sus4",
+	"suspended-second": "sus2",
+	"major-sixth": "6",
+	"minor-sixth": "m6",
+	"diminished-seventh": "dim7",
+	"half-diminished": "m7♭5",
+	"dominant-ninth": "9",
+	"major-ninth": "maj9",
+	"minor-ninth": "m9",
+	"dominant-suspended-fourth": "7sus4",
+};
+
+/** Read a MusicXML `<harmony>` back into a chord symbol, in written pitch. */
+function readHarmony(el: Element): string | null {
+	const kindEl = el.querySelector("kind");
+	const printed = kindEl?.getAttribute("text")?.trim();
+	if (printed) return printed;
+	const step = text(el, "root > root-step");
+	if (!step) return null;
+	const alter = Number.parseInt(text(el, "root > root-alter") ?? "0", 10) || 0;
+	const accidental = alter > 0 ? "♯" : alter < 0 ? "♭" : "";
+	const kind = kindEl?.textContent?.trim() ?? "major";
+	const suffix = HARMONY_SUFFIX[kind] ?? "";
+	let symbol = `${step}${accidental}${suffix}`;
+	const bassStep = text(el, "bass > bass-step");
+	if (bassStep) {
+		const bassAlter =
+			Number.parseInt(text(el, "bass > bass-alter") ?? "0", 10) || 0;
+		symbol += `/${bassStep}${bassAlter > 0 ? "♯" : bassAlter < 0 ? "♭" : ""}`;
+	}
+	return symbol;
+}
+
+/**
+ * A chord symbol as MusicXML `<harmony>`.
+ *
+ * The symbol is stored at concert pitch and exported in the part's written
+ * pitch, the same as its notes. An unknown quality still exports its spelling
+ * as text, so another program shows what the person wrote rather than dropping
+ * the chord entirely.
+ */
+function harmonyXml(
+	chord: string,
+	writtenTranspose: number,
+	writtenKey: number,
+): string {
+	const shown = transposeChord(chord, writtenTranspose, writtenKey);
+	const parsed = parseChord(shown);
+	if (!parsed) return "";
+	const rootName = pitchClassName(parsed.root, writtenKey);
+	const step = rootName[0];
+	const alter = rootName[1] === "♯" ? 1 : rootName[1] === "♭" ? -1 : 0;
+	const kind = HARMONY_KINDS[parsed.suffix] ?? "other";
+	const root =
+		`<root><root-step>${step}</root-step>` +
+		(alter !== 0 ? `<root-alter>${alter}</root-alter>` : "") +
+		"</root>";
+	let bass = "";
+	if (parsed.bass !== undefined) {
+		const bassName = pitchClassName(parsed.bass, writtenKey);
+		const bassAlter = bassName[1] === "♯" ? 1 : bassName[1] === "♭" ? -1 : 0;
+		bass =
+			`<bass><bass-step>${bassName[0]}</bass-step>` +
+			(bassAlter !== 0 ? `<bass-alter>${bassAlter}</bass-alter>` : "") +
+			"</bass>";
+	}
+	const kindXml =
+		kind === "other"
+			? `<kind text="${esc(shown)}">other</kind>`
+			: `<kind text="${esc(shown)}">${kind}</kind>`;
+	return `<harmony>${root}${kindXml}${bass}</harmony>`;
 }
 
 /** A grace note: struck ahead of the beat, so it carries no duration. */
@@ -586,6 +696,7 @@ export function exportMusicXml(score: Score): string {
 		// showing, so the file opens in another program the way its player reads
 		// it. Drums have no transposition.
 		const writtenTranspose = isDrums ? 0 : writtenTransposeFor(part);
+		const writtenKey = writtenKeyFifths(score.keyFifths, writtenTranspose);
 		const keyFifths = writtenKeyFifths(score.keyFifths, writtenTranspose);
 		// Ties carry across barlines, so each staff and voice remembers which
 		// pitches the previous event left hanging into this measure. A tie never
@@ -660,6 +771,9 @@ export function exportMusicXml(score: Score): string {
 					for (const event of events) {
 						const lyricXml =
 							!event.rest && event.lyrics ? lyricsXml(event, voiceEvents) : "";
+						if (event.chord) {
+							lines.push(harmonyXml(event.chord, writtenTranspose, writtenKey));
+						}
 						if (!event.rest && event.notes.length > 0 && event.dynamic) {
 							lines.push(dynamicsXml(event.dynamic));
 						}
@@ -1007,6 +1121,8 @@ export function importMusicXml(xml: string): Score {
 			}
 			/** A dynamic direction applies to the next note on the same lane. */
 			const pendingDynamics = new Map<string, Dynamic>();
+			/** A harmony element applies to the next event in the measure. */
+			let pendingHarmony: string | null = null;
 			/** Written length of each lane in this measure, for a pickup. */
 			const measureLaneTicks = new Map<string, number>();
 			const isImplicitFirst =
@@ -1089,6 +1205,8 @@ export function importMusicXml(xml: string): Score {
 							if (Number.isFinite(value) && value >= 0) capo = value;
 						}
 					}
+				} else if (el.tagName === "harmony") {
+					pendingHarmony = readHarmony(el);
 				} else if (el.tagName === "barline") {
 					const location = el.getAttribute("location");
 					const repeat = el.querySelector("repeat");
@@ -1349,6 +1467,14 @@ export function importMusicXml(xml: string): Score {
 					if (dynamic) event.dynamic = dynamic;
 					const lyrics = readLyrics(el);
 					if (lyrics) event.lyrics = lyrics;
+					if (pendingHarmony) {
+						event.chord = transposeChord(
+							pendingHarmony,
+							-(declaredTranspose ?? 0),
+							score.keyFifths,
+						);
+						pendingHarmony = null;
+					}
 					events.push(event);
 				}
 			}

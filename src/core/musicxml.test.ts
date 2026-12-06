@@ -695,4 +695,22 @@ describe("musicxml bars and form export", () => {
 		expect(xml).toContain("<per-minute>90</per-minute>");
 		expect(xml).toContain('<sound tempo="90"/>');
 	});
+
+	it("writes chord symbols in the part's written key", () => {
+		const lead = event("lead", "w", 60);
+		lead.chord = "C";
+		const value = score([
+			{
+				id: "part-clarinet",
+				instrumentId: "clarinet",
+				name: "Clarinet",
+				writtenTranspose: 2,
+				staves: [staff("clarinet-staff", "treble", [lead])],
+			},
+		]);
+		const xml = exportMusicXml(value);
+		expect(xml).toContain("<harmony>");
+		expect(xml).toContain("<root-step>D</root-step>");
+		expect(xml).toContain('<kind text="D">major</kind>');
+	});
 });

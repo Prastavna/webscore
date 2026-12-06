@@ -12,7 +12,8 @@ export type OverlayId =
 	| "compose"
 	| "settings"
 	| "templates"
-	| "shortcuts";
+	| "shortcuts"
+	| "chart";
 
 interface UiState {
 	overlay: OverlayId | null;

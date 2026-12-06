@@ -43,6 +43,7 @@ import {
 
 import { MOD } from "@/composables/useCommands";
 import { barCount } from "@/core/bars";
+import { chordForDisplay } from "@/core/chord-symbol";
 import { performanceMeasures } from "@/core/form";
 import { getDrum, getInstrument, tuningFor } from "@/core/instruments";
 import {
@@ -367,6 +368,41 @@ function drawDynamics(
 		dynamics.preFormat();
 		dynamics.setContext(ctx).draw();
 	});
+}
+
+/**
+ * Draw chord symbols above a staff.
+ *
+ * The text is stored at concert pitch, so the same offset that moves the notes
+ * moves the chord. A chord and a note at the same tick sit over one another;
+ * the chord is centred on the notehead and kept on the first line above the
+ * staff rather than colliding with the notes.
+ */
+function drawChords(
+	ctx: RenderContext,
+	slice: IndexedEvent[],
+	staveNotes: StaveNote[],
+	stave: Stave,
+	writtenKey: number,
+	writtenOffset: number,
+) {
+	ctx.save();
+	ctx.setFont("IBM Plex Sans, system-ui", 11, "bold");
+	ctx.setFillStyle(INK);
+	const drawn = new Set<number>();
+	slice.forEach(({ event }, i) => {
+		if (!event.chord) return;
+		const text = chordForDisplay(event.chord, writtenOffset, writtenKey);
+		const x = staveNotes[i].getAbsoluteX();
+		const key = Math.round(x);
+		// Both voices can carry the same chord at the same tick; one label is
+		// enough, and two would look like a misprint.
+		if (drawn.has(key)) return;
+		drawn.add(key);
+		const width = ctx.measureText(text).width;
+		ctx.fillText(text, x - width / 2, stave.getYForLine(0) - 7);
+	});
+	ctx.restore();
 }
 
 /**
@@ -984,6 +1020,16 @@ function render() {
 							hasDynamics,
 							layer.voiceIndex,
 						);
+						if (!isDrums) {
+							drawChords(
+								ctx,
+								layer.slice,
+								layer.staveNotes,
+								stave,
+								partKeyFifths,
+								displayOffset,
+							);
+						}
 					}
 
 					for (const layer of layers) {
