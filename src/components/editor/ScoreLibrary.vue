@@ -9,6 +9,7 @@ import {
 	fetchCloudScore,
 	listCloudScores,
 } from "@/lib/scores";
+import { isCloudConfigured } from "@/lib/supabase";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -17,7 +18,10 @@ const emit = defineEmits<{ close: [] }>();
 
 const store = useScoreStore();
 const scores = ref<CloudScoreMeta[]>([]);
-const loading = ref(true);
+// A local-first library is a separate task; until then, a build without a
+// backend shows an explanation instead of asking a null client for rows.
+const cloudConfigured = isCloudConfigured;
+const loading = ref(cloudConfigured);
 const openingId = ref<string | null>(null);
 
 async function refresh() {
@@ -66,7 +70,9 @@ function formatDate(iso: string): string {
 	});
 }
 
-onMounted(refresh);
+onMounted(() => {
+	if (cloudConfigured) void refresh();
+});
 </script>
 
 <template>
@@ -76,8 +82,13 @@ onMounted(refresh);
 		width="max-w-lg"
 		@close="emit('close')"
 	>
+		<p v-if="!cloudConfigured" class="py-10 text-center text-ink-3">
+			Cloud sync is not configured in this build, so there is no cloud library
+			to show. Scores are saved on this device.
+		</p>
+
 		<div
-			v-if="loading"
+			v-else-if="loading"
 			class="flex items-center justify-center gap-2 py-10 text-ink-3"
 		>
 			<Loader2 class="h-4 w-4 animate-spin" /> Loading…

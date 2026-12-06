@@ -5,10 +5,21 @@ import { ref } from "vue";
 import {
 	getCurrentUser,
 	getSession,
+	isCloudConfigured,
 	signInWithGoogle,
 	supabase,
 	signOut as supabaseSignOut,
 } from "@/lib/supabase";
+
+const NOT_CONFIGURED =
+	"Cloud sync is not configured in this build. Scores are saved on this device.";
+
+/**
+ * The Supabase client is a singleton, so one auth listener is enough no matter
+ * how many times the store is created. This also keeps the subscription off
+ * module scope, where a build without a backend would have a null client.
+ */
+let subscribed = false;
 
 export const useAuthStore = defineStore("auth", () => {
 	const user = ref<User | null>(null);
@@ -16,7 +27,34 @@ export const useAuthStore = defineStore("auth", () => {
 	const loading = ref(false);
 	const error = ref<string | null>(null);
 
+	const cloudConfigured = isCloudConfigured;
+
+	function subscribeToAuthChanges() {
+		if (!supabase || subscribed) return;
+		subscribed = true;
+
+		supabase.auth.onAuthStateChange((event, newSession) => {
+			session.value = newSession;
+
+			if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+				void getCurrentUser().then(({ user: currentUser }) => {
+					user.value = currentUser;
+				});
+			} else if (event === "SIGNED_OUT") {
+				user.value = null;
+			}
+		});
+	}
+
 	const initAuth = async () => {
+		// Nothing to restore and nobody to call: leave the app in its local state.
+		if (!cloudConfigured) {
+			loading.value = false;
+			error.value = null;
+			return;
+		}
+
+		subscribeToAuthChanges();
 		loading.value = true;
 		error.value = null;
 
@@ -36,6 +74,11 @@ export const useAuthStore = defineStore("auth", () => {
 	};
 
 	const loginWithGoogle = async () => {
+		if (!cloudConfigured) {
+			error.value = NOT_CONFIGURED;
+			return;
+		}
+
 		loading.value = true;
 		error.value = null;
 
@@ -52,6 +95,11 @@ export const useAuthStore = defineStore("auth", () => {
 	};
 
 	const logout = async () => {
+		if (!cloudConfigured) {
+			error.value = NOT_CONFIGURED;
+			return;
+		}
+
 		loading.value = true;
 		error.value = null;
 
@@ -70,23 +118,12 @@ export const useAuthStore = defineStore("auth", () => {
 		}
 	};
 
-	supabase.auth.onAuthStateChange((event, newSession) => {
-		session.value = newSession;
-
-		if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
-			getCurrentUser().then(({ user: currentUser }) => {
-				user.value = currentUser;
-			});
-		} else if (event === "SIGNED_OUT") {
-			user.value = null;
-		}
-	});
-
 	return {
 		user,
 		session,
 		loading,
 		error,
+		cloudConfigured,
 		initAuth,
 		loginWithGoogle,
 		logout,

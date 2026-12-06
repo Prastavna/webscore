@@ -38,5 +38,6 @@ const handleSignOut = async () => {
 			{{ authStore.loading ? "Signing out…" : "Sign out" }}
 		</button>
 	</div>
-	<GoogleSignIn v-else />
+	<!-- No backend in this build means no account to show or offer. -->
+	<GoogleSignIn v-else-if="authStore.cloudConfigured" />
 </template>

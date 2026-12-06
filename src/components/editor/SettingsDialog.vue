@@ -5,7 +5,10 @@
 // — key, tempo, the parts themselves — stays on the rail, because it is part
 // of the music. What is left is a description of the person, and it lives in
 // this browser rather than in the score.
+import { computed } from "vue";
+
 import { INSTRUMENTS } from "@/core/instruments";
+import { useAuthStore } from "@/stores/auth";
 import {
 	RAIL_DEFAULT,
 	RAIL_MAX,
@@ -13,12 +16,25 @@ import {
 	useSettingsStore,
 } from "@/stores/settings";
 
+import GoogleSignIn from "../auth/GoogleSignIn.vue";
 import DialogShell from "../ui/DialogShell.vue";
 import AiKeyPanel from "./AiKeyPanel.vue";
 
 const emit = defineEmits<{ close: [] }>();
 
 const settings = useSettingsStore();
+const authStore = useAuthStore();
+
+const accountName = computed(
+	() =>
+		authStore.user?.user_metadata?.full_name ||
+		authStore.user?.email ||
+		"Signed in",
+);
+
+const handleSignOut = async () => {
+	await authStore.logout();
+};
 </script>
 
 <template>
@@ -93,6 +109,52 @@ const settings = useSettingsStore();
 					and use the arrow keys. On a narrow screen the rail sits across the
 					top instead and takes the full width.
 				</p>
+			</section>
+
+			<section>
+				<h3 class="stamp mb-1.5">Cloud</h3>
+				<p
+					v-if="!authStore.cloudConfigured"
+					class="text-[11.5px] leading-snug text-ink-3"
+				>
+					Cloud sync is not configured in this build. Scores are saved on this
+					device.
+				</p>
+
+				<template v-else-if="authStore.user">
+					<div class="flex items-center justify-between gap-2">
+						<span class="min-w-0 truncate text-[12px]">
+							{{ accountName }}
+						</span>
+						<button
+							class="btn shrink-0"
+							:disabled="authStore.loading"
+							@click="handleSignOut"
+						>
+							{{ authStore.loading ? "Signing out…" : "Sign out" }}
+						</button>
+					</div>
+					<p class="mt-1.5 text-[11.5px] leading-snug text-ink-3">
+						Cloud saving is on for this account. The library lists the scores
+						you have saved to it, alongside the copy kept in this browser.
+					</p>
+				</template>
+
+				<template v-else>
+					<p class="text-[11.5px] leading-snug text-ink-3">
+						Signing in is optional: it enables cloud saving on top of the copy
+						autosave already keeps in this browser.
+					</p>
+					<div class="mt-2">
+						<GoogleSignIn />
+					</div>
+					<p
+						v-if="authStore.error"
+						class="mt-1.5 text-[11.5px] leading-snug text-rubric"
+					>
+						{{ authStore.error }}
+					</p>
+				</template>
 			</section>
 
 			<section>

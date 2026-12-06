@@ -4,6 +4,9 @@ import { useAuthStore } from "@/stores/auth";
 const authStore = useAuthStore();
 
 const handleGoogleSignIn = async () => {
+	// A guard as well as a disabled state: an unconfigured build must never
+	// reach the client, even if this button is rendered by mistake.
+	if (!authStore.cloudConfigured) return;
 	await authStore.loginWithGoogle();
 };
 </script>
@@ -11,11 +14,21 @@ const handleGoogleSignIn = async () => {
 <template>
 	<button
 		class="btn btn-quiet h-7 shrink-0 px-2"
-		aria-label="Sign in with Google"
-		:disabled="authStore.loading"
+		:aria-label="
+			authStore.cloudConfigured
+				? 'Sign in with Google'
+				: 'Sign-in unavailable: cloud sync is not configured'
+		"
+		:title="
+			authStore.cloudConfigured
+				? undefined
+				: 'Cloud sync is not configured in this build.'
+		"
+		:disabled="authStore.loading || !authStore.cloudConfigured"
 		@click="handleGoogleSignIn"
 	>
-		<template v-if="authStore.loading">Signing in…</template>
+		<template v-if="!authStore.cloudConfigured">Sign-in unavailable</template>
+		<template v-else-if="authStore.loading">Signing in…</template>
 		<template v-else>
 			<svg class="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
 				<g transform="matrix(1, 0, 0, 1, 27.009001, -39.238998)">
