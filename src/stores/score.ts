@@ -83,6 +83,7 @@ import {
 	selectionRange as rangeOf,
 } from "@/core/selection";
 import { soundbank } from "@/core/soundbank";
+import { updateLocalScoreCloud } from "@/lib/local-store";
 import {
 	createCloudScore,
 	deleteCloudScore,
@@ -706,7 +707,12 @@ export const useScoreStore = defineStore("score", {
 		 * be a worse surprise than having no undo step at all. The cursor starts
 		 * at the top so the recovered music is the first thing in view.
 		 */
-		restoreLocal(score: Score, id: string) {
+		restoreLocal(
+			score: Score,
+			id: string,
+			cloudId: string | null = null,
+			cloudVersion: number | null = null,
+		) {
 			this.score = normalizeScore(score);
 			this.normalizeKits();
 			this.cursor = {
@@ -717,10 +723,10 @@ export const useScoreStore = defineStore("score", {
 			};
 			this.localId = id;
 			this.pendingRecovery = null;
-			// A local record is not a cloud row, and a recording belongs to the
-			// piece it was transcribed from, not to this one.
-			this.cloudId = null;
-			this.cloudVersion = null;
+			// A local record may still point at an explicit cloud copy; the
+			// recording belongs to the piece, not to this one.
+			this.cloudId = cloudId;
+			this.cloudVersion = cloudVersion;
 			this.cloudConflict = null;
 			this.cloudDirty = false;
 			this.clearSelection();
@@ -827,6 +833,13 @@ export const useScoreStore = defineStore("score", {
 				}
 				this.cloudDirty = false;
 				this.cloudConflict = null;
+				if (this.localId && this.cloudId) {
+					void updateLocalScoreCloud(
+						this.localId,
+						this.cloudId,
+						this.cloudVersion,
+					);
+				}
 				useDiagnosticsStore().record("cloud_saved", { created });
 				toast.success(`Saved "${this.score.title || "Untitled Score"}"`);
 			} catch (err) {
@@ -878,6 +891,13 @@ export const useScoreStore = defineStore("score", {
 				this.cloudVersion = result.version;
 				this.cloudConflict = null;
 				this.cloudDirty = false;
+				if (this.localId) {
+					void updateLocalScoreCloud(
+						this.localId,
+						this.cloudId,
+						this.cloudVersion,
+					);
+				}
 				toast.success("Overwrote the cloud copy with this device's version");
 			} catch (err) {
 				if (err instanceof CloudConflictError) {
@@ -919,6 +939,13 @@ export const useScoreStore = defineStore("score", {
 				this.cloudVersion = result.version;
 				this.cloudConflict = null;
 				this.cloudDirty = false;
+				if (this.localId) {
+					void updateLocalScoreCloud(
+						this.localId,
+						this.cloudId,
+						this.cloudVersion,
+					);
+				}
 				toast.success("Saved this device's copy as a new cloud score");
 			} catch (err) {
 				toast.error(err instanceof Error ? err.message : "Save failed");
@@ -960,6 +987,9 @@ export const useScoreStore = defineStore("score", {
 				this.cloudId = null;
 				this.cloudVersion = null;
 				this.cloudConflict = null;
+				if (this.localId) {
+					void updateLocalScoreCloud(this.localId, null, null);
+				}
 				toast.success("Removed the cloud copy; the device copy is unchanged");
 			} catch (err) {
 				toast.error(

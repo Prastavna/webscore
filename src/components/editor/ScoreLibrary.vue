@@ -28,6 +28,7 @@ import {
 	renameLocalScore,
 	setLocalScoreMeta,
 	touchLocalScore,
+	updateLocalScoreCloud,
 } from "@/lib/local-store";
 import {
 	type CloudScoreMeta,
@@ -260,6 +261,9 @@ async function onOpenLocal(meta: LocalScoreMeta) {
 		// that follow update the record instead of starting a second copy.
 		store.loadScore(record.score);
 		store.setLocalId(record.id);
+		store.cloudId = record.cloudId ?? null;
+		store.cloudVersion = record.cloudVersion ?? null;
+		store.cloudConflict = null;
 		// Replacing the score looks like an edit to autosave's watcher. It is
 		// not: the record already holds exactly this score, so drop the write it
 		// queued and leave the record's updated time alone.
@@ -447,10 +451,14 @@ async function onDeleteCloud(meta: CloudScoreMeta) {
 	try {
 		await deleteCloudScore(meta.id);
 		cloudScores.value = cloudScores.value.filter((s) => s.id !== meta.id);
-		if (store.cloudId === meta.id) store.cloudId = null;
-		if (store.cloudId === null) {
+		const wasCurrent = store.cloudId === meta.id;
+		if (wasCurrent) store.cloudId = null;
+		if (wasCurrent) {
 			store.cloudVersion = null;
 			store.cloudConflict = null;
+			if (store.localId) {
+				void updateLocalScoreCloud(store.localId, null, null);
+			}
 		}
 		ui.announce(`Deleted ${meta.title} from the cloud.`);
 		toast.success(`Deleted "${meta.title}"`);

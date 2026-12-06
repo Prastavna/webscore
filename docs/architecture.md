@@ -19,7 +19,7 @@ the map for changing it.
 | Audio transcription | Basic Pitch + TensorFlow.js | Loaded lazily, runs locally |
 | AI | Anthropic SDK | Called directly from the page with a user key |
 | Optional cloud | Supabase | Auth, Postgres row per score, RLS |
-| Tests | Vitest (via Vite+) and Playwright | 239 unit tests in 29 files; nineteen Playwright paths |
+| Tests | Vitest (via Vite+) and Playwright | 241 unit tests in 29 files; nineteen Playwright paths |
 | Offline shell | Web app manifest + service worker | Production only; caches chunks and fonts |
 
 ## Commands
@@ -1013,7 +1013,7 @@ programming errors.
 
 ## Tests and CI
 
-- Unit tests are colocated with modules and run through Vite+'s Vitest: 239
+- Unit tests are colocated with modules and run through Vite+'s Vitest: 241
   tests across 29 files. The suite covers arrangement/quantization in
   `core/arrange.test.ts`; WAV duration and filenames in
   `core/audio-export.test.ts`; bars, rests and mark shifting in

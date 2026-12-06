@@ -86,7 +86,7 @@ plus optional AI is what makes it more than a generic staff editor.
 | Cloud | Optional Supabase save (Google sign-in), per-score opt-in, version conflicts, history restore, account export/delete | Safe and optional; remote path needs a project to verify |
 | Editing | Cursor entry, range selection, shift-click, copy/cut/paste/duplicate across parts, undo/redo with a byte cap, voices, bar operations | Everyday editing is covered; no multi-lane selection |
 | Accessibility | Skip link, live cursor announcements, text score view, AA contrast test, coarse-pointer targets, focus-trapped dialogs | Audited against the M5 bar; not a formal third-party audit |
-| Quality | 239 unit tests in 29 files, nineteen Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
+| Quality | 241 unit tests in 29 files, nineteen Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
 
 ### 1.3 What is working well
 

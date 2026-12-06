@@ -241,7 +241,7 @@ browser's print dialog makes the PDF. The
 The rest of this README is a set of essays on the parts that were hardest to get
 right: transcription, sound, MIDI, settings and the bring-your-own-key AI.
 
-CI runs `vp check`, 239 unit tests across 29 files, a production build and
+CI runs `vp check`, 241 unit tests across 29 files, a production build and
 nineteen Playwright paths — note entry and MusicXML round trip, writing on either
 piano hand, a second voice, form marks and a pickup, print pagination, the
 first-run and full template shelves, a real WAV render, practice/mixer controls,

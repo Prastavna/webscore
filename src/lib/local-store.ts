@@ -53,6 +53,10 @@ export interface LocalScoreMeta {
 	keyFifths?: number;
 	/** Written bars in the longest part. */
 	bars?: number;
+	/** Supabase row behind this score, when it has an explicit cloud copy. */
+	cloudId?: string | null;
+	/** The row version this device last saw, for conflict detection. */
+	cloudVersion?: number | null;
 }
 
 /** What a caller may set when creating or updating a record. */
@@ -60,6 +64,8 @@ export interface LocalScoreMetaInput {
 	tags?: string[];
 	folder?: string | null;
 	openedAt?: string;
+	cloudId?: string | null;
+	cloudVersion?: number | null;
 }
 
 /** A score and the bookkeeping that lets it be found again. */
@@ -217,6 +223,8 @@ export function metaFromRecord(record: LocalScoreRecord): LocalScoreMeta {
 		tempo: record.tempo ?? facts.tempo,
 		keyFifths: record.keyFifths ?? facts.keyFifths,
 		bars: record.bars ?? facts.bars,
+		cloudId: record.cloudId ?? null,
+		cloudVersion: record.cloudVersion ?? null,
 	};
 }
 
@@ -281,6 +289,14 @@ export async function putLocalScore(
 					meta.folder !== undefined
 						? normalizeFolder(meta.folder)
 						: normalizeFolder(existing?.folder),
+				cloudId:
+					meta.cloudId !== undefined
+						? meta.cloudId
+						: (existing?.cloudId ?? null),
+				cloudVersion:
+					meta.cloudVersion !== undefined
+						? meta.cloudVersion
+						: (existing?.cloudVersion ?? null),
 				...describeScore(plain),
 				score: plain,
 			};
@@ -393,14 +409,19 @@ export async function touchLocalScore(
 }
 
 /**
- * Change the library-only facts on a record: tags and folder.
+ * Change the library-only facts on a record: tags, folder and cloud identity.
  *
  * These are not part of the score and do not make it dirty; the notes are the
  * same before and after. The score's own title stays in step through rename.
  */
 export async function setLocalScoreMeta(
 	id: string,
-	patch: { tags?: string[]; folder?: string | null },
+	patch: {
+		tags?: string[];
+		folder?: string | null;
+		cloudId?: string | null;
+		cloudVersion?: number | null;
+	},
 ): Promise<LocalScoreMeta | null> {
 	if (!hasIndexedDb()) return null;
 	const db = await openDb();
@@ -422,6 +443,14 @@ export async function setLocalScoreMeta(
 					patch.folder !== undefined
 						? normalizeFolder(patch.folder)
 						: normalizeFolder(existing.folder),
+				cloudId:
+					patch.cloudId !== undefined
+						? patch.cloudId
+						: (existing.cloudId ?? null),
+				cloudVersion:
+					patch.cloudVersion !== undefined
+						? patch.cloudVersion
+						: (existing.cloudVersion ?? null),
 			};
 			meta = metaFromRecord(next);
 			store.put(next);
@@ -431,4 +460,13 @@ export async function setLocalScoreMeta(
 			reject(tx.error ?? new Error("Could not update the score."));
 		tx.onabort = () => reject(tx.error ?? new Error("The update was aborted."));
 	});
+}
+
+/** Remember which cloud row a local record belongs to, after a save. */
+export async function updateLocalScoreCloud(
+	id: string,
+	cloudId: string | null,
+	cloudVersion: number | null,
+): Promise<LocalScoreMeta | null> {
+	return setLocalScoreMeta(id, { cloudId, cloudVersion });
 }

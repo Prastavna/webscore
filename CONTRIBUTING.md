@@ -95,7 +95,7 @@ Keep that behaviour explicit if you touch either side.
 
 ## Testing expectations
 
-- Add unit tests next to the module (`src/**/*.test.ts`). There are 239 tests
+- Add unit tests next to the module (`src/**/*.test.ts`). There are 241 tests
   across 29 files. They cover arrangement/quantization, WAV planning, bars and
   rests, chord parsing, form order, page planning, mix rules, range selection
   and paste adaptation, the undo byte budget, selection prompts, cloud versions,

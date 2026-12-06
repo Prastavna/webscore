@@ -70,6 +70,24 @@ describe("score metadata", () => {
 			tempo: 108,
 			keyFifths: -3,
 			bars: 8,
+			cloudId: null,
+			cloudVersion: null,
+		});
+	});
+
+	it("carries an explicit cloud identity with the local record", () => {
+		const record: LocalScoreRecord = {
+			id: "cloud-linked",
+			title: "Linked",
+			createdAt: "2026-01-01T00:00:00.000Z",
+			updatedAt: "2026-01-02T00:00:00.000Z",
+			cloudId: "row-9",
+			cloudVersion: 4,
+			score: score(),
+		};
+		expect(metaFromRecord(record)).toMatchObject({
+			cloudId: "row-9",
+			cloudVersion: 4,
 		});
 	});
 });

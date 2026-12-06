@@ -101,7 +101,10 @@ export async function saveStoreToLocal(store: ScoreStore): Promise<boolean> {
 	const snapshot = JSON.stringify(store.score);
 	store.markSaving();
 	try {
-		await putLocalScore(id, store.score);
+		await putLocalScore(id, store.score, {
+			cloudId: store.cloudId,
+			cloudVersion: store.cloudVersion,
+		});
 		failureNotified = false;
 		// A restore can land while the write is in flight. It owns the identity
 		// now, and the score no longer matches what this write committed.
@@ -141,7 +144,12 @@ export function useAutosave() {
 
 	async function restoreRecord(record: LocalScoreRecord) {
 		restoring = true;
-		store.restoreLocal(record.score, record.id);
+		store.restoreLocal(
+			record.score,
+			record.id,
+			record.cloudId ?? null,
+			record.cloudVersion ?? null,
+		);
 		// The deep watcher runs on the pre-render flush, which `nextTick`
 		// waits past. Only then is it safe to call the restore settled.
 		await nextTick();

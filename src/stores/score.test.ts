@@ -106,6 +106,14 @@ describe("score history storage identity", () => {
 		expect(store.localId).toBe("local-recovered");
 		expect(store.cloudId).toBeNull();
 	});
+
+	it("restores the cloud link stored on a local record", () => {
+		const store = useScoreStore();
+		store.restoreLocal(score("Linked"), "local-linked", "row-2", 6);
+		expect(store.localId).toBe("local-linked");
+		expect(store.cloudId).toBe("row-2");
+		expect(store.cloudVersion).toBe(6);
+	});
 });
 
 describe("score staves", () => {
