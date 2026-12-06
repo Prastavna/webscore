@@ -28,6 +28,10 @@ export default defineConfig({
 		rules: { "vite-plus/prefer-vite-plus-imports": "error" },
 		options: { typeAware: true, typeCheck: true },
 	},
+	test: {
+		// Playwright owns e2e/; Vitest runs the unit tests colocated in src.
+		include: ["src/**/*.test.ts"],
+	},
 	plugins: lazyPlugins(() => [vue(), vueDevTools(), tailwindcss()]),
 	resolve: {
 		alias: [

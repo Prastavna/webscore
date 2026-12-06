@@ -7,7 +7,10 @@
 		"dev": "vp dev",
 		"build": "vue-tsc -b && vp build",
 		"preview": "vp preview",
-		"check:fix": "vp check --fix"
+		"check": "vp check",
+		"check:fix": "vp check --fix",
+		"test": "vp test run",
+		"test:e2e": "playwright test"
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "^0.115.0",
@@ -28,6 +31,7 @@
 		"vue-sonner": "^1.3.2"
 	},
 	"devDependencies": {
+		"@playwright/test": "^1.65.2",
 		"@vitejs/plugin-vue": "^6.0.8",
 		"@vue/tsconfig": "^0.7.0",
 		"typescript": "~5.7.2",

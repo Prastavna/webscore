@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+  workflow_dispatch:
+
+# CI only reads the repository; deployment lives in deploy.yml on main.
+permissions:
+  contents: read
+
+# A new push supersedes an older run for the same branch or pull request.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  quality:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      # Resolves vp from the package.json vite-plus pin and brings the runtime
+      # and package manager the project declares in devEngines (bun).
+      - uses: voidzero-dev/setup-vp@v1.16.1
+        with:
+          cache: true
+
+      - name: Install dependencies
+        run: vp install
+
+      - name: Format, lint and type check
+        run: vp check
+
+      - name: Unit tests
+        run: vp test run
+
+      - name: Build
+        run: vp run build
+        env:
+          BASE_PATH: /
+
+      - name: Install Chromium
+        run: bunx playwright install --with-deps chromium
+
+      - name: Smoke test
+        run: bunx playwright test
+
+      # Keep the HTML report and traces when a failure needs reading.
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: playwright-report/
+          retention-days: 7
+          if-no-files-found: ignore

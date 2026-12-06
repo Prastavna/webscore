@@ -1,0 +1,103 @@
+/// <reference types="node" />
+
+import { readFile } from "node:fs/promises";
+
+import { type Page, expect, test } from "@playwright/test";
+
+const SCORE = "#score";
+
+/**
+ * The number of written notes, not symbols. An empty measure still draws a
+ * whole-bar rest as a .vf-stavenote, so stems are the honest count: rests have
+ * none, and every quarter note here gets its own.
+ */
+function noteCount(page: Page): Promise<number> {
+	return page.locator(`${SCORE} svg .vf-stem`).count();
+}
+
+/**
+ * Later builds may open on a first-run instrument picker or a recovery prompt.
+ * This smoke test is about the editor, so step past such a gate when it exists.
+ */
+async function dismissStartupUi(page: Page) {
+	const dialog = page.getByRole("dialog");
+	if ((await dialog.count()) === 0) return;
+	const dismiss = dialog
+		.getByRole("button", { name: /not now|skip|dismiss|later|close/i })
+		.first();
+	if (await dismiss.isVisible().catch(() => false)) {
+		await dismiss.click();
+	} else {
+		await page.keyboard.press("Escape");
+	}
+}
+
+test("type notes, undo, export MusicXML, import MusicXML", async ({ page }) => {
+	// Writing makes the score dirty, so replacing it on import asks to confirm.
+	// This path means to replace it; accept any such prompt rather than guess
+	// at the wording of a guard that may change.
+	page.on("dialog", (dialog) => void dialog.accept());
+
+	await page.goto("/");
+	await expect(page.locator(SCORE)).toBeVisible();
+	await dismissStartupUi(page);
+
+	// ----- Write a few notes -----
+	// Click the first bar so the cursor is somewhere definite, then use the
+	// same letter keys a person would. The score region owns the keyboard.
+	await page.locator(SCORE).click({ position: { x: 80, y: 60 } });
+	await page.keyboard.press("c");
+	await page.keyboard.press("d");
+	await page.keyboard.press("e");
+
+	await expect.poll(() => noteCount(page)).toBe(3);
+	await expect(page.locator(`${SCORE} .vf-stavenote`).first()).toBeVisible();
+
+	// ----- Undo, then redo -----
+	await page.keyboard.press("Control+z");
+	await expect.poll(() => noteCount(page)).toBe(2);
+
+	await page.keyboard.press("Control+y");
+	await expect.poll(() => noteCount(page)).toBe(3);
+
+	// ----- Export MusicXML -----
+	await page.getByRole("button", { name: "Run a command" }).click();
+	const paletteSearch = page.getByRole("combobox", {
+		name: "Search commands",
+	});
+	await paletteSearch.fill("Export MusicXML");
+
+	const downloadPromise = page.waitForEvent("download");
+	await page
+		.getByRole("option", { name: /Export MusicXML/ })
+		.first()
+		.click();
+	const download = await downloadPromise;
+
+	expect(download.suggestedFilename()).toMatch(/\.musicxml$/);
+	const downloadPath = await download.path();
+	expect(downloadPath).not.toBeNull();
+	const xml = await readFile(downloadPath as string, "utf8");
+	expect(xml.length).toBeGreaterThan(0);
+	expect(xml).toContain("<score-partwise");
+	expect(xml).toContain("<step>C</step>");
+
+	// ----- Import MusicXML -----
+	await page.getByRole("button", { name: "Run a command" }).click();
+	await paletteSearch.fill("Import MusicXML");
+
+	const chooserPromise = page.waitForEvent("filechooser");
+	await page
+		.getByRole("option", { name: /Import MusicXML/ })
+		.first()
+		.click();
+	const chooser = await chooserPromise;
+	await chooser.setFiles("e2e/fixtures/simple.musicxml");
+
+	await expect(page.getByLabel("Score title")).toHaveValue("Smoke Import");
+	await expect(
+		page.locator("[data-sonner-toast]").filter({ hasText: "Imported" }),
+	).toBeVisible();
+	// Four quarter notes arrive; the empty bar after them draws a rest, no stem.
+	await expect.poll(() => noteCount(page)).toBe(4);
+});

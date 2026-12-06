@@ -38,3 +38,7 @@ client_secret_*.json
 
 # Supabase
 supabase/.temp
+
+# Playwright
+test-results/
+playwright-report/
