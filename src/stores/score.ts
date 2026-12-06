@@ -16,6 +16,11 @@ import {
 } from "@/core/bars";
 import { chordTextFromNotes, normalizeChord } from "@/core/chord-symbol";
 import {
+	MAX_HISTORY_ENTRIES,
+	MAX_HISTORY_BYTES,
+	trimHistory,
+} from "@/core/history";
+import {
 	DRUMS,
 	type DrumDef,
 	drumForDeviceNote,
@@ -211,7 +216,6 @@ function makeDefaultScore(
 	};
 }
 
-const MAX_UNDO = 100;
 const FRET_BUFFER_MS = 600;
 
 /**
@@ -603,7 +607,11 @@ export const useScoreStore = defineStore("score", {
 				localId: this.localId,
 				cloudId: this.cloudId,
 			});
-			if (this.undoStack.length > MAX_UNDO) this.undoStack.shift();
+			this.undoStack = trimHistory(
+				this.undoStack,
+				MAX_HISTORY_ENTRIES,
+				MAX_HISTORY_BYTES,
+			);
 			this.redoStack = [];
 		},
 		undo() {
@@ -615,6 +623,11 @@ export const useScoreStore = defineStore("score", {
 				localId: this.localId,
 				cloudId: this.cloudId,
 			});
+			this.redoStack = trimHistory(
+				this.redoStack,
+				MAX_HISTORY_ENTRIES,
+				MAX_HISTORY_BYTES,
+			);
 			this.score = JSON.parse(entry.snapshot);
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;
@@ -631,6 +644,11 @@ export const useScoreStore = defineStore("score", {
 				localId: this.localId,
 				cloudId: this.cloudId,
 			});
+			this.undoStack = trimHistory(
+				this.undoStack,
+				MAX_HISTORY_ENTRIES,
+				MAX_HISTORY_BYTES,
+			);
 			this.score = JSON.parse(entry.snapshot);
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;

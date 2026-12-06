@@ -4,6 +4,8 @@
 // same clone: the SVG goes straight to disk, the PNG is that SVG drawn into a
 // canvas. Everything here is browser-only; no `document` is touched until an
 // export function is called, which keeps the module safe to import in tests.
+import { renderFullScore } from "@/lib/render-bus";
+
 const SVG_NS = "http://www.w3.org/2000/svg";
 const INK = "#16181d";
 const PAPER = "#ffffff";
@@ -84,6 +86,9 @@ function prepareClone(fontCss?: string): {
 	width: number;
 	height: number;
 } {
+	// Draw every system before cloning; the editor may have drawn only the
+	// window around the viewport.
+	renderFullScore();
 	const source = renderedScoreSvg();
 	const { width, height } = scoreSize(source);
 	const svg = source.cloneNode(true) as SVGSVGElement;

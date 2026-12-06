@@ -57,6 +57,7 @@ import {
 	staffVoices,
 } from "@/core/model";
 import { midiToVexKey, vexKeySignature, writtenKeyFifths } from "@/core/pitch";
+import { registerFullRenderer } from "@/lib/render-bus";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -157,6 +158,17 @@ let eventBoxes: EventBox[] = [];
 let measureBoxes: MeasureBox[] = [];
 let tickSpans: TickSpan[] = [];
 let drawnNotes = new Map<string, DrawnNote>();
+/**
+ * One-shot switch for output. The score normally draws only the systems near
+ * the viewport; print and image export need every system in the DOM.
+ */
+let renderEverything = false;
+/** Half a viewport of margin, so a scroll does not show a blank system first. */
+const WINDOW_BUFFER_PX = 320;
+let renderedFirstSystem = 0;
+let renderedLastSystem = 0;
+let lastSystemHeight = 0;
+let lastMeasuresPerSystem = 1;
 
 // Rubric red: the colour reserved for "where you are". Ink for everything the
 // engraver would have punched, grey for the parts you are not editing.
@@ -797,6 +809,49 @@ function render() {
 	const systemCount = Math.ceil(measureCount / measuresPerSystem);
 	const totalHeight = systemCount * systemHeight + 40;
 
+	// The editor is a long, scrollable score. Drawing every system on every
+	// change is what made a 96-bar, six-part score take seconds to move through,
+	// so only the systems near the viewport are engraved. The caret and any
+	// selection end are always included, and output asks for one full pass.
+	const full = renderEverything;
+	renderEverything = false;
+	const viewportTop = -el.getBoundingClientRect().top;
+	const viewportBottom = viewportTop + (window.innerHeight || 900);
+	let firstSystem = full
+		? 0
+		: Math.max(
+				0,
+				Math.floor((viewportTop - WINDOW_BUFFER_PX - 10) / systemHeight),
+			);
+	let lastSystem = full
+		? systemCount - 1
+		: Math.min(
+				systemCount - 1,
+				Math.floor((viewportBottom + WINDOW_BUFFER_PX - 10) / systemHeight),
+			);
+	const includeMeasure = (measure: number) => {
+		const system = Math.max(
+			0,
+			Math.min(systemCount - 1, Math.floor(measure / measuresPerSystem)),
+		);
+		firstSystem = Math.min(firstSystem, system);
+		lastSystem = Math.max(lastSystem, system);
+	};
+	includeMeasure(store.currentMeasure);
+	const selectedBars = store.selectionMeasures;
+	if (selectedBars) {
+		includeMeasure(selectedBars.startMeasure);
+		includeMeasure(selectedBars.endMeasure);
+	}
+	if (lastSystem < firstSystem) {
+		firstSystem = Math.max(0, lastSystem);
+		lastSystem = Math.min(systemCount - 1, firstSystem);
+	}
+	renderedFirstSystem = firstSystem;
+	renderedLastSystem = lastSystem;
+	lastSystemHeight = systemHeight;
+	lastMeasuresPerSystem = measuresPerSystem;
+
 	// The print sheet crops this drawing into pages instead of engraving a
 	// second time, so it needs the geometry rather than the DOM's opinion of it.
 	// The count leaves out the blank measure kept for appending: a last written
@@ -807,6 +862,10 @@ function render() {
 	el.dataset.systemCount = String(
 		Math.max(1, Math.ceil(barCount(score) / measuresPerSystem)),
 	);
+	el.dataset.renderedSystems = String(
+		Math.max(0, lastSystem - firstSystem + 1),
+	);
+	el.dataset.firstRenderedSystem = String(firstSystem);
 
 	const renderer = new Renderer(el, Renderer.Backends.SVG);
 	renderer.resize(width, totalHeight);
@@ -838,6 +897,7 @@ function render() {
 	})();
 
 	for (let sys = 0; sys < systemCount; sys++) {
+		if (sys < firstSystem || sys > lastSystem) continue;
 		const firstMeasure = sys * measuresPerSystem;
 		const lastMeasure = Math.min(
 			firstMeasure + measuresPerSystem,
@@ -1412,6 +1472,7 @@ function updatePlayhead() {
 }
 
 let resizeObserver: ResizeObserver | null = null;
+let unregisterFullRenderer: (() => void) | null = null;
 let renderQueued = false;
 function queueRender() {
 	if (renderQueued) return;
@@ -1422,12 +1483,46 @@ function queueRender() {
 	});
 }
 
+/**
+ * A scroll only needs a redraw when the set of visible systems changes. The
+ * score can be tens of thousands of pixels tall; redrawing on every scroll
+ * event would make the page fight the wheel.
+ */
+function onScroll() {
+	const el = container.value;
+	if (!el || lastSystemHeight <= 0) return;
+	const viewportTop = -el.getBoundingClientRect().top;
+	const viewportBottom = viewportTop + (window.innerHeight || 900);
+	const first = Math.max(
+		0,
+		Math.floor((viewportTop - WINDOW_BUFFER_PX - 10) / lastSystemHeight),
+	);
+	const last = Math.floor(
+		(viewportBottom + WINDOW_BUFFER_PX - 10) / lastSystemHeight,
+	);
+	if (first !== renderedFirstSystem || last !== renderedLastSystem) {
+		queueRender();
+	}
+}
+
 onMounted(() => {
 	nextTick(render);
 	resizeObserver = new ResizeObserver(queueRender);
 	if (container.value) resizeObserver.observe(container.value);
+	unregisterFullRenderer = registerFullRenderer(() => {
+		renderEverything = true;
+		render();
+	});
+	window.addEventListener("scroll", onScroll, {
+		passive: true,
+		capture: true,
+	});
 });
-onBeforeUnmount(() => resizeObserver?.disconnect());
+onBeforeUnmount(() => {
+	resizeObserver?.disconnect();
+	unregisterFullRenderer?.();
+	window.removeEventListener("scroll", onScroll, { capture: true });
+});
 
 watch(() => store.score, queueRender, { deep: true });
 watch(() => store.cursor, updateEmphasis, { deep: true });

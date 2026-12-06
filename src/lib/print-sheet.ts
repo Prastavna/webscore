@@ -13,6 +13,7 @@ import {
 	type ResolvedLayout,
 } from "@/core/layout";
 import type { Score } from "@/core/model";
+import { renderFullScore } from "@/lib/render-bus";
 
 const PRINT_ROOT_ID = "print-pages";
 const PRINT_STYLE_ID = "print-page-style";
@@ -126,6 +127,9 @@ function pageFooter(page: number, total: number): HTMLElement {
  */
 export function preparePrintPages(score: Score): boolean {
 	clearPrintPages();
+	// The editor may have drawn only the systems near the viewport. Paper needs
+	// every system, so ask for one complete pass before cloning the SVG.
+	renderFullScore();
 	const svg = document.querySelector<SVGSVGElement>("#score svg");
 	const geometry = readGeometry();
 	if (!svg || !geometry) return false;
