@@ -4,19 +4,23 @@ WebScore is a notation and tab editor that runs in a browser tab. You write with
 the keyboard, hear the score back, and keep it on your own device. No account,
 installation or upload is required.
 
-This guide describes the current M1 feature set: six instruments, one staff per
-part, and a local-first file you own. Where something is deliberately not built
-yet, it says so rather than describing a feature that is not there.
+This guide describes the current M2 feature set: nine instruments, a piano
+grand staff, lyrics, alternate tunings and a fuller drum kit, and a local-first
+file you own. Where something is deliberately not built yet, it says so rather
+than describing a feature that is not there.
 
 ## Getting started
 
 Open the app. The first time, a **What do you play?** dialog asks you to pick an
-instrument before you write anything:
+instrument before you write anything. The cards are grouped by the families in
+the instrument registry:
 
-- **Fretted** — Guitar or Bass Guitar, each with a staff and tab.
-- **Keys** — Piano, written on a treble staff for now. There is no grand staff
-  yet.
-- **Percussion** — Drum Kit, a percussion staff with nine voices.
+- **Fretted** — Guitar, Bass Guitar, 5-String Bass or Ukulele, each with a staff
+  and a tab stave.
+- **Keys** — Piano, on a grand staff: a treble staff for the right hand and a
+  bass staff for the left.
+- **Percussion** — Drum Kit, a percussion staff with sixteen voices.
+- **Vocal** — Voice, a treble staff with a lyric line.
 - **Melodic** — Violin or Flute, both on a treble staff.
 
 Click a card, then **Use this instrument**. The choice is remembered in this
@@ -33,8 +37,9 @@ it is left alone. You can change the choice later in two places:
   editing.
 
 Every instrument is also one click away in the rail. A new score begins with a
-single empty part; press `A`–`G`, or click the staff to place the cursor and
-then type.
+single empty part; press `A`–`G`, or click a staff to place the cursor and
+then type. On a piano part, click the staff you mean to write on. On a voice
+part, write the notes first and add the syllables afterwards.
 
 ## The screen
 
@@ -43,9 +48,11 @@ then type.
   configured — a sign-in control.
 - The **side rail** holds the parts, the score settings, the next note's length,
   and MIDI input. On a narrow screen it sits across the top.
-- The **score** is the staff and, for guitar and bass, the linked tab stave.
-  Clicking a note selects it; clicking past the last note, or in an empty bar,
-  puts the cursor at the append position.
+- The **score** is the staves and, for fretted instruments, the linked tab
+  stave. A piano draws two staves joined by a brace. Lyrics, when a part has
+  them, sit under its staff. Clicking a note selects it; clicking a staff also
+  chooses that hand; clicking past the last note, or in an empty bar, puts the
+  cursor at the append position.
 - The **status bar** says which part and bar/beat you are on, what is selected,
   and what length the next note will be.
 - The **splitter** between rail and score can be dragged, or focused and moved
@@ -55,8 +62,8 @@ then type.
 ## Writing notes
 
 The cursor is an insertion point. A new note replaces the event under the
-cursor, or is appended when the cursor is at the end of the part. After a note
-is written the cursor advances, so you can keep typing.
+cursor, or is appended when the cursor is at the end of the selected staff.
+After a note is written the cursor advances, so you can keep typing.
 
 ### Pitched instruments
 
@@ -76,12 +83,34 @@ sharp/flat key: use `↑` and `↓` for accidentals. The key signature decides h
 the staff spells the result.
 
 Changing the duration or dot while an existing note is selected also changes
-that note. Chords are simultaneous notes in one event — a part still has one
+that note. Chords are simultaneous notes in one event — a staff still has one
 rhythmic line, not independent voices.
 
-### Guitar and bass tab
+### Grand staff and hands
 
-Guitar and bass show a notation staff and a tab stave. On the tab:
+Piano is written on two staves joined by a brace: treble above for the right
+hand, bass below for the left. Each staff has its own timeline, so a whole note
+in one hand can sit against four quarters in the other. Measures still line up
+across the system, and playback starts both hands together.
+
+Choose which hand you are writing:
+
+- Click the staff you want. The cursor moves to that hand.
+- Use **Rail → Parts → Staff** and pick **Treble** or **Bass**.
+- Press `Alt+Shift+↑` for the upper staff or `Alt+Shift+↓` for the lower one.
+
+The hand keys do nothing on a one-staff part, and the commands are disabled
+rather than switching to a hand that does not exist. Writing, deleting,
+transposing and moving all apply to the selected hand only; the other hand is
+untouched.
+
+### Fretted instruments and tab
+
+Guitar, Bass Guitar, 5-String Bass and Ukulele show a notation staff and a tab
+stave. The 5-string bass adds a low B string. The ukulele has four reentrant
+GCEA strings, so its fourth string sounds the high G above the third.
+
+On the tab:
 
 - Plain digits `0`–`9` write frets on the selected string; if no string is
   selected the app uses a middle string.
@@ -93,23 +122,77 @@ Guitar and bass show a notation staff and a tab stave. On the tab:
 - Chords are written the same way as on other instruments: `Shift` + a letter,
   or a MIDI chord. The app picks free strings so the shape stays playable.
 
+The tab stave follows the part's tuning: six lines by default, five for the
+5-string bass, four for the ukulele, and as many lines as the tuning names.
+
+#### Tunings and capo
+
+Every fretted part can depart from its factory tuning:
+
+- **Rail → Parts → Tuning** lists every string, numbered from 1 at the highest.
+  Type a note name such as `E4` or `B3`, or a MIDI number, and press `Enter` or
+  leave the field. A field that cannot be read is put back rather than guessed
+  at.
+- The refresh button beside a string restores that string to the instrument's
+  factory note. **Factory tuning** restores all of them.
+- **Capo** in the same section takes a fret from 0 to 12. A written fret is
+  counted from the capo, and a string sounds its open note plus the capo.
+
+Changing the tuning or capo re-fingers the existing notes so they keep their
+sounding pitch; a note with no playable position keeps its pitch but loses its
+tab position. The palette also has **Set the tuning…**, **Reset the tuning to
+factory**, **Move the capo up a fret** and **Move the capo down a fret**.
+
+### Lyrics
+
+A voice part carries one syllable per note, on up to four verse lines. Write
+the melody first, then select a note and use **Rail → Parts → Lyrics**:
+
+- Choose **Verse 1** to **Verse 4**.
+- Type the syllable in the field and press `Enter` or leave the field.
+- Tick **Hold through next notes** for a melisma. The syllable is drawn once
+  and an extender line carries it across the following notes.
+
+The palette has **Set the lyric on this note**, which asks for the text and
+writes verse 1, and **Clear the lyric**, which removes verse 1 from the selected
+note. Lyrics sit under the staff, with verse 1 nearest it and later verses
+stacked below.
+
+There is one syllable per event per verse. Hyphenation and word grouping are
+not automatic: “ho-ly” is two notes with two entries. MusicXML export infers
+the `begin`/`middle`/`end` syllable hints from the neighbouring notes and
+import reads `<text>` plus melisma extenders.
+
 ### Drum kit
 
 A drum part ignores `A`–`G` as pitches and uses its own letter map:
 
 | Key | Voice | Key | Voice |
 | --- | --- | --- | --- |
-| `K` | Kick | `T` | Hi Tom |
-| `S` | Snare | `M` | Mid Tom |
-| `H` | Hi-Hat | `F` | Floor Tom |
-| `O` | Open Hat | `C` | Crash |
-| `D` | Ride | | |
+| `K` | Kick | `C` | Crash |
+| `S` | Snare | `V` | Crash 2 |
+| `X` | Cross-Stick | `N` | China |
+| `I` | Rimshot | `P` | Splash |
+| `H` | Hi-Hat | `D` | Ride |
+| `O` | Open Hat | `W` | Ride 2 |
+| `T` | Hi Tom | `B` | Ride Bell |
+| `M` | Mid Tom | | |
+| `F` | Floor Tom | | |
 
 `Shift` + a drum letter adds the hit to the previous event, so `K` then
 `Shift+H` writes a kick and hi-hat together. `↑` and `↓` cycle the selected hit
-through the kit voices. There are nine notated voices; common extra pads from a
-larger kit are folded onto the voice they are notated as, and a pad with no
-place on the staff is ignored rather than guessed.
+through all sixteen voices.
+
+Several voices share a staff position: snare, cross-stick and rimshot all sit
+on C5; hi-hat and open hat on G5; crash and splash on A5; crash 2 and China on
+B5; ride, ride 2 and ride bell on F5. The position is a reading aid, not the
+whole identity — each note keeps its exact voice and General MIDI number, so
+`.webscore`, MIDI and MusicXML preserve the distinction.
+
+Sampled kits map only the voices they have. A voice a kit lacks falls back to
+the built-in synth rather than going silent. Common extra pads from a larger
+kit are folded onto the voice they are notated as, and a pad with no place on
+the staff is ignored rather than guessed at.
 
 ### Triplets, grace notes and tremolo
 
@@ -124,18 +207,20 @@ and cues.
 | Key | Action |
 | --- | --- |
 | `←` / `→` | Select the previous / next event |
-| `Home` / `End` | Jump to the start / end of the part |
+| `Home` / `End` | Jump to the start / end of the current staff |
 | `PageUp` / `PageDown` | Jump to the previous / next bar |
 | `[` / `]` | Select the part above / below (wraps around) |
+| `Alt+Shift+↑` / `Alt+Shift+↓` | Select the upper / lower staff on a two-staff part |
 | `Esc` | Close a dialog, leave a text field, or return focus to the score |
 
-Clicking a note or a bar also moves the cursor. The status bar names the part,
-bar and beat so the caret is never the only clue.
+Clicking a note or a bar also moves the cursor; clicking a staff chooses that
+hand. The status bar names the part, bar and beat so the caret is never the
+only clue.
 
 ## Parts
 
-Each part has one instrument, one staff (plus tab for fretted instruments), its
-own notes, and its own sound.
+Each part has one instrument, one or two staves (piano has two), plus a linked
+tab stave for fretted instruments, its own notes, and its own sound.
 
 - **Add** — choose an instrument in the rail's Add picker and press **Add**, or
   use `Ctrl/Cmd+K → Add Guitar` (and so on). The new empty part goes at the
@@ -150,9 +235,11 @@ own notes, and its own sound.
 - **Duplicate** — the copy button (or the palette) copies the part's notes and
   sound into a new part directly below, named `Guitar 2`, `Guitar 3`, and so on.
 - **Change instrument** — use **Rail → Parts → Instrument**. Before changing,
-  the app says what will happen to the existing notes: drum hits may be re-read
-  as pitches or the reverse, notes outside the new instrument's range are
-  counted, and tab positions may be re-fingered or cleared. The notes are kept;
+  the app says what will happen to the existing notes and staves: drum hits may
+  be re-read as pitches or the reverse, notes outside the new instrument's range
+  are counted, tab positions may be re-fingered or cleared, a piano gains an
+  empty bass staff, and a lower staff with music in it is kept even when the new
+  instrument has only one. An empty extra staff is dropped. The notes are kept;
   cancelling puts the control back.
 - **Remove** — the row's close button (or the palette) asks first. A score must
   keep at least one part, so the last one cannot be removed.
@@ -260,20 +347,25 @@ All file actions are in the command palette (`Ctrl/Cmd+K`).
 
 | Format | What it is for | What it preserves |
 | --- | --- | --- |
-| **`.webscore`** | Backup, moving a score, the exact project file | The whole model: title, composer, tempo, time, key, parts, kits, notes, chords, rests, dots, triplets, grace notes, tremolo, drum voices, tab string/fret positions |
-| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar | Staff notation, parts, chords, rests, dots, triplets, tab string/fret, drums as unpitched notes, tempo/time/key; grace notes and tremolo on export only |
-| **MIDI** | A DAW, sequencer, sampler or hardware module | Pitches and exact tick timing at 480 PPQ, one track per part, GM programs from the kit, drums on channel 10 |
-| **SVG** | A scalable picture for a page, slide or another app | The drawn staves, notes, tab and part names; white paper background; selection colour turned back to ink |
+| **`.webscore`** | Backup, moving a score, the exact project file | The whole model: title, composer, tempo, time, key, parts, staves, kits, notes, chords, rests, dots, triplets, grace notes, tremolo, alternate tunings, capo, lyrics and all sixteen drum voices, tab string/fret positions |
+| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar | Staff notation including grand-staff parts as two staff lanes, parts, chords, rests, dots, triplets, tab string/fret, tuning and capo, lyrics, drums as unpitched notes with their exact voice, tempo/time/key; grace notes and tremolo on export only |
+| **MIDI** | A DAW, sequencer, sampler or hardware module | Pitches and exact tick timing at 480 PPQ, one track per part with its staves merged, GM programs from the kit, drums on channel 10 with their exact GM voice |
+| **SVG** | A scalable picture for a page, slide or another app | The drawn staves, notes, tab, lyrics and part names; white paper background; selection colour turned back to ink |
 | **PNG** | A high-resolution picture | The same drawing at 2× the on-screen size, with the notation fonts embedded when they can be fetched |
 | **Print / Save as PDF** | Paper or a PDF to send | The score plus the title/composer block, with the editor hidden |
 
 ### `.webscore`
 
-**Export .webscore file** writes JSON with a `schemaVersion` (currently 1), the
-app name, a timestamp and the score. It is the only lossless format. **Import
-.webscore file** accepts the wrapped file or a bare score, validates it, and
-refuses a file from a newer schema with a readable message. A malformed field is
-named in the error rather than opening a half-drawn score.
+**Export .webscore file** writes JSON with a `schemaVersion` (currently 2), the
+app name, a timestamp and the score. It is the only lossless format.
+**Import .webscore file** accepts the wrapped file or a bare score, validates
+it, and refuses a file from a newer schema with a readable message. A malformed
+field is named in the error rather than opening a half-drawn score.
+
+Version-1 files still open. Their flat event list becomes the part's first
+staff, and a piano part gains an empty bass staff. The current format
+round-trips staves, per-part tuning and capo, lyrics on every event, and all
+sixteen drum voices.
 
 The crash screen's **Export draft** downloads the same kind of JSON as
 `webscore-draft-YYYY-MM-DD.json`; the `.webscore` import picker accepts
@@ -281,20 +373,33 @@ The crash screen's **Export draft** downloads the same kind of JSON as
 
 ### MusicXML
 
-Export is a full `score-partwise` document. Import is best effort and supports
-`score-partwise` only; it guesses each part's instrument from its name, reads
-notes, chords, rests, durations, key, time, tempo and tab positions, and skips
-grace notes and cues. Tremolo is written on export but not read on import.
-Ties, voices and dynamics do not exist in the model, so they cannot round-trip.
-Use `.webscore` for a backup and MusicXML to move the music into another
-notation program.
+Export is a full `score-partwise` document. A multi-staff part exports as one
+`<part>` with numbered staves: `<staves>`, a `<staff>` on each note, and a
+`<backup>` of one bar between staff lanes, so a piano grand staff stays two
+staves. Lyrics export as `<lyric>` with verse numbers and an `<extend/>` for a
+melisma; fretted parts write `<staff-details>` with `<staff-tuning>` and
+`<capo>`; drums name each used voice in the part list with its
+`<midi-unpitched>` number, and each hit carries `<instrument>` and a cross
+notehead where the voice has one. Pitched notes are written at staff pitch:
+guitar and bass export an octave above sounding, and import subtracts that
+displacement again.
+
+Import is best effort and supports `score-partwise` only; it guesses each
+part's instrument from its name, reads notes, chords, rests, durations, key,
+time, tempo and tab positions, routes notes to the staff named in `<staff>`,
+and reads lyrics, tuning, capo and each drum's MIDI voice. It skips grace notes
+and cues. Tremolo is written on export but not read on import. Ties, multiple
+voices and dynamics do not exist in the model, so they cannot round-trip. Use
+`.webscore` for a backup and MusicXML to move the music into another notation
+program.
 
 ### MIDI
 
 Writing is exact: the model already counts at 480 PPQ, a legal MIDI division.
-Format 1 keeps one track per part, program changes come from the chosen kit,
-and percussion is pinned to channel 10. Velocity is fixed because the score has
-no dynamics.
+Format 1 keeps one track per part, and a part's staves are merged by absolute
+tick rather than played one staff after another. Program changes come from the
+chosen kit, and percussion is pinned to channel 10 with its exact GM voice.
+Velocity is fixed because the score has no dynamics.
 
 Reading is quantized through the same path as a played-in take. A format 0 file
 is split by track and channel; leading rests are trimmed by whole bars; SMPTE-
@@ -313,9 +418,10 @@ dialog to make a PDF.
 ## Playback
 
 Press `Space` or the status bar's **Play**. Playback starts from the top, draws
-a playhead across the score, and stops at the end. There is no loop, play-from-
-cursor, count-in for normal playback, metronome during playback, speed control
-or mixer.
+a playhead down the whole system, and stops at the end. A grand staff's two
+hands play together rather than one after the other. There is no loop,
+play-from-cursor, count-in for normal playback, metronome during playback,
+speed control or mixer.
 
 - If the score is empty, the app says there is nothing to play.
 - If the browser blocks audio, click anywhere on the page and press Play again.
@@ -407,7 +513,7 @@ no server proxy, and no AI request from the app without a key.
 (4, 8, 16, 24 or 32 bars), then previews the title, parts and any corrections
 before you accept it into the editor. Accepting is undoable.
 
-There is no selection-scoped AI editing, preview diff, regeneration, chord
+There is no selection-scoped AI editing, preview diff, regeneration, AI chord
 symbol or lyric writing, or model choice yet.
 
 ## Optional cloud
@@ -466,23 +572,31 @@ selected part.
 | `←` / `→` | Previous / next event |
 | `↑` / `↓` | Transpose a semitone; on drums, previous / next voice |
 | `Ctrl/Cmd+↑` / `Ctrl/Cmd+↓` | On tab, move the note to the string above / below |
-| `Home` / `End` | Start / end of the part |
+| `Home` / `End` | Start / end of the current staff |
 | `PageUp` / `PageDown` | Previous / next bar |
 | `[` / `]` | Previous / next part |
+| `Alt+Shift+↑` / `Alt+Shift+↓` | Upper / lower staff on a two-staff part |
 | `R` | Write a rest |
 | `Delete` / `Backspace` | Delete the selected event |
 | `.` | Toggle the dot |
 | `2`–`7` | Note length (on tab, use `Shift` + the digit) |
 | `A`–`G` | Write a note on a pitched part |
 | `Shift` + `A`–`G` | Add the note to the previous event as a chord |
-| `K S H O T M F C D` | Drum voices on a drum part |
+| `K S X I H O T M F C V N P D W B` | Drum voices on a drum part |
 | `Alt+↑` / `Alt+↓` | Move a part up / down when a part row has focus |
 | `Esc` | Close a dialog, leave a field, or return focus to the score |
+| Palette only | Set the lyric on this note (verse 1) |
+| Palette only | Clear the lyric |
+| Palette only | Set the tuning… |
+| Palette only | Reset the tuning to factory |
+| Palette only | Move the capo up a fret |
+| Palette only | Move the capo down a fret |
 
 On a Mac, the app displays `⌘` where the table says `Ctrl/Cmd`. `Ctrl/Cmd+K`,
 `Ctrl/Cmd+S` and `Ctrl/Cmd+,` work even while a text field has focus; the other
 editor keys do not. On a tab part, plain digits are frets — `0`, `1`, `8` and
-`9` included — so note lengths move to `Shift` + `2`–`7`.
+`9` included — so note lengths move to `Shift` + `2`–`7`. The hand keys do
+nothing on a one-staff part.
 
 ## Troubleshooting
 
@@ -502,16 +616,26 @@ editor keys do not. On a tab part, plain digits are frets — `0`, `1`, `8` and
 
 These are real gaps, not bugs in the guide:
 
-- One staff per part. Piano is a treble staff, not a grand staff; there are no
-  independent hands.
-- No transposing instruments, alternate tunings, capo or chord diagrams.
-- No ties, slurs, multiple voices, dynamics, articulations, repeats/endings,
-  segno/coda, pickup bars or bar operations.
-- No chord symbols or lyrics.
+- No transposing instruments. Every part is stored and sounds at concert pitch;
+  the fretted instruments are displayed and exported an octave above sounding,
+  which is not instrument transposition.
+- One voice per staff. A chord is still one rhythmic line, and a piano's hands
+  are separate staves; there are no two independent voices on the same staff.
+- No ties, slurs, dynamics or articulations.
+- No repeats, endings, segno/coda, pickup bars, or bar insert/delete.
+- No automatic piano hand splitting: you choose the hand and write it.
+- No written chord symbols or chord diagrams.
+- No lyric hyphenation, word grouping or automatic syllable splitting; one
+  syllable per event per verse.
 - No range selection, copy/cut/paste, or clipboard between parts.
 - No loop, slow-down, count-in for ordinary playback, metronome during playback
   or mixer. (A click and count-in exist for MIDI recording.)
-- No audio export (WAV/MP3), share links, collaboration, PWA/offline install,
-  dark mode or in-app help beyond the command palette and keyboard map.
+- No audio export (WAV/MP3), share links, collaboration, PWA/offline install
+  or offline reload, dark mode, or in-app help beyond the command palette and
+  keyboard map.
+- No PDF layout engine: print output is the browser's pagination of the
+  on-screen score, with no page size, margins or systems-per-page controls.
+- MIDI has only been exercised through simulated ports and is not verified
+  against a range of real keyboards, kits or modules.
 - No automatic cloud sync. **Save to your account** is an explicit, optional
   command; the local copy is independent and needs no account.

@@ -19,7 +19,7 @@ the map for changing it.
 | Audio transcription | Basic Pitch + TensorFlow.js | Loaded lazily, runs locally |
 | AI | Anthropic SDK | Called directly from the page with a user key |
 | Optional cloud | Supabase | Auth, Postgres row per score, RLS |
-| Tests | Vitest (via Vite+) and Playwright | Unit tests colocated in `src`; one smoke path |
+| Tests | Vitest (via Vite+) and Playwright | Unit tests colocated in `src`; two smoke paths |
 
 ## Commands
 
@@ -59,10 +59,11 @@ src/
     useAutosave.ts        Debounced persistence, clean-close and recovery
     useScoreActions.ts    File-level actions (new, import, export, print)
   core/
-    model.ts              Score/Part/ScoreEvent, PPQ, tick helpers
-    instruments.ts        Instrument registry, ranges, drum voices, GM channels
+    model.ts              Score/Part/Staff/ScoreEvent, PPQ, tick helpers
+    instruments.ts        Instrument registry, clefs, families, drum voices
+    migrate.ts            Normalizes older scores and builds/aligns staves
     pitch.ts              Pitch names, spelling, letter entry, fret placement
-    musicxml.ts           MusicXML export and best-effort import
+    musicxml.ts           MusicXML export/import, staff lanes, lyrics, drums
     smf.ts                Standard MIDI File read/write
     webscore.ts           Native JSON file, schema version and validation
     playback.ts           Web Audio transport and built-in synth
@@ -101,23 +102,30 @@ supabase/migrations/      SQL migrations (one `scores` table today)
 ## Score model
 
 Time is measured in ticks at **480 PPQ** (`model.ts`). Nothing stores an
-absolute tick: a `Part` is a flat list of events, and each event's start is the
-sum of the durations before it. This keeps the file small and the model easy to
-edit, at the cost of not being able to represent ties or overlapping voices.
+absolute tick: each staff is a flat list of events, and an event's start is the
+sum of the durations before it within that staff. That keeps the file small and
+the model easy to edit, at the cost of not being able to represent ties or
+overlapping voices.
 
 ```ts
 Score {
   title, composer, tempo, timeSig, keyFifths, parts
 }
 Part {
-  id, instrumentId, name, kitId?, events
+  id, instrumentId, name, kitId?, staves, tuning?, capo?
+}
+Staff {
+  id, clef, events
 }
 ScoreEvent {
   id, duration, dotted, rest, notes,
-  triplet?, graceNotes?, tremolo?
+  triplet?, graceNotes?, tremolo?, lyrics?
 }
 NotePitch {
   midi, string?, fret?, drum?
+}
+Lyric {
+  text, verse, melisma?
 }
 ```
 
@@ -125,23 +133,104 @@ NotePitch {
   triplet by 2/3.
 - `notes` is empty for a rest. Multiple notes are a chord, not independent
   voices.
-- `string` and `fret` are tab positions for fretted instruments; `drum` names
-  one of the nine kit voices. A drum note's `midi` is its GM percussion key.
+- `Part.staves` holds at least one `Staff`. Each staff names its own `clef`
+  (`treble | bass | percussion`) and has its own event timeline. Most
+  instruments have one staff; piano has treble and bass, and the hands are
+  genuinely independent — a whole note in one can sit against four quarters in
+  the other. `partEvents(part)` flattens the staves only for counting, "is the
+  score empty" and similar whole-part questions; nothing musical is stored as
+  one flat list.
+- `string` and `fret` are tab positions for fretted instruments. `tuning` is
+  the sounding MIDI of each open string, string 1 (highest) first, overriding
+  the instrument's factory tuning. `capo` is a fret 0–12: a string sounds
+  `tuning + capo`, and a written fret is counted from the capo. Changing either
+  re-fingers existing notes to keep their sounding pitch. A tuning on a
+  non-fretted instrument is meaningless and is dropped by the file reader.
+- `drum` names one of sixteen kit voices; a drum note's `midi` is its GM
+  percussion key. `lyrics` holds one `Lyric` per verse on the event: `text`,
+  a 1-based `verse`, and `melisma` when the syllable is held through following
+  notes. Storing the syllable on the note is what keeps words and pitches from
+  drifting apart under an edit.
 - `kitId` is optional so older scores and built-in-synth parts fall back
   cleanly.
 - `keyFifths` is the circle-of-fifths position; the model accepts -7..7, while
   the editor's picker offers nine keys from A♭ to E major. Time signatures in
   the picker are the five listed in `useCommands.ts`; the file validator is
   broader so imported files are not rejected unnecessarily.
-- There is no staff/voice array, no ties/slurs, no dynamics or articulations,
-  no transposition field and no per-part clef override. One part is one staff,
-  plus a linked tab stave when the instrument's `strings` array is present.
-  Guitar and bass use `displayTranspose` to show the conventional written
-  octave; that is display, not instrument transposition.
+- There are still no ties/slurs, no dynamics or articulations, no transposition
+  field and no way to write two independent voices on one staff. A part's
+  `displayTranspose` is a rendering fact, not an instrument transposition: the
+  fretted instruments are shown an octave above their sounding pitch, and
+  nothing is written transposed.
+- A fretted part's tab belongs to staff 0 in the renderer and export; a
+  grand-staff part is simply two staves with no tab.
 
 Measures are a rendering/layout concept, not stored state. `sliceMeasures()`
-fills measures greedily from the event list; an event that straddles a barline
-stays in the measure where it starts.
+fills measures greedily from one staff's event list; an event that straddles a
+barline stays in the measure where it starts.
+
+## Cursor
+
+`stores/score.ts` holds one cursor:
+
+```ts
+{ partIndex, staffIndex, eventIndex }
+```
+
+`eventIndex` is local to the selected staff and may equal that staff's event
+count, which is the append position. `currentPart` and `currentStaff` are
+getters over these three numbers, so every edit reads the hand it is actually
+writing.
+
+- `setCursor(partIndex, eventIndex, staffIndex?)` keeps the current hand when
+  moving within the same part and starts on staff 0 when moving to another
+  part. That is why the optional third argument exists: most callers think in
+  terms of a part, and only the staff controls and click handler name a hand.
+- `setStaff()` changes the hand and clamps `eventIndex` to that staff's length.
+  `moveCursor()`, Home/End and bar jumps stay on the current staff. `stepPart()`
+  opens another part on its upper staff.
+- Clicking a measure or event sets `partIndex`, `staffIndex` and `eventIndex`
+  from the hit box under the pointer, so clicking the bass staff also selects
+  the left hand.
+- `Alt+Shift+↑/↓` runs the registry's `staff-upper` / `staff-lower` commands.
+  Those commands exist only when the part has more than one staff and are
+  disabled at the end they would not move to.
+- `clampCursor()` runs after structural edits and instrument changes, because a
+  part can lose a staff or a staff can lose events.
+
+The part-row `Alt+↑/↓` is the deliberate exception in the keyboard layer: the
+row handles it and stops propagation so the global arrow handler does not
+transpose the note. See [the command registry](#the-command-registry).
+
+## Instruments and the registry
+
+`core/instruments.ts` is the one source for what an instrument is.
+`InstrumentDef` carries:
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `name`, `family` | Identity and the first-run grouping: fretted, keys, percussion, vocal, melodic |
+| `clefs` | One clef per staff a new part starts with; `clef` is always `clefs[0]` |
+| `entryModel` | `letter`, `tab`, `drums` or `lyrics`; what the keyboard and rail offer |
+| `strings` | Factory tuning as sounding MIDI, string 1 first; its presence is also what makes a part fretted and gives it a tab stave |
+| `displayTranspose` | Semitones added when drawing the staff and writing MusicXML pitch; the fretted instruments are written an octave up |
+| `playback`, `midiProgram`, `defaultMidi`, `range` | Voice kind, General MIDI program, first-note register and playable range |
+
+There are nine instruments: guitar, bass, 5-string bass, ukulele, piano, voice,
+violin, flute and drums. Piano is the only one with more than one clef, which
+is what makes it a grand staff. `stavesForInstrument()` creates the staves for
+a new part; `stavesForPart()` reconciles them when the instrument changes,
+keeping a lower staff that has music and dropping only an empty extra one.
+
+`DRUMS` holds sixteen voices, each with a General MIDI number, a staff key and
+an optional cross notehead, and a keyboard shortcut. Several voices share a
+staff position (snare, cross-stick and rimshot; hi-hat and open hat; the crash,
+ride and China pairs), but the stored `drum` key and GM number keep them
+distinct for playback, MIDI and MusicXML. Drum kits may map only some voices:
+`KitDef.drumVoices` is partial, and `soundbank.play()` returns false for a
+voice the kit does not have, which is the player's cue to use the built-in
+synth instead of silence. `DEVICE_NOTE_ALIASES` folds extra pads from a larger
+electronic kit onto the voice they are notated as.
 
 ## The command registry
 
@@ -198,25 +287,32 @@ fretted part.
 
 The pipeline:
 
-1. Slice each part into measures with `sliceMeasures()`, keeping flat event
-   indices. Pad every part to the longest part plus one empty measure, which is
-   the click target for appending.
+1. Slice every staff of every part into measures with `sliceMeasures()`,
+   keeping event indices local to that staff. Pad every staff to the longest
+   staff plus one empty measure, which is the click target for appending and
+   what keeps measures aligned across a grand staff.
 2. Choose measures per system from the available width
    (`floor(usableWidth / 300)`, at least one).
-3. For each system and part, draw a `Stave` with the instrument's clef, key
-   signature on the first measure, time signature on the first measure of the
-   score, and the part name on the first system. Fretted parts get a linked
-   `TabStave` underneath.
+3. For each system and part, draw each staff with its own clef, key signature
+   on the first measure of each system, time signature on the first measure of
+   the score, and the part name on the first system. A fretted part's upper
+   staff (staff 0) also gets a linked `TabStave` underneath, with its line count
+   taken from the part's tuning. A grand-staff part is two ordinary staves
+   stacked.
 4. Build `StaveNote`s: accidentals from `midiToVexKey`, dots, tremolo, grace
    notes, drum noteheads (crosses for cymbals), and chords as multiple keys.
    Selected events are styled in rubric red.
 5. Build tuplet brackets for runs of triplet events that add up to whole beats,
-   generate beams, and format each measure with the notation voice and, where
-   present, the tab voice. An empty measure draws a whole-measure rest.
-6. Record hit boxes for every event and measure, a tick-to-x span for the
-   playhead, and the caret position. The caret and playhead are HTML overlays,
-   not part of the SVG, so they never appear in print.
-7. Connect multi-staff systems with a left `StaveConnector`.
+   generate beams, and format each measure with the notation voice and, on a
+   fretted upper staff, the tab voice. An empty measure draws a whole-measure
+   rest. Lyrics are drawn under the staff after formatting: verse 1 nearest the
+   stave, later verses stacked below, with a short extender for a melisma.
+6. Record hit boxes for every event and measure (carrying `partIndex` and
+   `staffIndex`), a tick-to-x span for the playhead, and the caret position.
+   The caret and playhead are HTML overlays, not part of the SVG, so they never
+   appear in print. The playhead spans the whole system's height.
+7. Draw a brace across a grand-staff part's own staves, then a system-wide left
+   `StaveConnector` joining every staff on the system.
 
 A deep watcher on the score and cursor queues one render per animation frame;
 a `ResizeObserver` re-renders when the container width changes. There is no
@@ -224,8 +320,8 @@ incremental rendering, zoom or virtualization yet, so a very long score pays
 for a full redraw on every edit.
 
 `ScoreCanvas` is also the click target: it finds the measure under the pointer,
-then the nearest event box, and sets the cursor. Clicking past the last note in a
-measure selects the append position.
+then the nearest event box in that part and staff, and sets the cursor.
+Clicking past the last note in a measure selects the append position.
 
 ### Print and image export
 
@@ -251,9 +347,18 @@ context is silence.
 
 - Scheduling is just-in-time: a 5-second lookahead window builds nodes shortly
   before they are due. A long score never builds every node up front.
+- Every staff is flattened from its own tick 0, so a part's staves are played
+  simultaneously. The part's total length is the longest staff, not the sum.
+- A note's `midi` is its sounding pitch. `displayTranspose` is applied when
+  drawing the staff and when writing a MusicXML `<pitch>`; playback and MIDI
+  use the sounding number, and MusicXML import subtracts the displacement
+  again. The fretted instruments (guitar, bass and ukulele) are therefore
+  written an octave above sounding without changing what is heard. There is no
+  instrument transposition yet.
 - The built-in voices are a Karplus-Strong pluck, an ADSR synth and synthesized
   drums. They are always available and are the fallback when a sampled kit is
-  missing or slow.
+  missing or slow. A sampled drum kit that lacks a voice returns "cannot play"
+  for that hit, and the player falls back to the built-in synth per note.
 - `core/kits.ts` is pure data: what a kit is called, which instruments it can
   voice, its GM program, its sample source and its download weight.
   `core/soundbank.ts` loads samples through `smplr`, caches them in Cache
@@ -288,9 +393,11 @@ learning, latency and the last take.
   score's tempo instead.
 - The click, monitoring and count-in are local audio; MIDI clock and a MIDI
   metronome are not implemented.
-- `.mid` writing is exact at 480 PPQ. Reading is quantized; format 0 is split by
-  track and channel; leading rests are trimmed by bars; SMPTE and malformed
-  files are refused.
+- `.mid` writing is exact at 480 PPQ and merges a part's staves by absolute
+  tick, so a grand staff is one simultaneous track rather than two sequential
+  ones. Note-offs sort before note-ons at the same tick. Reading is quantized;
+  format 0 is split by track and channel; leading rests are trimmed by bars;
+  SMPTE and malformed files are refused.
 
 Audio transcription has its own deterministic pipeline:
 
@@ -349,6 +456,61 @@ arrange        detector analysis -> arrangement JSON (key/time/tempo/
 Adding an AI feature means adding framing and, if needed, a schema — not a new
 notation parser and not a server endpoint.
 
+## Interchange
+
+### MusicXML
+
+`core/musicxml.ts` exports `score-partwise`. A part with more than one staff
+stays one `<part>`: the first attributes carry `<staves>n</staves>` and a
+numbered clef per staff, each note carries `<staff>n</staff>`, and a
+`<backup>` of one bar returns the reader to the start before the next staff
+lane. That is what makes a piano grand staff survive as two staves rather than
+two sequential parts. A fretted part writes `<staff-details>` with
+`<staff-lines>`, one `<staff-tuning line="…">` per string and `<capo>`, using
+the part's effective tuning (its own override or the instrument's factory
+one). Lyrics are written on the first note of an
+event as `<lyric number="verse">`, with `<syllabic>` inferred from whether the
+neighbouring events have a syllable on the same verse and `<extend/>` for a
+melisma. Drums list only the voices the part uses in the part list, give each a
+`<midi-unpitched>` GM number, and mark the note with `<instrument>` and, where
+the voice has one, `<notehead>x</notehead>`. Pitched notes carry written pitch:
+`displayTranspose` is added on export and subtracted on import, so guitar and
+bass keep their conventional octave without changing what sounds.
+
+Import is deliberately best-effort and accepts `score-partwise` only. It reads
+`<staves>` and the numbered clefs, routes each note to the staff named in
+`<staff>` (default 1), keeps chords within their measure and staff, reads
+`<lyric>` text and extenders, reads `<staff-details>` tuning and `<capo>`, and
+resolves drum voices from `<instrument>`/`<midi-unpitched>` before falling back
+to staff position. Grace notes and cues are skipped; tremolo is exported but
+not read. Ties, slurs, multiple voices and dynamics are not in the model, so
+they cannot round-trip.
+
+### `.webscore`
+
+`core/webscore.ts` writes `{ schemaVersion: 2, app: "webscore", savedAt, score
+}` with an explicit key order, so two saves differ only by timestamp. Optional
+fields are included only when set, which keeps files readable and does not
+silently drop staves, tunings, capo, lyrics, triplets, graces, tremolo, drum
+voices or tab positions.
+
+Import accepts the wrapped file or a bare `Score`. It validates every field and
+throws a message naming the path (`parts[0].staves[1].events[2].duration`, for
+example). A file from a newer `schemaVersion` is refused. A version-1 part's
+flat `events` list becomes staff 0, and an instrument that now starts with more
+staves (piano) gains the empty lower one, so old files open in the current
+shape.
+
+`core/migrate.ts` is the forgiving twin of that validator. Local library and
+cloud records are plain `Score` objects written before staves existed, so
+`normalizeScore()` is total: malformed values become readable defaults, every
+part is rebuilt with `staves`, and a piano gets both hands. It is safe to run
+twice, which is why boot and opening a score can call it without tracking which
+records are already current. Instrument changes use `stavesForPart()` from the
+same module to add, keep or drop staves. The file reader stays strict because a
+file the user chose to open deserves an error; a record that predates the
+version does not.
+
 ## Local-first persistence
 
 The score belongs on the device first. `lib/local-store.ts` owns IndexedDB;
@@ -362,6 +524,8 @@ The score belongs on the device first. `lib/local-store.ts` owns IndexedDB;
   from the score so the library can list records without reading every score.
 - Every write JSON-round-trips the Vue proxy, because IndexedDB will not clone
   it. `createdAt` survives later writes.
+- A record written before staves is normalized through `core/migrate.ts` when
+  it is read, rather than rewritten in place.
 
 `localStorage` holds small pointers and preferences:
 
@@ -421,19 +585,6 @@ Undo entries carry the score snapshot, a label, and both ids. Undoing across an
 “open another score” step therefore restores the identity as well as the notes,
 so the next autosave goes back to the record it came from rather than writing
 the old music into the new score's file.
-
-### `.webscore`
-
-`core/webscore.ts` writes `{ schemaVersion: 1, app: "webscore", savedAt,
-score }` with an explicit key order, so two saves differ only by timestamp.
-Optional fields are included only when set, which keeps files readable and does
-not silently drop triplets, graces, tremolo, drum voices or tab positions.
-
-Import accepts the wrapped file or a bare `Score`. It validates every field and
-throws a message naming the path (`parts[0].events[2].duration`, for example).
-A file from a newer `schemaVersion` is refused. There is no migration machinery
-yet because there is only version 1; a model change that alters meaning must
-bump the version and add a migration before writing the new field.
 
 ## Optional Supabase
 
@@ -496,12 +647,15 @@ programming errors.
 
 - Unit tests are colocated with modules and run through Vite+'s Vitest:
   `core/arrange.test.ts` (quantization/arrangement), `core/webscore.test.ts`
-  (round-trip and validation), `lib/fatal.test.ts` (first-error behaviour), and
-  `stores/score.test.ts` (undo and storage identity).
-- Playwright runs one smoke path through the real app: type three notes, undo,
+  (round-trip, version-1 fallback and validation), `core/musicxml.test.ts`
+  (grand-staff export, lyrics, tuning/capo and drum voices), `lib/fatal.test.ts`
+  (first-error behaviour), and `stores/score.test.ts` (undo and storage
+  identity).
+- Playwright runs two smoke paths through the real app: type three notes, undo,
   redo, export MusicXML, then import a fixture and check the title and note
-  count. It starts `vp dev` on `127.0.0.1:4173` with empty Supabase env vars, so
-  the test never needs an account, backend or network.
+  count; and import a two-staff piano score, select the bass staff, and write a
+  note on the lower hand. They start `vp dev` on `127.0.0.1:4173` with empty
+  Supabase env vars, so the tests never need an account, backend or network.
 - `.github/workflows/ci.yml` runs on pull requests and non-`main` pushes:
   `vp install`, `vp check`, `vp test run`, `vp run build`, install Chromium,
   `playwright test`, and upload the report on failure.
@@ -521,9 +675,19 @@ programming errors.
 - **Keep the score JSON-serializable.** No `AudioBuffer`, `Date`, class instance
   or DOM node in `Score`. Session-only things such as the source recording live
   outside it.
-- **Bump `WEBSCORE_SCHEMA_VERSION` for a model change** that alters meaning, add
-  a migration, and keep the validator strict about fields that would change the
-  music. Add round-trip tests.
+- **Bump `WEBSCORE_SCHEMA_VERSION` for a model change** that alters meaning,
+  and add a migration on the reading side. Keep the validator strict about
+  fields that would change the music, and add round-trip tests for every
+  optional field you touch.
+- **A new staff-bearing feature starts with `staves`.** Never add a second
+  `part.events` or a parallel per-staff field. Update `stavesForInstrument()`
+  and `stavesForPart()` so new parts and instrument changes agree on how many
+  staves exist and which clef each draws in, then update the cursor, renderer
+  and click hit boxes together.
+- **Keep MusicXML and MIDI round-trip in mind.** A model field that is not
+  exported must be documented as not round-tripping rather than promised. When
+  you add a staff lane, lyric, tuning or drum voice, update the conformance
+  suites: `core/musicxml.test.ts` and the webscore round-trip/version-1 tests.
 - **Keep local persistence on one path.** The debounce, `Ctrl/Cmd+S` and the
   library all use `saveStoreToLocal`; do not add a second local writer. Cloud
   saving is the one separate, explicit writer and must stay that way.

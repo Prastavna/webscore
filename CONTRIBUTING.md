@@ -96,16 +96,21 @@ Keep that behaviour explicit if you touch either side.
 ## Testing expectations
 
 - Add unit tests next to the module (`src/**/*.test.ts`). The current suite
-  covers arrangement/quantization, `.webscore` round-trip and validation,
-  fatal-error behaviour, and undo/storage identity. Extend the nearest suite
-  rather than building a parallel one.
+  covers arrangement/quantization, `.webscore` round-trip (including a
+  version-1 file migrated to staves with a piano bass staff), MusicXML export
+  with staff lanes, lyrics, tuning/capo and drum voices, fatal-error behaviour,
+  and undo/storage identity. Extend the nearest suite rather than building a
+  parallel one.
 - Test model, format and store changes at the unit level. `.webscore` changes
-  should include a round-trip with every optional field they touch; MusicXML and
-  SMF changes should include a fixture or a representative in-memory case.
-- The Playwright smoke path is deliberately one path, not a second pyramid:
-  type notes → undo → redo → export MusicXML → import MusicXML. If you change
-  the shell, focus handling, first-run gate or file flow, keep that path
-  working. Do not add live AI, network or credentials to it.
+  should include a round-trip with every optional field they touch and, where
+  the shape changed, a version-1 fixture that still opens. MusicXML and SMF
+  changes should include a fixture or a representative in-memory case; a
+  two-staff part must keep both staff lanes and merge them for playback/MIDI.
+- The Playwright smoke paths are deliberately a short list, not a second
+  pyramid: type notes → undo → redo → export MusicXML → import MusicXML, and
+  import a two-staff piano score → select the bass staff → write on the lower
+  hand. If you change the shell, focus handling, first-run gate, staves or file
+  flow, keep those working. Do not add live AI, network or credentials to them.
 - For UI changes, include a screenshot or a short description of what you
   checked in the pull request. Test keyboard-only paths, since the editor is
   keyboard-first.
@@ -132,10 +137,13 @@ Keep that behaviour explicit if you touch either side.
 - **Clean close and crash are different.** The clean-close flag is set only on
   an unload with no unsaved work and no pending recovery. Do not clear a
   recovery record just because the banner was shown.
-- **Schema discipline.** `.webscore` has a `schemaVersion` and a strict
+- **Schema discipline.** `.webscore` is at `schemaVersion` 2 and has a strict
   validator. A model change that alters meaning needs a version bump, a
-  migration and round-trip tests. A malformed file must produce a readable
-  error, not a half-loaded score.
+  migration and round-trip tests. Legacy local and cloud records go through
+  `normalizeScore()` in `core/migrate.ts`; that reader is total, and a v1
+  `part.events` becomes staff 0. Never reintroduce `part.events` or any second
+  flat event path: a part's events live on `Part.staves[n].events`. A malformed
+  file must produce a readable error, not a half-loaded score.
 - **Nothing is lost on a crash.** If you add state that belongs to the piece,
   it must be in the score and therefore autosaved and exported. If it is a
   preference, it belongs in `settings.ts` and `localStorage`.
@@ -210,7 +218,9 @@ than failing to boot.
 - Autosave and recovery: `src/composables/useAutosave.ts` and
   `src/lib/local-store.ts`.
 - The model and tick helpers: `src/core/model.ts`.
+- Legacy-score normalization and staff creation: `src/core/migrate.ts`.
 - The native file: `src/core/webscore.ts`.
+- MusicXML staff lanes, lyrics, tuning and drums: `src/core/musicxml.ts`.
 - The AI boundary: `src/lib/ai-score.ts` and `src/core/ai-notation.ts`.
 - The renderer: `src/components/editor/ScoreCanvas.vue`.
 - The shell and error handling: `src/App.vue`, `src/main.ts`, `src/lib/fatal.ts`.

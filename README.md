@@ -6,8 +6,9 @@ a file. There is no install, no account and no upload in the path from a blank
 page to a saved piece.
 
 It is built for the first ten minutes of an idea rather than for engraving:
-guitar and bass with linked tab, a percussion staff, and simple melodic parts
-for piano, violin and flute. Write a riff, a groove or a short etude, hear it
+guitar and bass with linked tab, a piano grand staff, a percussion staff with a
+full kit, voice parts with lyrics, and simple melodic lines for violin and
+flute. Write a riff, a groove, a two-hand sketch or a short etude, hear it
 played back, play it in from a MIDI keyboard, or hand it to another program as
 MusicXML. The editor is deliberately smaller than a desktop notation suite, and
 [the roadmap](ROADMAP.md) is honest about what is still missing.
@@ -18,38 +19,50 @@ The first time you open the app it asks what you play, then writes the first
 score for that instrument's clef, range and tuning. Every instrument is still
 one click away in the rail; the answer only decides where a new score starts.
 
-Today that means six instruments, one staff per part:
+Today that means nine instruments:
 
 | Instrument | Staff | Entry |
 | --- | --- | --- |
 | Guitar | Treble + tab | Letters, tab frets, chords |
 | Bass Guitar | Bass + tab | Letters, tab frets, chords |
-| Piano | Treble for now | Letters, chords |
+| 5-String Bass | Bass + 5-string tab | Letters, tab frets, chords |
+| Ukulele | Treble + 4-string tab | Letters, tab frets, chords |
+| Piano | Grand staff: treble + bass | Letters, chords, one hand at a time |
+| Voice | Treble + lyrics | Letters, syllables |
 | Violin | Treble | Letters, chords |
 | Flute | Treble | Letters, chords |
-| Drum Kit | Percussion, nine voices | Drum letters, chords |
+| Drum Kit | Percussion, sixteen voices | Drum letters, chords |
 
-There is no grand staff, no transposing instrument, and no second voice on a
-staff. Those are roadmap items, not hidden settings. A part also has no ties,
-slurs, dynamics or articulations yet, so the model can express a single
-rhythmic line (with chords) and a small set of ornaments carried by imports
-and takes.
+Piano is the one two-staff instrument: the hands have independent timelines and
+are joined by a brace, so a whole note in one hand can sit against four quarters
+in the other. A voice part carries one syllable per note per verse, with an
+extender for a melisma. Fretted parts may override their tuning string by string
+and set a capo; the tab follows both. There are no transposing instruments and
+no second independent voice on one staff. A part also has no ties, slurs,
+dynamics or articulations yet, so the model can express one rhythmic line (with
+chords) per staff and a small set of ornaments carried by imports and takes.
 
 ## Writing
 
 Writing is keyboard-first. `A`–`G` write notes in the nearest octave;
 `Shift`+letter adds one to the previous event as a chord; `2`–`7` choose the
-length; `.` makes it dotted; `R` writes a rest. Guitar and bass add a tab stave,
-where digits are frets and `Shift` + a digit is a length. A drum part uses
-letters for its nine voices. Arrow keys move, `PageUp`/`PageDown` change bar,
-`[`/`]` change part, and `?` opens a live keyboard map labelled for whatever
-part is selected.
+length; `.` makes it dotted; `R` writes a rest. Guitar, bass, 5-string bass and
+ukulele add a tab stave, where digits are frets and `Shift` + a digit is a
+length; the tab follows the part's tuning and capo. A drum part uses letter
+shortcuts for its sixteen voices. A piano part writes one hand at a time:
+click a staff, use the rail's **Staff** selector, or press `Alt+Shift+↑/↓`, and
+the other hand keeps its own rhythm. A voice part takes a syllable per note in
+the rail, with verses 1–4 and a melisma hold. Arrow keys move,
+`PageUp`/`PageDown` change bar, `[`/`]` change part, and `?` opens a live
+keyboard map labelled for whatever part is selected.
 
 Every part can be renamed (double-click), reordered (row buttons, `Alt+↑/↓` on
 a focused row, or the palette), duplicated, given a different instrument with a
-warning about range and re-fingering, or removed. Each part picks its own sound
-kit. All of it is undoable, and the undo label says what it will take back —
-“Undo: Move the part” rather than “Undo”.
+warning about range, re-fingering and staves, or removed. Changing instrument
+can add a piano bass staff, keep a lower staff that has music in it, or drop an
+empty one. Each part picks its own sound kit. All of it is undoable, and the
+undo label says what it will take back — “Undo: Move the part” rather than
+“Undo”.
 
 Actions that are not worth a permanent button live in the command palette:
 `Ctrl/Cmd+K`, then type what you want to do. The palette, the keyboard and the
@@ -88,19 +101,23 @@ white page. The draft is JSON that the `.webscore` import accepts.
 
 | Format | Use it for |
 | --- | --- |
-| `.webscore` | The exact project: parts, kits, triplets, graces, tremolo, drum voices, tab positions |
-| MusicXML | Opening the score in a notation program |
-| MIDI | A DAW, sequencer or hardware module |
+| `.webscore` | The exact project: parts, staves, kits, triplets, graces, tremolo, tunings, capo, lyrics, drum voices, tab positions |
+| MusicXML | Opening the score in a notation program, with grand staff, lyrics, tuning/capo and drum voices |
+| MIDI | A DAW, sequencer or hardware module, with a part's staves merged and drums on channel 10 |
 | SVG / PNG | A scalable or high-resolution picture of the drawn staves |
 | Print / Save as PDF | Paper or a PDF, via the browser's print dialog |
 
-`.webscore` is the native file and the only lossless one. MusicXML and MIDI are
-interchange formats: they preserve what those formats and this model have in
-common, not the whole project. SVG/PNG capture the score drawing, not the
-masthead; print adds the title/composer block and hides the editor. There is no
-audio export, no PDF layout engine and no share link — the file is the
-distribution path. The [user guide](docs/user-guide.md) has the detail on what
-each format preserves.
+`.webscore` is the native file and the only lossless one; it is now
+`schemaVersion` 2, and version-1 files still open (their flat events become the
+first staff and a piano gains an empty bass staff). MusicXML exports a grand
+staff as two staff lanes with a `<backup>` between them, carries lyrics,
+`<staff-tuning>`/`<capo>` and each drum's exact `<midi-unpitched>` voice, and
+imports the same back. MusicXML and MIDI are interchange formats: they preserve
+what those formats and this model have in common, not the whole project.
+SVG/PNG capture the score drawing, not the masthead; print adds the
+title/composer block and hides the editor. There is no audio export, no PDF
+layout engine and no share link — the file is the distribution path. The
+[user guide](docs/user-guide.md) has the detail on what each format preserves.
 
 ## Documentation
 
@@ -115,9 +132,10 @@ each format preserves.
 The rest of this README is a set of essays on the parts that were hardest to get
 right: transcription, sound, MIDI, settings and the bring-your-own-key AI.
 
-CI runs `vp check`, the unit tests, a production build and a Playwright smoke
-path on every pull request, and deploys only from `main`. `CONTRIBUTING.md` has
-the commands and the invariants.
+CI runs `vp check`, the unit tests, a production build and Playwright smoke paths
+(including a two-staff piano import and writing on the lower hand) on every
+pull request, and deploys only from `main`. `CONTRIBUTING.md` has the commands
+and the invariants.
 
 ## Audio transcription
 
@@ -199,10 +217,10 @@ against what was asked for and warns when the score covers only the opening.
 
 ### Notation constraints
 
-`src/core/model.ts` stores each part as a flat event list with no absolute start
-ticks and no ties, which shapes the output:
+`src/core/model.ts` stores each staff as a flat event list with no absolute
+start ticks and no ties, which shapes the output:
 
-- Simultaneous pitches in one part become a **chord**, not independent voices.
+- Simultaneous pitches in one staff become a **chord**, not independent voices.
 - A span no single legal duration covers is written as the **longest duration
   that fits plus rests**, so later notes stay on the beat instead of drifting.
 - Grids are straight only (1/8, 1/16, 1/32); the notation grammar the model
@@ -265,11 +283,12 @@ only the last kit chosen per instrument, which seeds the next part you add:
 
 | Instrument | Kits |
 | --- | --- |
-| Guitar | Nylon and steel acoustic, clean / jazz / muted electric, overdrive, distortion |
-| Bass | Fingered, picked, upright, fretless, slap, synth |
+| Guitar / Ukulele | Nylon and steel acoustic, clean / jazz / muted electric, overdrive, distortion |
+| Bass / 5-String Bass | Fingered, picked, upright, fretless, slap, synth |
 | Piano | Concert grand, bright upright, Rhodes, FM electric, harpsichord, drawbar organ |
 | Violin | Solo violin, cello, string ensemble, tremolo, pizzicato |
 | Flute | Flute, piccolo, recorder, pan flute, clarinet, oboe, alto sax |
+| Voice | Choir, voice oohs |
 | Drums | LinnDrum LM-2, TR-808, TR-909, Casio RZ-1, CR-8000, MFB-512 |
 
 **Built-in** is the default for every instrument and is what the app has always
@@ -360,7 +379,7 @@ because the model has no dynamics.
 The octave shift, for controllers too short to reach the register being written,
 applies to pitched parts only. A drum pad's note number names a voice rather than
 a register, so transposing it lands on a different drum. Kits also send more pads
-than the nine voices the staff has, so `DEVICE_NOTE_ALIASES` in
+than the sixteen voices the staff has, so `DEVICE_NOTE_ALIASES` in
 `src/core/instruments.ts` folds the extras onto the voice they are notated as —
 the 40/43/44 entries are measured off an Alesis Nitro Max, the rest are the
 standard GM names and are untested against hardware.
@@ -459,11 +478,12 @@ legal SMF division, so every event lands on the tick it was written on. Format 1
 keeps one track per part.
 
 Reading cannot be exact and does not pretend to be: a file holds overlapping
-notes at arbitrary ticks, while a `Part` is a flat list of durations with no
+notes at arbitrary ticks, while a staff is a flat list of durations with no
 overlap and no ties. Imported tracks go through the same quantizer a played-in
 take does, so a file already on the grid survives unchanged and a humanised one is
 straightened. Notes are grouped by track **and** channel, so a format 0 file comes
-back as separate parts.
+back as separate parts. Writing merges a part's staves by absolute tick, so a
+grand staff leaves as one simultaneous track rather than two in sequence.
 
 Silence is the awkward part, since a file records it only by omission. Leading
 rests are trimmed by whole bars — trimming to the first note would delete an

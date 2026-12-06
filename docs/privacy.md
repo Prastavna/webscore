@@ -7,7 +7,11 @@ there is no analytics or telemetry. This page lists the exceptions plainly.
 ## Stored in your browser
 
 - **Scores** — IndexedDB database `webscore`, object store `scores`. A record
-  holds the score, its title and creation/update timestamps.
+  holds the score, its title and creation/update timestamps. Lyrics, alternate
+  tunings, capo and the drum voices are fields of that score, so they stay on
+  this device exactly like pitches and rhythms, travel in a `.webscore` file,
+  and are uploaded only if you explicitly save the score to an optional cloud
+  account. They add no network path of their own.
 - **Preferences** — `localStorage`: default instrument, first-run answered
   flag, rail width, last kit per instrument, the last-score pointer, the
   clean-close flag, and your AI key/base URL (unless you choose session-only).
@@ -45,7 +49,8 @@ do:
   fonts used when making a PNG. Those hosts see a normal asset request. The
   Basic Pitch model is served with the app, not fetched from a third party.
 - **Your own file downloads** are created in the browser; they are not
-  uploaded.
+  uploaded. That includes `.webscore`, MusicXML (with its lyrics, tunings and
+  drum voices), MIDI, SVG, PNG and print/PDF output.
 
 There are no analytics, advertising pixels, crash-reporting services or
 telemetry. The crash screen says “Nothing has been sent anywhere” because it is
