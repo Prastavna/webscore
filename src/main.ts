@@ -97,6 +97,30 @@ async function mountRecovery(pinia: Pinia): Promise<void> {
 }
 
 /**
+ * Install the offline shell in production only.
+ *
+ * A service worker is a cache in front of every request; running it under the
+ * dev server would hide edits behind a stale shell and make hot reload lie.
+ * The scope is the app's base path, so a GitHub Pages project site works.
+ */
+function registerOfflineShell(): void {
+	if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
+	const base = import.meta.env.BASE_URL;
+	const register = () => {
+		void navigator.serviceWorker
+			.register(`${base}sw.js`, { scope: base })
+			.catch(() => {
+				// An insecure origin or a browser that refuses workers does not
+				// break the app; it only loses the offline shell.
+			});
+	};
+	// A module script can finish after the load event, especially in a fast
+	// preview; waiting for a load that already happened would never register.
+	if (document.readyState === "complete") register();
+	else window.addEventListener("load", register, { once: true });
+}
+
+/**
  * Start the editor, keeping a route back from every failure.
  *
  * `App.vue` is imported dynamically so a module that throws while evaluating —
@@ -133,6 +157,7 @@ async function boot(): Promise<void> {
 			scheduleRecovery(pinia, root);
 		};
 		root.mount("#app");
+		registerOfflineShell();
 	} catch (error) {
 		reportFatal(error, "app start");
 		try {

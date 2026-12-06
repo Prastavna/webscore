@@ -147,6 +147,8 @@ interface ScoreState {
 	/** Supabase row id when the score came from / was saved to the cloud. */
 	cloudId: string | null;
 	saving: boolean;
+	/** A cloud save that failed offline, waiting for the connection to return. */
+	cloudDirty: boolean;
 	/** IndexedDB record behind this score, once autosave has written one. */
 	localId: string | null;
 	saveState: SaveState;
@@ -285,6 +287,7 @@ export const useScoreStore = defineStore("score", {
 		fretBufferAt: 0,
 		cloudId: null,
 		saving: false,
+		cloudDirty: false,
 		localId: null,
 		saveState: "saved",
 		pendingRecovery: null,
@@ -605,6 +608,7 @@ export const useScoreStore = defineStore("score", {
 			// A local record is not a cloud row, and a recording belongs to the
 			// piece it was transcribed from, not to this one.
 			this.cloudId = null;
+			this.cloudDirty = false;
 			this.setSourceAudio(null);
 		},
 
@@ -620,6 +624,7 @@ export const useScoreStore = defineStore("score", {
 				voiceIndex: 0,
 			};
 			this.cloudId = cloudId;
+			this.cloudDirty = false;
 			// A different piece earns its own record on the next autosave.
 			this.localId = null;
 			// A different score no longer matches the recording. The transcription
@@ -641,6 +646,7 @@ export const useScoreStore = defineStore("score", {
 			};
 			this.cloudId = null;
 			this.localId = null;
+			this.cloudDirty = false;
 			this.setSourceAudio(null);
 		},
 
@@ -675,12 +681,31 @@ export const useScoreStore = defineStore("score", {
 				} else {
 					this.cloudId = await createCloudScore(plain);
 				}
+				this.cloudDirty = false;
 				toast.success(`Saved "${this.score.title || "Untitled Score"}"`);
 			} catch (err) {
-				toast.error(err instanceof Error ? err.message : "Save failed");
+				// A connection that dropped is not a lost score: the local copy is
+				// already safe. Remember the cloud copy is behind and let the
+				// `online` listener retry it instead of making the person hunt for
+				// the command again.
+				if (typeof navigator !== "undefined" && !navigator.onLine) {
+					this.cloudDirty = true;
+					toast.info(
+						"Saved on this device. The cloud copy will retry when you are online.",
+					);
+				} else {
+					toast.error(err instanceof Error ? err.message : "Save failed");
+				}
 			} finally {
 				this.saving = false;
 			}
+		},
+
+		/** Retry a cloud save that was waiting for a connection. */
+		async retryCloudSave() {
+			if (!this.cloudDirty) return;
+			if (typeof navigator !== "undefined" && !navigator.onLine) return;
+			await this.saveToCloud();
 		},
 		addPart(instrumentId: string) {
 			this.snapshot("Add a part");

@@ -33,6 +33,11 @@ export default defineConfig({
 		include: ["src/**/*.test.ts"],
 	},
 	plugins: lazyPlugins(() => [vue(), vueDevTools(), tailwindcss()]),
+	build: {
+		// The offline shell reads this to precache every chunk, including the
+		// lazily imported editor and crash screen.
+		manifest: "asset-manifest.json",
+	},
 	resolve: {
 		alias: [
 			{

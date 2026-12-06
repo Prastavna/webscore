@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, onErrorCaptured, onMounted } from "vue";
+import { nextTick, onBeforeUnmount, onErrorCaptured, onMounted } from "vue";
 import { Toaster } from "vue-sonner";
 
 import CrashScreen from "@/components/CrashScreen.vue";
@@ -76,6 +76,16 @@ onMounted(() => {
 		capture: true,
 	});
 	window.addEventListener("keydown", () => player.unlock(), { capture: true });
+	window.addEventListener("online", onOnline);
+});
+
+/** A cloud save that was waiting for a connection retries on reconnect. */
+function onOnline() {
+	if (scoreStore.cloudDirty) void scoreStore.retryCloudSave();
+}
+
+onBeforeUnmount(() => {
+	window.removeEventListener("online", onOnline);
 });
 </script>
 
