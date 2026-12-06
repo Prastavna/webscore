@@ -10,11 +10,13 @@ import { fatalError, reportFatal } from "@/lib/fatal";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 import AiComposeDialog from "./components/editor/AiComposeDialog.vue";
 import AudioImportDialog from "./components/editor/AudioImportDialog.vue";
 import CommandPalette from "./components/editor/CommandPalette.vue";
+import FirstRunDialog from "./components/editor/FirstRunDialog.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
 import Masthead from "./components/editor/Masthead.vue";
 import RailHandle from "./components/editor/RailHandle.vue";
@@ -28,6 +30,7 @@ import StatusBar from "./components/editor/StatusBar.vue";
 const authStore = useAuthStore();
 const scoreStore = useScoreStore();
 const midiStore = useMidiStore();
+const settings = useSettingsStore();
 const ui = useUiStore();
 
 useEditorKeys();
@@ -119,5 +122,9 @@ onMounted(() => {
 		<AudioImportDialog v-if="ui.overlay === 'audio'" @close="closeOverlay()" />
 		<AiComposeDialog v-if="ui.overlay === 'compose'" @close="closeOverlay()" />
 		<SettingsDialog v-if="ui.overlay === 'settings'" @close="closeOverlay()" />
+		<FirstRunDialog
+			v-if="settings.needsInstrumentPick && !fatalError"
+			@close="closeOverlay()"
+		/>
 	</div>
 </template>

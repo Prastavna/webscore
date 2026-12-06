@@ -9,10 +9,12 @@ import { defineStore } from "pinia";
 
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import { BUILTIN_KIT_ID, kitFits } from "@/core/kits";
+import { LAST_SCORE_KEY } from "@/lib/local-store";
 
 import { useUiStore } from "./ui";
 
 const INSTRUMENT_STORAGE = "webscore.defaultInstrument";
+const INSTRUMENT_CHOSEN_STORAGE = "webscore.instrumentChosen";
 const RAIL_STORAGE = "webscore.railWidth";
 const KITS_STORAGE = "webscore.kitByInstrument";
 
@@ -54,6 +56,23 @@ export function readDefaultInstrumentId(): string {
 	return INSTRUMENTS.some((i) => i.id === saved)
 		? saved
 		: FALLBACK_INSTRUMENT_ID;
+}
+
+/**
+ * Whether this browser has already answered the first-run instrument question.
+ *
+ * The flag is the answer to that question; Skip counts, which is what stops the
+ * picker returning on the next visit. A saved default instrument also counts:
+ * someone who set one before this flag existed has already chosen, and asking
+ * them again would be a first run repeating itself. So does having worked on a
+ * score in this browser — that person is returning, even if they never opened
+ * Settings, and the fallback is a better greeting than an onboarding question.
+ */
+function readHasChosenInstrument(): boolean {
+	if (localStorage.getItem(INSTRUMENT_CHOSEN_STORAGE) === "1") return true;
+	const saved = localStorage.getItem(INSTRUMENT_STORAGE) ?? "";
+	if (INSTRUMENTS.some((i) => i.id === saved)) return true;
+	return localStorage.getItem(LAST_SCORE_KEY) !== null;
 }
 
 /**
@@ -102,6 +121,8 @@ function readRailWidth(): number {
 interface SettingsState {
 	/** The instrument a new score, and the rail's Add picker, start on. */
 	defaultInstrumentId: string;
+	/** Whether the first-run picker has been answered in this browser. */
+	hasChosenInstrument: boolean;
 	/** Rail width in pixels, on screens wide enough for the rail to be a column. */
 	railWidth: number;
 	/** The kit a newly added part of each instrument starts on. */
@@ -111,12 +132,18 @@ interface SettingsState {
 export const useSettingsStore = defineStore("settings", {
 	state: (): SettingsState => ({
 		defaultInstrumentId: readDefaultInstrumentId(),
+		hasChosenInstrument: readHasChosenInstrument(),
 		railWidth: readRailWidth(),
 		kitByInstrument: readKitByInstrument(),
 	}),
 
 	getters: {
 		defaultInstrument: (state) => getInstrument(state.defaultInstrumentId),
+		/**
+		 * True only until this browser has answered — a saved default from an
+		 * older version counts as an answer, and a skipped picker counts too.
+		 */
+		needsInstrumentPick: (state) => !state.hasChosenInstrument,
 		/** The kit a new part of this instrument should start on. */
 		kitFor: (state) => (instrumentId: string) =>
 			state.kitByInstrument[instrumentId] ?? BUILTIN_KIT_ID,
@@ -127,9 +154,21 @@ export const useSettingsStore = defineStore("settings", {
 			if (!INSTRUMENTS.some((i) => i.id === id)) return;
 			this.defaultInstrumentId = id;
 			localStorage.setItem(INSTRUMENT_STORAGE, id);
+			this.markInstrumentChosen();
 			useUiStore().announce(
 				`New scores start as ${getInstrument(id).name}. Scores already open are unchanged.`,
 			);
+		},
+
+		/**
+		 * Settle the first-run question without changing the instrument.
+		 *
+		 * Choosing in Settings answers it too, so this is also called from
+		 * `setDefaultInstrument`; Skip is the other way to answer.
+		 */
+		markInstrumentChosen() {
+			this.hasChosenInstrument = true;
+			localStorage.setItem(INSTRUMENT_CHOSEN_STORAGE, "1");
 		},
 
 		/**

@@ -1,0 +1,166 @@
+<script setup lang="ts">
+// The one question worth asking before the first note.
+//
+// A new score is written for one instrument — its clef, range and tuning decide
+// where notes go and what they sound like — so the blank page is only truly
+// blank if it already knows what the person plays. This asks once, remembers
+// the answer in this browser, and never comes back. Every card has to be honest
+// about what the editor does today: one staff, no grand staff, no transposing
+// instruments.
+import { ref } from "vue";
+
+import { INSTRUMENTS, type InstrumentDef } from "@/core/instruments";
+import { midiToName } from "@/core/pitch";
+import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
+import { useUiStore } from "@/stores/ui";
+
+import DialogShell from "../ui/DialogShell.vue";
+
+const emit = defineEmits<{ close: [] }>();
+
+const settings = useSettingsStore();
+const store = useScoreStore();
+const ui = useUiStore();
+
+/** The short line under each name — what this instrument gets today. */
+const BLURBS: Record<string, string> = {
+	guitar: "Treble staff and tab",
+	bass: "Bass staff and tab",
+	piano: "Grand staff later; treble for now",
+	drums: "Percussion staff",
+	violin: "Treble staff",
+	flute: "Treble staff",
+};
+
+const FAMILIES: { label: string; ids: string[] }[] = [
+	{ label: "Fretted", ids: ["guitar", "bass"] },
+	{ label: "Keys", ids: ["piano"] },
+	{ label: "Percussion", ids: ["drums"] },
+	{ label: "Melodic", ids: ["violin", "flute"] },
+];
+
+const CLEF_LABELS = {
+	treble: "Treble clef",
+	bass: "Bass clef",
+	percussion: "Percussion clef",
+} as const;
+
+/** A true, current fact about the staff — no promises about what comes later. */
+function hintFor(instr: InstrumentDef): string {
+	const [low, high] = instr.range;
+	const range =
+		instr.playback === "drums"
+			? "9 drum voices"
+			: `${midiToName(low)}–${midiToName(high)}`;
+	return `${CLEF_LABELS[instr.clef]} · ${range}`;
+}
+
+const families = FAMILIES.map((family) => ({
+	label: family.label,
+	cards: family.ids
+		.map((id) => INSTRUMENTS.find((instr) => instr.id === id))
+		.filter((instr): instr is InstrumentDef => instr !== undefined)
+		.map((instr) => ({
+			id: instr.id,
+			name: instr.name,
+			blurb: BLURBS[instr.id] ?? "",
+			hint: hintFor(instr),
+		})),
+}));
+
+/** The fallback is already what the blank score is written for, so it starts selected. */
+const selectedId = ref(settings.defaultInstrumentId);
+
+/**
+ * Keep the picker's keyboard to itself.
+ *
+ * The dialog sits outside `ui.overlay`, so without this the editor's global
+ * shortcuts still hear every key: Space would start playback instead of
+ * pressing the focused card, and a letter would write a note behind the modal.
+ * Escape and Tab are left to DialogShell, which already owns closing and the
+ * focus trap.
+ */
+function containKeys(event: KeyboardEvent) {
+	if (event.key === "Escape" || event.key === "Tab") return;
+	event.stopPropagation();
+}
+
+function choose(id: string) {
+	const hadNotes = store.hasNotes;
+	settings.setDefaultInstrument(id);
+	const name = settings.defaultInstrument.name;
+	// A score nobody has written in has nothing to lose by being rewritten, and
+	// rewriting it is what makes the clef and range on screen match the answer.
+	// If there is music already, only the default changes and the open score is
+	// left alone.
+	if (hadNotes) {
+		ui.announce(`New scores start as ${name}. This score is unchanged.`);
+	} else {
+		store.newScore();
+		ui.announce(`New score written for ${name}.`);
+	}
+	emit("close");
+}
+
+function skip() {
+	settings.markInstrumentChosen();
+	emit("close");
+}
+</script>
+
+<template>
+	<DialogShell
+		title="What do you play?"
+		subtitle="New scores start with this instrument's clef, range and tuning. Change it any time in Settings."
+		width="max-w-2xl"
+		@keydown="containKeys"
+		@close="skip"
+	>
+		<div class="space-y-4">
+			<fieldset
+				v-for="(family, familyIndex) in families"
+				:key="family.label"
+				class="min-w-0"
+			>
+				<legend class="stamp mb-1.5">{{ family.label }}</legend>
+				<div class="grid grid-cols-1 gap-2 sm:grid-cols-2">
+					<button
+						v-for="(card, index) in family.cards"
+						:key="card.id"
+						type="button"
+						class="flex flex-col items-start rounded-[3px] border p-3 text-left transition-colors"
+						:class="
+							selectedId === card.id
+								? 'border-ink bg-plate'
+								: 'border-rule-2 bg-paper hover:border-ink-3 hover:bg-plate'
+						"
+						:aria-pressed="selectedId === card.id"
+						:data-autofocus="
+							familyIndex === 0 && index === 0 ? true : undefined
+						"
+						@click="selectedId = card.id"
+					>
+						<span class="font-medium">{{ card.name }}</span>
+						<span class="mt-0.5 text-[11.5px] leading-snug text-ink-2">
+							{{ card.blurb }}
+						</span>
+						<span class="stamp mt-1.5">{{ card.hint }}</span>
+					</button>
+				</div>
+			</fieldset>
+
+			<p class="text-[11.5px] leading-snug text-ink-3">
+				Every instrument is still one click away in the rail — this only decides
+				what a new score starts as.
+			</p>
+		</div>
+
+		<template #footer>
+			<button class="btn btn-quiet" @click="skip">Skip for now</button>
+			<button class="btn btn-ink" @click="choose(selectedId)">
+				Use this instrument
+			</button>
+		</template>
+	</DialogShell>
+</template>
