@@ -9,6 +9,8 @@ import { saveStoreToLocal } from "@/composables/useAutosave";
 import { EXAMPLES } from "@/core/examples";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
 import { exportMidi, importMidi } from "@/core/smf";
+import { exportWebscore, importWebscore } from "@/core/webscore";
+import { exportPng, exportSvg } from "@/lib/export-image";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -90,6 +92,58 @@ export function useScoreActions() {
 		return store.score.title.replace(/[^\w\- ]+/g, "") || "score";
 	}
 
+	function exportWebscoreFile() {
+		try {
+			download(
+				`${fileStem()}.webscore`,
+				exportWebscore(store.score),
+				"application/json",
+			);
+			toast.success("Score file exported");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Export failed");
+		}
+	}
+
+	function importWebscoreFile() {
+		const input = document.createElement("input");
+		input.type = "file";
+		input.accept = ".webscore,.json,application/json";
+		input.addEventListener("change", async () => {
+			const file = input.files?.[0];
+			if (!file) return;
+			try {
+				// Parse before asking: a broken file should not make anyone decide
+				// whether to throw away the score they already have open.
+				const score = importWebscore(await file.text());
+				if (!confirmReplace("the imported .webscore file")) return;
+				store.loadScore(score);
+				toast.success(`Imported "${store.score.title}"`);
+			} catch (err) {
+				toast.error(err instanceof Error ? err.message : "Import failed");
+			}
+		});
+		input.click();
+	}
+
+	function exportSvgFile() {
+		try {
+			exportSvg(`${fileStem()}.svg`);
+			toast.success("SVG image exported");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Export failed");
+		}
+	}
+
+	async function exportPngFile() {
+		try {
+			await exportPng(`${fileStem()}.png`);
+			toast.success("PNG image exported");
+		} catch (err) {
+			toast.error(err instanceof Error ? err.message : "Export failed");
+		}
+	}
+
 	function exportMidiFile() {
 		try {
 			download(`${fileStem()}.mid`, exportMidi(store.score), "audio/midi");
@@ -139,8 +193,19 @@ export function useScoreActions() {
 		input.click();
 	}
 
+	/**
+	 * Print is also the PDF export: every browser's dialog offers "Save as
+	 * PDF", and that keeps pagination and fonts in the browser's hands rather
+	 * than in a PDF library that would have to re-engrave the score.
+	 */
+	function downloadPdf() {
+		toast.info("Choose 'Save as PDF' in the print dialog");
+		// One tick so the toast paints before the modal dialog blocks the page.
+		window.setTimeout(() => window.print(), 150);
+	}
+
 	function print() {
-		window.print();
+		downloadPdf();
 	}
 
 	/**
@@ -176,9 +241,14 @@ export function useScoreActions() {
 		loadExample,
 		exportXml,
 		importXml,
+		exportWebscoreFile,
+		importWebscoreFile,
 		exportMidiFile,
 		importMidiFile,
+		exportSvgFile,
+		exportPngFile,
 		print,
+		downloadPdf,
 		saveNow,
 		openLibrary,
 		removePart,
