@@ -11,7 +11,7 @@ import { X } from "lucide-vue-next";
 import { computed } from "vue";
 
 import { MOD } from "@/composables/useCommands";
-import { DRUMS, getInstrument } from "@/core/instruments";
+import { DRUMS, getInstrument, tuningFor } from "@/core/instruments";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -50,25 +50,15 @@ const instrument = computed(() =>
 	store.currentPart ? getInstrument(store.currentPart.instrumentId) : null,
 );
 const onDrums = computed(() => instrument.value?.playback === "drums");
-const onTab = computed(() => !!instrument.value?.strings);
+const onTab = computed(() =>
+	store.currentPart ? tuningFor(store.currentPart) !== null : false,
+);
+const staves = computed(() => store.currentPart?.staves.length ?? 0);
 
-// A keycap is one key wide, so the kit voices go by their short names.
-const DRUM_SHORT: Record<string, string> = {
-	kick: "kick",
-	snare: "snare",
-	hihat: "hi-hat",
-	openhat: "open hat",
-	tom1: "hi tom",
-	tom2: "mid tom",
-	floortom: "floor",
-	crash: "crash",
-	ride: "ride",
-};
-
+// A keycap is one key wide, so the kit voices go by their short names. The
+// registry is the only list; a new drum voice appears here on its own.
 const drumByShortcut = computed(() =>
-	Object.fromEntries(
-		DRUMS.map((d) => [d.shortcut.toUpperCase(), DRUM_SHORT[d.key] ?? d.name]),
-	),
+	Object.fromEntries(DRUMS.map((d) => [d.shortcut.toUpperCase(), d.shortName])),
 );
 
 function describe(cap: string): Key {
@@ -137,6 +127,13 @@ const CHORDS = [
 	{ keys: [MOD, "P"], does: "Print" },
 	{ keys: ["Shift", "A–G"], does: "Add to the chord" },
 ];
+
+/** The hand keys only mean something on a two-staff part. */
+const chords = computed(() =>
+	staves.value > 1
+		? [...CHORDS, { keys: ["Alt", "Shift", "↑↓"], does: "Switch hand" }]
+		: CHORDS,
+);
 
 const ROLE_CLASS: Record<Role, string> = {
 	write: "border-rubric-ring bg-rubric-soft text-rubric-2",
@@ -248,7 +245,7 @@ const contextNote = computed(() => {
 			class="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-rule px-4 py-2.5"
 		>
 			<span
-				v-for="chord in CHORDS"
+				v-for="chord in chords"
 				:key="chord.does"
 				class="flex items-center gap-1.5 text-[11px] text-ink-2"
 			>

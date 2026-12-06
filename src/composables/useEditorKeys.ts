@@ -10,7 +10,7 @@
 //      can never drift apart.
 import { onBeforeUnmount, onMounted } from "vue";
 
-import { getInstrument } from "@/core/instruments";
+import { getInstrument, tuningFor } from "@/core/instruments";
 import type { Duration } from "@/core/model";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
@@ -86,6 +86,18 @@ export function useEditorKeys() {
 		if (e.key === "Escape") {
 			e.preventDefault();
 			ui.focusScore();
+			return;
+		}
+
+		// Between the hands of a grand staff. Plain Alt+Arrow stays free so it
+		// is never mistaken for moving a part in the list.
+		if (
+			e.altKey &&
+			e.shiftKey &&
+			(e.key === "ArrowUp" || e.key === "ArrowDown")
+		) {
+			e.preventDefault();
+			run(e.key === "ArrowUp" ? "staff-upper" : "staff-lower");
 			return;
 		}
 
@@ -178,7 +190,8 @@ export function useEditorKeys() {
 		// Shift+digit always sets duration (so tab users can reach durations).
 		if (/^Digit\d$/.test(e.code)) {
 			const digit = e.code.slice(5);
-			if (instr?.strings && !e.shiftKey) {
+			// A part tuning override still makes digits frets, not note lengths.
+			if (part && tuningFor(part) && !e.shiftKey) {
 				e.preventDefault();
 				store.inputFretDigit(digit);
 			} else if (DIGIT_DURATION[digit]) {

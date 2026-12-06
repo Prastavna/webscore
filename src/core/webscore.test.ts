@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import type { Score } from "./model";
+import type { Clef, Score, ScoreEvent, Staff } from "./model";
 import {
 	WEBSCORE_SCHEMA_VERSION,
 	exportWebscore,
 	importWebscore,
 } from "./webscore";
+
+function staff(id: string, clef: Clef, events: ScoreEvent[]): Staff {
+	return { id, clef, events };
+}
 
 function fullScore(): Score {
 	return {
@@ -20,38 +24,46 @@ function fullScore(): Score {
 				instrumentId: "piano",
 				name: "Piano",
 				kitId: "builtin",
-				events: [
-					{
-						id: "ev-chord",
-						duration: "q",
-						dotted: true,
-						rest: false,
-						notes: [{ midi: 60 }, { midi: 64 }, { midi: 67 }],
-					},
-					{
-						id: "ev-triplet",
-						duration: "8",
-						dotted: false,
-						rest: false,
-						notes: [{ midi: 72 }],
-						triplet: true,
-					},
-					{
-						id: "ev-grace",
-						duration: "h",
-						dotted: false,
-						rest: false,
-						notes: [{ midi: 60 }],
-						graceNotes: [{ midi: 62 }, { midi: 64 }],
-						tremolo: 3,
-					},
-					{
-						id: "ev-rest",
-						duration: "w",
-						dotted: false,
-						rest: true,
-						notes: [],
-					},
+				staves: [
+					staff("staff-upper", "treble", [
+						{
+							id: "ev-chord",
+							duration: "q",
+							dotted: true,
+							rest: false,
+							notes: [{ midi: 60 }, { midi: 64 }, { midi: 67 }],
+						},
+						{
+							id: "ev-triplet",
+							duration: "8",
+							dotted: false,
+							rest: false,
+							notes: [{ midi: 72 }],
+							triplet: true,
+						},
+					]),
+					staff("staff-lower", "bass", [
+						{
+							id: "ev-grace",
+							duration: "h",
+							dotted: false,
+							rest: false,
+							notes: [{ midi: 48 }],
+							graceNotes: [{ midi: 50 }, { midi: 52 }],
+							tremolo: 3,
+							lyrics: [
+								{ text: "Hel", verse: 1 },
+								{ text: "lo", verse: 2, melisma: true },
+							],
+						},
+						{
+							id: "ev-rest",
+							duration: "w",
+							dotted: false,
+							rest: true,
+							notes: [],
+						},
+					]),
 				],
 			},
 			{
@@ -59,17 +71,21 @@ function fullScore(): Score {
 				instrumentId: "guitar",
 				name: "Guitar",
 				kitId: "gtr-steel",
-				events: [
-					{
-						id: "ev-tab",
-						duration: "16",
-						dotted: false,
-						rest: false,
-						notes: [
-							{ midi: 64, string: 1, fret: 0 },
-							{ midi: 59, string: 2, fret: 1 },
-						],
-					},
+				tuning: [64, 59, 55, 50, 45, 40],
+				capo: 2,
+				staves: [
+					staff("staff-guitar", "treble", [
+						{
+							id: "ev-tab",
+							duration: "16",
+							dotted: false,
+							rest: false,
+							notes: [
+								{ midi: 64, string: 1, fret: 0 },
+								{ midi: 59, string: 2, fret: 1 },
+							],
+						},
+					]),
 				],
 			},
 			{
@@ -77,17 +93,20 @@ function fullScore(): Score {
 				instrumentId: "drums",
 				name: "Drums",
 				kitId: "drum-808",
-				events: [
-					{
-						id: "ev-drums",
-						duration: "8",
-						dotted: false,
-						rest: false,
-						notes: [
-							{ midi: 36, drum: "kick" },
-							{ midi: 42, drum: "hihat" },
-						],
-					},
+				staves: [
+					staff("staff-drums", "percussion", [
+						{
+							id: "ev-drums",
+							duration: "8",
+							dotted: false,
+							rest: false,
+							notes: [
+								{ midi: 36, drum: "kick" },
+								{ midi: 37, drum: "crossstick" },
+								{ midi: 42, drum: "hihat" },
+							],
+						},
+					]),
 				],
 			},
 		],
@@ -110,7 +129,7 @@ describe("webscore export", () => {
 });
 
 describe("webscore round trip", () => {
-	it("keeps kits, triplets, graces, tremolo, drum voices, chords and dots", () => {
+	it("keeps staves, kits, triplets, graces, tremolo, drum voices, chords and dots", () => {
 		const score = fullScore();
 		expect(importWebscore(exportWebscore(score))).toEqual(score);
 	});
@@ -119,6 +138,65 @@ describe("webscore round trip", () => {
 		const score = fullScore();
 		const wrapped = JSON.parse(exportWebscore(score)) as { score: Score };
 		expect(importWebscore(JSON.stringify(wrapped.score))).toEqual(score);
+	});
+
+	it("keeps an alternate tuning and a capo", () => {
+		const imported = importWebscore(exportWebscore(fullScore()));
+		const guitar = imported.parts.find((part) => part.id === "part-guitar");
+		expect(guitar?.tuning).toEqual([64, 59, 55, 50, 45, 40]);
+		expect(guitar?.capo).toBe(2);
+	});
+
+	it("keeps lyrics, their verse numbers and melismas", () => {
+		const imported = importWebscore(exportWebscore(fullScore()));
+		const lower = imported.parts[0].staves[1];
+		expect(lower.events[0].lyrics).toEqual([
+			{ text: "Hel", verse: 1 },
+			{ text: "lo", verse: 2, melisma: true },
+		]);
+	});
+
+	it("keeps a drum voice added after the original nine", () => {
+		const imported = importWebscore(exportWebscore(fullScore()));
+		const drums = imported.parts.find((part) => part.id === "part-drums");
+		expect(drums?.staves[0].events[0].notes[1]).toEqual({
+			midi: 37,
+			drum: "crossstick",
+		});
+	});
+});
+
+describe("webscore import of a version 1 score", () => {
+	it("puts the flat event list on the first staff", () => {
+		const file = JSON.stringify({
+			title: "Old File",
+			composer: "",
+			tempo: 120,
+			timeSig: { beats: 4, beatValue: 4 },
+			keyFifths: 0,
+			parts: [
+				{
+					id: "part-guitar",
+					instrumentId: "guitar",
+					name: "Guitar",
+					events: [
+						{
+							id: "ev-old",
+							duration: "q",
+							dotted: false,
+							rest: false,
+							notes: [{ midi: 64, string: 1, fret: 0 }],
+						},
+					],
+				},
+			],
+		});
+		const imported = importWebscore(file);
+		const part = imported.parts[0];
+		expect(part.staves).toHaveLength(1);
+		expect(part.staves[0].clef).toBe("treble");
+		expect(part.staves[0].events).toHaveLength(1);
+		expect(part.staves[0].events[0].notes[0].midi).toBe(64);
 	});
 });
 
@@ -146,8 +224,16 @@ describe("webscore import errors", () => {
 
 	it("rejects a MIDI number outside 0–127", () => {
 		const score = fullScore();
-		score.parts[0].events[0].notes[1].midi = 128;
+		score.parts[0].staves[0].events[0].notes[1].midi = 128;
 		expect(() => importWebscore(JSON.stringify(score))).toThrow(/midi/);
+	});
+
+	it("rejects a staff clef it does not know", () => {
+		const score = JSON.parse(exportWebscore(fullScore())) as {
+			score: Score;
+		};
+		(score.score.parts[0].staves[0] as { clef: string }).clef = "alto";
+		expect(() => importWebscore(JSON.stringify(score))).toThrow(/clef/);
 	});
 
 	it("names the bad field in its message", () => {

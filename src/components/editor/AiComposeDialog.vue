@@ -5,6 +5,7 @@ import { toast } from "vue-sonner";
 
 import { INSTRUMENTS } from "@/core/instruments";
 import type { Score } from "@/core/model";
+import { partEvents } from "@/core/model";
 import { KEY_SIGNATURES } from "@/core/pitch";
 import { compose } from "@/lib/ai-compose";
 import type { ScoreResult } from "@/lib/ai-score";
@@ -45,7 +46,7 @@ const canCompose = computed(
 const previewParts = computed(() =>
 	(result.value?.score.parts ?? []).map((part) => ({
 		name: part.name,
-		noteCount: part.events.filter((e) => !e.rest).length,
+		noteCount: partEvents(part).filter((e) => !e.rest).length,
 	})),
 );
 

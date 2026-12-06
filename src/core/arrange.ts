@@ -14,6 +14,7 @@
 
 import type { DrumHit } from "./drums";
 import { getDrum, getInstrument } from "./instruments";
+import { stavesForInstrument } from "./migrate";
 import {
 	DURATION_TICKS,
 	type DrumKey,
@@ -1260,20 +1261,22 @@ export function arrange(
 
 	score.parts = specs.map<Part>((spec, index) => {
 		const instrument = getInstrument(spec.instrumentId);
+		const staves = stavesForInstrument(spec.instrumentId);
+		staves[0].events =
+			instrument.playback === "drums"
+				? buildDrumEvents(
+						coalesceStrokes(drumHits),
+						options.tempo,
+						options.beatOffsetSec,
+						options.grid,
+						startOffset,
+					)
+				: buildEvents(perPart[index], spec, options.grid, startOffset);
 		return {
 			id: newId(),
 			instrumentId: spec.instrumentId,
 			name: spec.name ?? instrument.name,
-			events:
-				instrument.playback === "drums"
-					? buildDrumEvents(
-							coalesceStrokes(drumHits),
-							options.tempo,
-							options.beatOffsetSec,
-							options.grid,
-							startOffset,
-						)
-					: buildEvents(perPart[index], spec, options.grid, startOffset),
+			staves,
 		};
 	});
 

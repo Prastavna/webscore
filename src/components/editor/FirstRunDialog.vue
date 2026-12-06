@@ -5,11 +5,16 @@
 // where notes go and what they sound like — so the blank page is only truly
 // blank if it already knows what the person plays. This asks once, remembers
 // the answer in this browser, and never comes back. Every card has to be honest
-// about what the editor does today: one staff, no grand staff, no transposing
+// about what the editor does today: one or two staves, no transposing
 // instruments.
 import { ref } from "vue";
 
-import { INSTRUMENTS, type InstrumentDef } from "@/core/instruments";
+import {
+	DRUMS,
+	INSTRUMENTS,
+	type InstrumentDef,
+	type InstrumentFamily,
+} from "@/core/instruments";
 import { midiToName } from "@/core/pitch";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
@@ -27,18 +32,31 @@ const ui = useUiStore();
 const BLURBS: Record<string, string> = {
 	guitar: "Treble staff and tab",
 	bass: "Bass staff and tab",
-	piano: "Grand staff later; treble for now",
-	drums: "Percussion staff",
+	bass5: "Bass staff and 5-string tab",
+	ukulele: "Treble staff and tab",
+	piano: "Grand staff — treble and bass",
+	voice: "Staff and lyrics",
+	drums: `Percussion staff, ${DRUMS.length} voices`,
 	violin: "Treble staff",
 	flute: "Treble staff",
 };
 
-const FAMILIES: { label: string; ids: string[] }[] = [
-	{ label: "Fretted", ids: ["guitar", "bass"] },
-	{ label: "Keys", ids: ["piano"] },
-	{ label: "Percussion", ids: ["drums"] },
-	{ label: "Melodic", ids: ["violin", "flute"] },
+/** Family headings, in the order the rail's instrument list reads. */
+const FAMILY_ORDER: InstrumentFamily[] = [
+	"fretted",
+	"keys",
+	"percussion",
+	"vocal",
+	"melodic",
 ];
+
+const FAMILY_LABELS: Record<InstrumentFamily, string> = {
+	fretted: "Fretted",
+	keys: "Keys",
+	percussion: "Percussion",
+	vocal: "Vocal",
+	melodic: "Melodic",
+};
 
 const CLEF_LABELS = {
 	treble: "Treble clef",
@@ -49,25 +67,25 @@ const CLEF_LABELS = {
 /** A true, current fact about the staff — no promises about what comes later. */
 function hintFor(instr: InstrumentDef): string {
 	const [low, high] = instr.range;
+	const clef = instr.clefs.length > 1 ? "Grand staff" : CLEF_LABELS[instr.clef];
 	const range =
 		instr.playback === "drums"
-			? "9 drum voices"
+			? `${DRUMS.length} drum voices`
 			: `${midiToName(low)}–${midiToName(high)}`;
-	return `${CLEF_LABELS[instr.clef]} · ${range}`;
+	return `${clef} · ${range}`;
 }
 
-const families = FAMILIES.map((family) => ({
-	label: family.label,
-	cards: family.ids
-		.map((id) => INSTRUMENTS.find((instr) => instr.id === id))
-		.filter((instr): instr is InstrumentDef => instr !== undefined)
-		.map((instr) => ({
+const families = FAMILY_ORDER.map((family) => ({
+	label: FAMILY_LABELS[family],
+	cards: INSTRUMENTS.filter((instr) => instr.family === family).map(
+		(instr) => ({
 			id: instr.id,
 			name: instr.name,
 			blurb: BLURBS[instr.id] ?? "",
 			hint: hintFor(instr),
-		})),
-}));
+		}),
+	),
+})).filter((family) => family.cards.length > 0);
 
 /** The fallback is already what the blank score is written for, so it starts selected. */
 const selectedId = ref(settings.defaultInstrumentId);

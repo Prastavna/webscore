@@ -29,6 +29,7 @@ import {
 	gmChannels,
 } from "./instruments";
 import { programFor } from "./kits";
+import { stavesForInstrument } from "./migrate";
 import {
 	DURATION_TICKS,
 	PPQ,
@@ -139,8 +140,20 @@ interface RawEvent {
 
 function partTrack(part: Part, channel: number): number[] {
 	const events: RawEvent[] = [];
-	let tick = 0;
-	for (const event of part.events) {
+	// Staves are simultaneous, so their notes are merged by absolute tick rather
+	// than played one staff after another.
+	const timed: { tick: number; event: ScoreEvent }[] = [];
+	let endTick = 0;
+	for (const staff of part.staves) {
+		let tick = 0;
+		for (const event of staff.events) {
+			timed.push({ tick, event });
+			tick += eventTicks(event);
+		}
+		endTick = Math.max(endTick, tick);
+	}
+	timed.sort((a, b) => a.tick - b.tick);
+	for (const { tick, event } of timed) {
 		const ticks = eventTicks(event);
 		if (!event.rest) {
 			for (const note of event.notes) {
@@ -154,7 +167,6 @@ function partTrack(part: Part, channel: number): number[] {
 				});
 			}
 		}
-		tick += ticks;
 	}
 
 	// Note-offs sort before note-ons at the same tick, so a repeated pitch is
@@ -181,7 +193,7 @@ function partTrack(part: Part, channel: number): number[] {
 	// End the track at the part's full length rather than at its last note-off,
 	// so a part that finishes with rests keeps them: they are silence in a file,
 	// and the only record of them is where the track stops.
-	body.push(...varLen(Math.max(0, tick - last)), 0xff, 0x2f, 0x00);
+	body.push(...varLen(Math.max(0, endTick - last)), 0xff, 0x2f, 0x00);
 	return chunk("MTrk", body);
 }
 
@@ -560,11 +572,13 @@ export function importMidi(
 		});
 		if (events.length === 0) continue;
 		padToTrackEnd(events, at(file.trackEnds.get(track) ?? 0), tempo, timeSig);
+		const staves = stavesForInstrument(instrumentId);
+		staves[0].events = events;
 		parts.push({
 			id: `p${parts.length + 1}`,
 			instrumentId,
 			name: file.names.get(track) || instrument.name,
-			events,
+			staves,
 		});
 	}
 

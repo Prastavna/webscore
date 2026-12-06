@@ -22,6 +22,7 @@ import type { Analysis } from "@/core/arrange";
 import { decompose } from "@/core/arrange";
 import type { DrumHit } from "@/core/drums";
 import { getInstrument } from "@/core/instruments";
+import { stavesForInstrument } from "@/core/migrate";
 import {
 	type Part,
 	type ScoreEvent,
@@ -29,6 +30,7 @@ import {
 	eventTicks,
 	measureTicks,
 	newId,
+	partEvents,
 } from "@/core/model";
 import { midiToName } from "@/core/pitch";
 import type { RawNote } from "@/core/transcribe";
@@ -488,7 +490,7 @@ function stitchSegments(
 		name:
 			results[0].score.parts.find((p) => p.instrumentId === instrumentId)
 				?.name ?? getInstrument(instrumentId).name,
-		events: [],
+		staves: stavesForInstrument(instrumentId),
 	}));
 
 	segments.forEach((segment, i) => {
@@ -508,12 +510,12 @@ function stitchSegments(
 			);
 			if (sourceIndex < 0) {
 				warn(`${label}: no ${part.name} part came back; filled with rests.`);
-				part.events.push(...restBars(targetTicks, barTicks));
+				part.staves[0].events.push(...restBars(targetTicks, barTicks));
 				continue;
 			}
 			consumed.add(sourceIndex);
 			const { events, writtenTicks } = fitToTicks(
-				result.score.parts[sourceIndex].events,
+				result.score.parts[sourceIndex].staves[0].events,
 				targetTicks,
 				barTicks,
 			);
@@ -522,7 +524,7 @@ function stitchSegments(
 					`${label}: ${part.name} covered ${Math.round(writtenTicks / barTicks)} of ${segment.bars} bars; the rest is rests.`,
 				);
 			}
-			part.events.push(...events);
+			part.staves[0].events.push(...events);
 		}
 	});
 
@@ -608,8 +610,10 @@ export async function aiTranscribe(
 			0,
 			...result.score.parts.map((part) =>
 				Math.round(
-					part.events.reduce((ticks, event) => ticks + eventTicks(event), 0) /
-						bar,
+					partEvents(part).reduce(
+						(ticks, event) => ticks + eventTicks(event),
+						0,
+					) / bar,
 				),
 			),
 		);

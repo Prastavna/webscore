@@ -1,26 +1,29 @@
 import { createPinia, setActivePinia } from "pinia";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import type { Score } from "@/core/model";
+import type { Part, Score } from "@/core/model";
+import { newStaff } from "@/core/model";
 
 import { useScoreStore } from "./score";
 
-function score(title: string, tempo = 120): Score {
+function part(instrumentId = "guitar", overrides: Partial<Part> = {}): Part {
+	return {
+		id: `part-${instrumentId}`,
+		instrumentId,
+		name: instrumentId,
+		staves: [newStaff(instrumentId === "bass" ? "bass" : "treble")],
+		...overrides,
+	};
+}
+
+function score(title: string, tempo = 120, parts: Part[] = [part()]): Score {
 	return {
 		title,
 		composer: "",
 		tempo,
 		timeSig: { beats: 4, beatValue: 4 },
 		keyFifths: 0,
-		parts: [
-			{
-				id: `part-${title}`,
-				instrumentId: "guitar",
-				name: "Guitar",
-				kitId: "builtin",
-				events: [],
-			},
-		],
+		parts,
 	};
 }
 
@@ -102,5 +105,82 @@ describe("score history storage identity", () => {
 		expect(store.undoStack).toHaveLength(depth);
 		expect(store.localId).toBe("local-recovered");
 		expect(store.cloudId).toBeNull();
+	});
+});
+
+describe("score staves", () => {
+	it("loads a version-1 part into a staff and gives a piano its bass staff", () => {
+		const store = useScoreStore();
+		const legacy = score("Legacy", 120, [
+			{
+				id: "piano-1",
+				instrumentId: "piano",
+				name: "Piano",
+				// A record written before staves existed.
+				...({ events: [] } as unknown as Partial<Part>),
+			} as Part,
+		]);
+		store.loadScore(legacy);
+		expect(store.score.parts[0].staves).toHaveLength(2);
+		expect(store.score.parts[0].staves[1].clef).toBe("bass");
+	});
+
+	it("writes into the staff the cursor is on", () => {
+		const store = useScoreStore();
+		const piano: Part = {
+			id: "piano-1",
+			instrumentId: "piano",
+			name: "Piano",
+			staves: [newStaff("treble"), newStaff("bass")],
+		};
+		store.loadScore(score("Piano", 120, [piano]));
+		store.setStaff(1);
+		store.inputLetter("c");
+		expect(store.score.parts[0].staves[0].events).toHaveLength(0);
+		expect(store.score.parts[0].staves[1].events).toHaveLength(1);
+
+		store.undo();
+		expect(store.score.parts[0].staves[1].events).toHaveLength(0);
+	});
+
+	it("puts the cursor on a staff that still exists after an instrument change", () => {
+		const store = useScoreStore();
+		const piano: Part = {
+			id: "piano-1",
+			instrumentId: "piano",
+			name: "Piano",
+			staves: [newStaff("treble"), newStaff("bass")],
+		};
+		store.loadScore(score("Piano", 120, [piano]));
+		store.setStaff(1);
+		store.setPartInstrument(0, "guitar");
+		expect(store.cursor.staffIndex).toBe(0);
+		expect(store.currentStaff).not.toBeNull();
+	});
+
+	it("re-fingers notes when the capo moves, keeping their pitch", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Guitar", 120, [part()]));
+		store.inputFretDigit("3");
+		const event = store.score.parts[0].staves[0].events[0];
+		const midi = event.notes[0].midi;
+		const fret = event.notes[0].fret;
+		store.setPartCapo(0, 2);
+		const moved = store.score.parts[0].staves[0].events[0];
+		expect(moved.notes[0].midi).toBe(midi);
+		expect(moved.notes[0].fret).toBe((fret ?? 0) - 2);
+	});
+
+	it("stores a lyric on the event and removes it again", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Song", 120, [part("voice")]));
+		store.inputLetter("c");
+		store.setLyric("Hel", 1, false, 0);
+		expect(store.currentEvent?.lyrics).toBeUndefined();
+		expect(store.score.parts[0].staves[0].events[0].lyrics?.[0].text).toBe(
+			"Hel",
+		);
+		store.setLyric("", 1, false, 0);
+		expect(store.score.parts[0].staves[0].events[0].lyrics).toBeUndefined();
 	});
 });

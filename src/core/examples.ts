@@ -1,6 +1,7 @@
 // Built-in example scores demonstrating each instrument type.
 
 import { getDrum, getInstrument } from "./instruments";
+import { stavesForInstrument } from "./migrate";
 import {
 	type DrumKey,
 	type Duration,
@@ -77,7 +78,9 @@ function makePart(
 			}
 		}
 	}
-	return { id: newId(), instrumentId, name, events };
+	const staves = stavesForInstrument(instrumentId);
+	staves[0].events = events;
+	return { id: newId(), instrumentId, name, staves };
 }
 
 export interface ExampleDef {

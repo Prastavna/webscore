@@ -101,3 +101,47 @@ test("type notes, undo, export MusicXML, import MusicXML", async ({ page }) => {
 	// Four quarter notes arrive; the empty bar after them draws a rest, no stem.
 	await expect.poll(() => noteCount(page)).toBe(4);
 });
+
+test("import a two-staff piano score and write on either hand", async ({
+	page,
+}) => {
+	page.on("dialog", (dialog) => void dialog.accept());
+
+	await page.goto("/");
+	await expect(page.locator(SCORE)).toBeVisible();
+	await dismissStartupUi(page);
+
+	await page.getByRole("button", { name: "Run a command" }).click();
+	const paletteSearch = page.getByRole("combobox", {
+		name: "Search commands",
+	});
+	await paletteSearch.fill("Import MusicXML");
+
+	const chooserPromise = page.waitForEvent("filechooser");
+	await page
+		.getByRole("option", { name: /Import MusicXML/ })
+		.first()
+		.click();
+	const chooser = await chooserPromise;
+	await chooser.setFiles("e2e/fixtures/grandstaff.musicxml");
+
+	await expect(page.getByLabel("Score title")).toHaveValue(
+		"Grand Staff Import",
+	);
+	// Eight quarter notes, four on each hand, all with stems.
+	await expect.poll(() => noteCount(page)).toBe(8);
+
+	// The rail offers both staves. Writing on the lower one puts the next note
+	// on the bass staff rather than above it.
+	const bass = page.getByRole("button", { name: "Bass", exact: true });
+	await expect(bass).toBeVisible();
+	await bass.click();
+	await page.locator(SCORE).focus();
+	await page.keyboard.press("End");
+	await page.keyboard.press("c");
+	await expect.poll(() => noteCount(page)).toBeGreaterThanOrEqual(9);
+
+	// Undo takes only that note back; the imported score is still there.
+	await page.keyboard.press("Control+z");
+	await expect.poll(() => noteCount(page)).toBe(8);
+});

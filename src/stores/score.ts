@@ -8,18 +8,31 @@ import {
 	drumForDeviceNote,
 	getDrum,
 	getInstrument,
+	tuningFor,
 } from "@/core/instruments";
 import { kitFits } from "@/core/kits";
 import {
+	normalizeScore,
+	stavesForInstrument,
+	stavesForPart,
+} from "@/core/migrate";
+import {
 	type DrumKey,
 	type Duration,
+	type Lyric,
 	type NotePitch,
 	type Part,
 	type Score,
 	type ScoreEvent,
+	type Staff,
 	newId,
+	partEvents,
 } from "@/core/model";
-import { findStringFret, nearestMidiForLetter } from "@/core/pitch";
+import {
+	findStringFret,
+	nearestMidiForLetter,
+	soundingFretMidi,
+} from "@/core/pitch";
 import { player } from "@/core/playback";
 import { soundbank } from "@/core/soundbank";
 import { createCloudScore, updateCloudScore } from "@/lib/scores";
@@ -48,7 +61,12 @@ export interface SourceAudio {
 
 export interface Cursor {
 	partIndex: number;
-	/** Index into part.events. Equal to events.length = append position. */
+	/**
+	 * Which staff of the part is being written. Always 0 for a one-staff
+	 * instrument; piano is where it moves between the hands.
+	 */
+	staffIndex: number;
+	/** Index into the current staff's events. Equal to length = append position. */
 	eventIndex: number;
 }
 
@@ -128,7 +146,7 @@ function makeDefaultScore(
 				instrumentId: instr.id,
 				name: instr.name,
 				kitId,
-				events: [],
+				staves: stavesForInstrument(instr.id),
 			},
 		],
 	};
@@ -153,7 +171,7 @@ function nearestDrum(midi: number): DrumDef {
 export const useScoreStore = defineStore("score", {
 	state: (): ScoreState => ({
 		score: makeDefaultScore(),
-		cursor: { partIndex: 0, eventIndex: 0 },
+		cursor: { partIndex: 0, staffIndex: 0, eventIndex: 0 },
 		selectedDuration: "q",
 		dotted: false,
 		isPlaying: false,
@@ -175,9 +193,15 @@ export const useScoreStore = defineStore("score", {
 		currentPart(state): Part | null {
 			return state.score.parts[state.cursor.partIndex] ?? null;
 		},
+		/** The staff the cursor is on: the upper hand of a piano, usually. */
+		currentStaff(state): Staff | null {
+			const part = state.score.parts[state.cursor.partIndex];
+			return part?.staves[state.cursor.staffIndex] ?? null;
+		},
 		currentEvent(state): ScoreEvent | null {
 			const part = state.score.parts[state.cursor.partIndex];
-			return part?.events[state.cursor.eventIndex] ?? null;
+			const staff = part?.staves[state.cursor.staffIndex];
+			return staff?.events[state.cursor.eventIndex] ?? null;
 		},
 		/**
 		 * Whether anything is written anywhere yet. An empty score has nothing to
@@ -185,7 +209,7 @@ export const useScoreStore = defineStore("score", {
 		 * tempo rather than follow it.
 		 */
 		hasNotes(state): boolean {
-			return state.score.parts.some((part) => part.events.length > 0);
+			return state.score.parts.some((part) => partEvents(part).length > 0);
 		},
 		/** Whether the copy on this device is behind the screen. */
 		hasUnsavedChanges(state): boolean {
@@ -220,7 +244,7 @@ export const useScoreStore = defineStore("score", {
 				if (!part) return 0;
 				const [low, high] = getInstrument(instrumentId).range;
 				let count = 0;
-				for (const event of part.events) {
+				for (const event of partEvents(part)) {
 					const notes = event.graceNotes
 						? [...event.notes, ...event.graceNotes]
 						: event.notes;
@@ -308,9 +332,9 @@ export const useScoreStore = defineStore("score", {
 		 * at the top so the recovered music is the first thing in view.
 		 */
 		restoreLocal(score: Score, id: string) {
-			this.score = score;
+			this.score = normalizeScore(score);
 			this.normalizeKits();
-			this.cursor = { partIndex: 0, eventIndex: 0 };
+			this.cursor = { partIndex: 0, staffIndex: 0, eventIndex: 0 };
 			this.localId = id;
 			this.pendingRecovery = null;
 			// A local record is not a cloud row, and a recording belongs to the
@@ -322,9 +346,9 @@ export const useScoreStore = defineStore("score", {
 		// ----- score / parts -----
 		loadScore(score: Score, cloudId: string | null = null) {
 			this.snapshot("Open a score");
-			this.score = score;
+			this.score = normalizeScore(score);
 			this.normalizeKits();
-			this.cursor = { partIndex: 0, eventIndex: 0 };
+			this.cursor = { partIndex: 0, staffIndex: 0, eventIndex: 0 };
 			this.cloudId = cloudId;
 			// A different piece earns its own record on the next autosave.
 			this.localId = null;
@@ -339,7 +363,7 @@ export const useScoreStore = defineStore("score", {
 				settings.defaultInstrumentId,
 				settings.kitFor(settings.defaultInstrumentId),
 			);
-			this.cursor = { partIndex: 0, eventIndex: 0 };
+			this.cursor = { partIndex: 0, staffIndex: 0, eventIndex: 0 };
 			this.cloudId = null;
 			this.localId = null;
 			this.setSourceAudio(null);
@@ -395,9 +419,13 @@ export const useScoreStore = defineStore("score", {
 				instrumentId,
 				name: count > 0 ? `${instr.name} ${count + 1}` : instr.name,
 				kitId,
-				events: [],
+				staves: stavesForInstrument(instrumentId),
 			});
-			this.cursor = { partIndex: this.score.parts.length - 1, eventIndex: 0 };
+			this.cursor = {
+				partIndex: this.score.parts.length - 1,
+				staffIndex: 0,
+				eventIndex: 0,
+			};
 			// Fetch it now rather than at the downbeat: a part just added is about
 			// to be played, and the wait is less noticeable here than under Play.
 			void soundbank.load(kitId);
@@ -494,15 +522,25 @@ export const useScoreStore = defineStore("score", {
 				...source,
 				id: newId(),
 				name: `${base} ${number}`,
-				events: source.events.map((event) => ({
-					...event,
+				staves: source.staves.map((staff) => ({
+					...staff,
 					id: newId(),
-					notes: event.notes.map((note) => ({ ...note })),
-					graceNotes: event.graceNotes?.map((note) => ({ ...note })),
+					events: staff.events.map((event) => ({
+						...event,
+						id: newId(),
+						notes: event.notes.map((note) => ({ ...note })),
+						graceNotes: event.graceNotes?.map((note) => ({ ...note })),
+						lyrics: event.lyrics?.map((lyric) => ({ ...lyric })),
+					})),
 				})),
+				tuning: source.tuning ? [...source.tuning] : undefined,
 			};
 			this.score.parts.splice(partIndex + 1, 0, copy);
-			this.cursor = { partIndex: partIndex + 1, eventIndex: 0 };
+			this.cursor = {
+				partIndex: partIndex + 1,
+				staffIndex: 0,
+				eventIndex: 0,
+			};
 			if (copy.kitId) void soundbank.load(copy.kitId);
 		},
 
@@ -520,6 +558,13 @@ export const useScoreStore = defineStore("score", {
 			const instr = getInstrument(instrumentId);
 			this.snapshot("Change the instrument");
 			part.instrumentId = instr.id;
+			// Clefs follow the new instrument; a lower staff with music in it is
+			// kept rather than dropped, and a piano gains its bass staff.
+			part.staves = stavesForPart(part, instr.id);
+			// A tuning belongs to the instrument that was being played, so it is
+			// not carried onto a different fretboard or onto a keyboard.
+			part.tuning = undefined;
+			part.capo = undefined;
 
 			const settings = useSettingsStore();
 			const preferredKit = settings.kitFor(instr.id);
@@ -532,73 +577,105 @@ export const useScoreStore = defineStore("score", {
 				part.kitId = undefined;
 			}
 
-			for (const event of part.events) {
-				const notes = event.graceNotes
-					? [...event.notes, ...event.graceNotes]
-					: event.notes;
-				if (instr.playback === "drums") {
-					for (const note of notes) {
-						const drum =
-							(note.drum ? getDrum(note.drum) : undefined) ??
-							drumForDeviceNote(note.midi) ??
-							nearestDrum(note.midi);
-						note.drum = drum.key;
-						note.midi = drum.gmMidi;
-						note.string = undefined;
-						note.fret = undefined;
-					}
-				} else if (instr.strings) {
-					// One pass per event so a chord takes distinct strings.
-					const used: number[] = [];
-					for (const note of notes) {
-						note.drum = undefined;
-						const pos = findStringFret(note.midi, instr.strings, used);
-						if (pos) {
-							note.string = pos.string;
-							note.fret = pos.fret;
-							used.push(pos.string);
-						} else {
+			const strings = tuningFor(part);
+			for (const staff of part.staves) {
+				for (const event of staff.events) {
+					const notes = event.graceNotes
+						? [...event.notes, ...event.graceNotes]
+						: event.notes;
+					if (instr.playback === "drums") {
+						for (const note of notes) {
+							const drum =
+								(note.drum ? getDrum(note.drum) : undefined) ??
+								drumForDeviceNote(note.midi) ??
+								nearestDrum(note.midi);
+							note.drum = drum.key;
+							note.midi = drum.gmMidi;
+							note.string = undefined;
+							note.fret = undefined;
+						}
+					} else if (strings) {
+						// One pass per event so a chord takes distinct strings.
+						const used: number[] = [];
+						for (const note of notes) {
+							note.drum = undefined;
+							const pos = findStringFret(note.midi, strings, used);
+							if (pos) {
+								note.string = pos.string;
+								note.fret = pos.fret;
+								used.push(pos.string);
+							} else {
+								note.string = undefined;
+								note.fret = undefined;
+							}
+						}
+					} else {
+						for (const note of notes) {
+							note.drum = undefined;
 							note.string = undefined;
 							note.fret = undefined;
 						}
 					}
-				} else {
-					for (const note of notes) {
-						note.drum = undefined;
-						note.string = undefined;
-						note.fret = undefined;
-					}
 				}
 			}
+			// The new instrument may have fewer staves than the old one.
+			this.clampCursor();
 		},
 
 		clampCursor() {
-			this.cursor.partIndex = Math.min(
-				this.cursor.partIndex,
-				this.score.parts.length - 1,
+			this.cursor.partIndex = Math.max(
+				0,
+				Math.min(this.cursor.partIndex, this.score.parts.length - 1),
 			);
 			const part = this.score.parts[this.cursor.partIndex];
+			this.cursor.staffIndex = Math.max(
+				0,
+				Math.min(this.cursor.staffIndex, (part?.staves.length ?? 1) - 1),
+			);
+			const staff = part?.staves[this.cursor.staffIndex];
 			this.cursor.eventIndex = Math.min(
 				this.cursor.eventIndex,
-				part ? part.events.length : 0,
+				staff ? staff.events.length : 0,
 			);
 		},
 
-		setCursor(partIndex: number, eventIndex: number) {
-			this.cursor = { partIndex, eventIndex };
+		/**
+		 * Put the cursor on a note.
+		 *
+		 * `staffIndex` is optional so the hundred places that think in terms of
+		 * one staff keep working: moving within a part stays on the hand you are
+		 * already on, and moving to another part starts on its upper staff.
+		 */
+		setCursor(partIndex: number, eventIndex: number, staffIndex?: number) {
+			const staff =
+				staffIndex ??
+				(partIndex === this.cursor.partIndex ? this.cursor.staffIndex : 0);
+			this.cursor = { partIndex, staffIndex: staff, eventIndex };
 			const event = this.currentEvent;
 			if (event) {
 				this.selectedDuration = event.duration;
 				this.dotted = event.dotted;
 			}
 		},
-		moveCursor(delta: number) {
+		/** Move between the hands of a multi-staff part. */
+		setStaff(staffIndex: number) {
 			const part = this.currentPart;
-			if (!part) return;
+			if (!part || staffIndex < 0 || staffIndex >= part.staves.length) return;
+			const staff = part.staves[staffIndex];
+			this.cursor = {
+				partIndex: this.cursor.partIndex,
+				staffIndex,
+				eventIndex: Math.min(this.cursor.eventIndex, staff.events.length),
+			};
+		},
+		moveCursor(delta: number) {
+			const staff = this.currentStaff;
+			if (!staff) return;
 			const next = this.cursor.eventIndex + delta;
 			this.setCursor(
 				this.cursor.partIndex,
-				Math.max(0, Math.min(part.events.length, next)),
+				Math.max(0, Math.min(staff.events.length, next)),
+				this.cursor.staffIndex,
 			);
 		},
 
@@ -624,22 +701,23 @@ export const useScoreStore = defineStore("score", {
 		/** Insert or replace at the cursor, then advance. */
 		placeEvent(event: ScoreEvent, chord = false) {
 			const part = this.currentPart;
-			if (!part) return;
+			const staff = this.currentStaff;
+			if (!part || !staff) return;
 			this.snapshot(event.rest ? "Write a rest" : "Write a note");
 			const idx = this.cursor.eventIndex;
 			if (chord && idx > 0 && !event.rest) {
 				// Merge into the previous event as a chord.
-				const target = part.events[idx - 1];
+				const target = staff.events[idx - 1];
 				if (target && !target.rest) {
-					const instr = getInstrument(part.instrumentId);
+					const strings = tuningFor(part);
 					for (const n of event.notes) {
 						if (target.notes.some((t) => t.midi === n.midi)) continue;
-						if (instr.strings) {
+						if (strings) {
 							// Re-pick a free string so tab chords stay playable.
 							const used = target.notes
 								.map((t) => t.string)
 								.filter((s): s is number => s !== undefined);
-							const pos = findStringFret(n.midi, instr.strings, used);
+							const pos = findStringFret(n.midi, strings, used, part.capo ?? 0);
 							if (pos) {
 								n.string = pos.string;
 								n.fret = pos.fret;
@@ -650,10 +728,10 @@ export const useScoreStore = defineStore("score", {
 					return;
 				}
 			}
-			if (idx < part.events.length) {
-				part.events.splice(idx, 1, event);
+			if (idx < staff.events.length) {
+				staff.events.splice(idx, 1, event);
 			} else {
-				part.events.push(event);
+				staff.events.push(event);
 			}
 			this.cursor.eventIndex = idx + 1;
 		},
@@ -671,13 +749,14 @@ export const useScoreStore = defineStore("score", {
 		/** Reference pitch for letter entry: previous note or instrument default. */
 		refMidi(): number {
 			const part = this.currentPart;
-			if (!part) return 60;
+			const staff = this.currentStaff;
+			if (!part || !staff) return 60;
 			for (
-				let i = Math.min(this.cursor.eventIndex, part.events.length) - 1;
+				let i = Math.min(this.cursor.eventIndex, staff.events.length) - 1;
 				i >= 0;
 				i--
 			) {
-				const e = part.events[i];
+				const e = staff.events[i];
 				if (!e.rest && e.notes.length > 0) return e.notes[0].midi;
 			}
 			return getInstrument(part.instrumentId).defaultMidi;
@@ -694,8 +773,9 @@ export const useScoreStore = defineStore("score", {
 			}
 			const midi = nearestMidiForLetter(letter, this.refMidi());
 			const note: NotePitch = { midi };
-			if (instr.strings) {
-				const pos = findStringFret(midi, instr.strings);
+			const strings = tuningFor(part);
+			if (strings) {
+				const pos = findStringFret(midi, strings, [], part.capo ?? 0);
 				if (pos) {
 					note.string = pos.string;
 					note.fret = pos.fret;
@@ -711,11 +791,11 @@ export const useScoreStore = defineStore("score", {
 		 * one snapshot — undoing it should not mean pressing Ctrl+Z once per note.
 		 */
 		insertEvents(events: ScoreEvent[]) {
-			const part = this.currentPart;
-			if (!part || events.length === 0) return;
+			const staff = this.currentStaff;
+			if (!staff || events.length === 0) return;
 			this.snapshot("Insert the take");
-			const idx = Math.min(this.cursor.eventIndex, part.events.length);
-			part.events.splice(idx, 0, ...events);
+			const idx = Math.min(this.cursor.eventIndex, staff.events.length);
+			staff.events.splice(idx, 0, ...events);
 			this.cursor.eventIndex = idx + events.length;
 		},
 
@@ -738,15 +818,28 @@ export const useScoreStore = defineStore("score", {
 			const part = this.score.parts[partIndex];
 			if (!part) return false;
 			const idSet = new Set(ids);
-			const first = part.events.findIndex((e) => idSet.has(e.id));
-			if (first === -1) return false;
+			let staffIndex = -1;
+			let first = -1;
+			part.staves.some((staff, index) => {
+				const at = staff.events.findIndex((e) => idSet.has(e.id));
+				if (at === -1) return false;
+				staffIndex = index;
+				first = at;
+				return true;
+			});
+			if (staffIndex === -1) return false;
 			this.snapshot("Replace the take");
+			const staff = part.staves[staffIndex];
 			// Everything before `first` survives the filter unmoved, so the new
 			// passage lands exactly where the old one began.
-			const kept = part.events.filter((e) => !idSet.has(e.id));
+			const kept = staff.events.filter((e) => !idSet.has(e.id));
 			kept.splice(first, 0, ...events);
-			part.events = kept;
-			this.cursor = { partIndex, eventIndex: first + events.length };
+			staff.events = kept;
+			this.cursor = {
+				partIndex,
+				staffIndex,
+				eventIndex: first + events.length,
+			};
 			return true;
 		},
 
@@ -755,7 +848,7 @@ export const useScoreStore = defineStore("score", {
 		 * than being inferred from a letter and the note before it.
 		 *
 		 * A pad with no place on the staff is dropped, not approximated: a kit
-		 * sends cowbells and zone edges the nine drum voices cannot show, and
+		 * sends cowbells and zone edges the sixteen drum voices cannot show, and
 		 * writing a wrong voice is worse than writing nothing.
 		 *
 		 * `transpose` shifts the written pitch for a controller that cannot reach
@@ -774,8 +867,9 @@ export const useScoreStore = defineStore("score", {
 			}
 			const sounding = Math.min(127, Math.max(0, midi + transpose));
 			const note: NotePitch = { midi: sounding };
-			if (instr.strings) {
-				const pos = findStringFret(sounding, instr.strings);
+			const strings = tuningFor(part);
+			if (strings) {
+				const pos = findStringFret(sounding, strings, [], part.capo ?? 0);
 				if (pos) {
 					note.string = pos.string;
 					note.fret = pos.fret;
@@ -796,8 +890,8 @@ export const useScoreStore = defineStore("score", {
 		inputFretDigit(digit: string) {
 			const part = this.currentPart;
 			if (!part) return;
-			const instr = getInstrument(part.instrumentId);
-			if (!instr.strings) return;
+			const strings = tuningFor(part);
+			if (!strings) return;
 
 			const now = Date.now();
 			const continuing =
@@ -816,8 +910,9 @@ export const useScoreStore = defineStore("score", {
 			const string =
 				existing && !existing.rest && existing.notes[0]?.string
 					? existing.notes[0].string
-					: Math.ceil(instr.strings.length / 2);
-			const midi = instr.strings[string - 1] + fret;
+					: Math.ceil(strings.length / 2);
+			const midi = soundingFretMidi(strings, string, fret, part.capo ?? 0);
+			if (midi === null) return;
 			this.placeEvent(this.makeEvent([{ midi, string, fret }]));
 		},
 
@@ -827,12 +922,12 @@ export const useScoreStore = defineStore("score", {
 		},
 
 		deleteAtCursor() {
-			const part = this.currentPart;
-			if (!part) return;
-			const idx = Math.min(this.cursor.eventIndex, part.events.length - 1);
+			const staff = this.currentStaff;
+			if (!staff) return;
+			const idx = Math.min(this.cursor.eventIndex, staff.events.length - 1);
 			if (idx < 0) return;
 			this.snapshot("Delete the note");
-			part.events.splice(idx, 1);
+			staff.events.splice(idx, 1);
 			this.cursor.eventIndex = idx;
 		},
 
@@ -847,6 +942,7 @@ export const useScoreStore = defineStore("score", {
 					? "Change the drum voice"
 					: "Transpose the note",
 			);
+			const strings = tuningFor(part);
 			for (const note of event.notes) {
 				if (instr.playback === "drums") {
 					const idx = DRUMS.findIndex((d) => d.key === note.drum);
@@ -856,8 +952,8 @@ export const useScoreStore = defineStore("score", {
 				} else {
 					const midi = Math.min(127, Math.max(0, note.midi + direction));
 					note.midi = midi;
-					if (instr.strings) {
-						const pos = findStringFret(midi, instr.strings);
+					if (strings) {
+						const pos = findStringFret(midi, strings, [], part.capo ?? 0);
 						if (pos) {
 							note.string = pos.string;
 							note.fret = pos.fret;
@@ -872,17 +968,122 @@ export const useScoreStore = defineStore("score", {
 			const part = this.currentPart;
 			const event = this.currentEvent;
 			if (!part || !event || event.rest) return;
-			const instr = getInstrument(part.instrumentId);
-			if (!instr.strings) return;
+			const strings = tuningFor(part);
+			if (!strings) return;
 			const note = event.notes[0];
 			if (!note?.string) return;
 			const target = note.string + direction;
-			if (target < 1 || target > instr.strings.length) return;
-			const fret = note.midi - instr.strings[target - 1];
+			if (target < 1 || target > strings.length) return;
+			const fret = note.midi - strings[target - 1] - (part.capo ?? 0);
 			if (fret < 0 || fret > 24) return;
 			this.snapshot("Change the string");
 			note.string = target;
 			note.fret = fret;
+		},
+
+		// ----- fretted setup -----
+		/**
+		 * Re-read every fingering against the part's current tuning and capo.
+		 *
+		 * Notes keep their sounding pitch: a new tuning re-fingers them, it does
+		 * not retune the music. A note no longer playable on this fretboard keeps
+		 * its pitch and loses its tab position, the same trade the instrument
+		 * change makes.
+		 */
+		refingerPart(part: Part) {
+			const strings = tuningFor(part);
+			if (!strings) return;
+			const capo = part.capo ?? 0;
+			for (const staff of part.staves) {
+				for (const event of staff.events) {
+					const notes = event.graceNotes
+						? [...event.notes, ...event.graceNotes]
+						: event.notes;
+					const used: number[] = [];
+					for (const note of notes) {
+						const pos = findStringFret(note.midi, strings, used, capo);
+						if (pos) {
+							note.string = pos.string;
+							note.fret = pos.fret;
+							used.push(pos.string);
+						} else {
+							note.string = undefined;
+							note.fret = undefined;
+						}
+					}
+				}
+			}
+		},
+
+		/** Tune each string by hand, or pass null to return to the factory tuning. */
+		setPartTuning(partIndex: number, tuning: number[] | null) {
+			const part = this.score.parts[partIndex];
+			if (!part) return;
+			const instr = getInstrument(part.instrumentId);
+			if (!instr.strings) return;
+			if (tuning) {
+				if (tuning.length < 1 || tuning.length > 12) return;
+				if (!tuning.every((n) => Number.isInteger(n) && n >= 0 && n <= 127)) {
+					return;
+				}
+			}
+			const same =
+				tuning === null
+					? part.tuning === undefined
+					: part.tuning !== undefined &&
+						part.tuning.length === tuning.length &&
+						part.tuning.every((n, i) => n === tuning[i]);
+			if (same) return;
+			this.snapshot("Change the tuning");
+			part.tuning = tuning ? [...tuning] : undefined;
+			this.refingerPart(part);
+		},
+
+		/** Clamp the capo to a playable range and re-finger to keep the pitch. */
+		setPartCapo(partIndex: number, capo: number) {
+			const part = this.score.parts[partIndex];
+			if (!part) return;
+			if (!getInstrument(part.instrumentId).strings) return;
+			const next = Math.max(0, Math.min(12, Math.round(capo)));
+			if ((part.capo ?? 0) === next) return;
+			this.snapshot("Move the capo");
+			part.capo = next === 0 ? undefined : next;
+			this.refingerPart(part);
+		},
+
+		// ----- lyrics -----
+		/**
+		 * Set the syllable on an event, or clear it with empty text.
+		 *
+		 * One action per event rather than per keystroke, like the title: the
+		 * editor commits a whole word, and undo should take the word back.
+		 */
+		setLyric(text: string, verse = 1, melisma = false, eventIndex?: number) {
+			const staff = this.currentStaff;
+			const index = eventIndex ?? this.cursor.eventIndex;
+			const event = staff?.events[index];
+			if (!staff || !event || event.rest) return;
+			const trimmed = melisma ? text : text.trim();
+			const current = event.lyrics?.find((l) => l.verse === verse);
+			if (
+				current &&
+				current.text === trimmed &&
+				!!current.melisma === melisma
+			) {
+				return;
+			}
+			if (!current && !trimmed && !melisma) return;
+			this.snapshot(trimmed ? "Write a lyric" : "Remove the lyric");
+			const others = (event.lyrics ?? []).filter((l) => l.verse !== verse);
+			if (trimmed || melisma) {
+				const lyric: Lyric = { text: trimmed, verse };
+				if (melisma) lyric.melisma = true;
+				event.lyrics = [...others, lyric].sort((a, b) => a.verse - b.verse);
+			} else if (others.length > 0) {
+				event.lyrics = others;
+			} else {
+				event.lyrics = undefined;
+			}
 		},
 
 		// ----- playback -----

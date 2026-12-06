@@ -1,24 +1,32 @@
 // The native WebScore file: the whole score as JSON, plus a version.
 //
 // Every field the model carries has to survive a save and a load — kits,
-// tuplets, graces, tremolo, drum voices, tab positions. The reader is
-// deliberately forgiving about things that can be rebuilt (a missing id) and
-// strict about anything that would change what the music means (a broken
-// pitch or duration), so a bad file names the field it could not use instead
-// of opening a half-drawn score.
-import { DRUMS, INSTRUMENTS } from "./instruments";
+// tuplets, graces, tremolo, drum voices, tab positions, staves, tunings and
+// lyrics. The reader is deliberately forgiving about things that can be
+// rebuilt (a missing id) and strict about anything that would change what the
+// music means (a broken pitch or duration), so a bad file names the field it
+// could not use instead of opening a half-drawn score.
+//
+// Version 2 gave a part a list of staves instead of one flat event list, and
+// added alternate tunings, capo and lyrics. Version 1 files still open: their
+// flat events become the first staff, and an instrument that now has two
+// staves gains the empty second one.
+import { DRUMS, INSTRUMENTS, getInstrument } from "./instruments";
 import {
+	type Clef,
 	type DrumKey,
 	type Duration,
+	type Lyric,
 	type NotePitch,
 	type Part,
 	type Score,
 	type ScoreEvent,
+	type Staff,
 	type TimeSignature,
 	newId,
 } from "./model";
 
-export const WEBSCORE_SCHEMA_VERSION = 1;
+export const WEBSCORE_SCHEMA_VERSION = 2;
 
 export interface WebscoreFile {
 	schemaVersion: number;
@@ -29,6 +37,7 @@ export interface WebscoreFile {
 
 const DURATIONS = new Set<Duration>(["w", "h", "q", "8", "16", "32"]);
 const BEAT_VALUES = new Set([2, 4, 8, 16]);
+const CLEFS = new Set<Clef>(["treble", "bass", "percussion"]);
 const DRUM_KEYS = new Set<string>(DRUMS.map((drum) => drum.key));
 const INSTRUMENT_IDS = new Set(INSTRUMENTS.map((instrument) => instrument.id));
 
@@ -66,23 +75,32 @@ function scoreSnapshot(score: Score): Score {
 				id: part.id,
 				instrumentId: part.instrumentId,
 				name: part.name,
-				events: part.events.map((event) => {
-					const copy: ScoreEvent = {
-						id: event.id,
-						duration: event.duration,
-						dotted: event.dotted,
-						rest: event.rest,
-						notes: event.notes.map((note) => ({ ...note })),
-					};
-					if (event.triplet !== undefined) copy.triplet = event.triplet;
-					if (event.graceNotes !== undefined) {
-						copy.graceNotes = event.graceNotes.map((note) => ({ ...note }));
-					}
-					if (event.tremolo !== undefined) copy.tremolo = event.tremolo;
-					return copy;
-				}),
+				staves: part.staves.map((staff) => ({
+					id: staff.id,
+					clef: staff.clef,
+					events: staff.events.map((event) => {
+						const copy: ScoreEvent = {
+							id: event.id,
+							duration: event.duration,
+							dotted: event.dotted,
+							rest: event.rest,
+							notes: event.notes.map((note) => ({ ...note })),
+						};
+						if (event.triplet !== undefined) copy.triplet = event.triplet;
+						if (event.graceNotes !== undefined) {
+							copy.graceNotes = event.graceNotes.map((note) => ({ ...note }));
+						}
+						if (event.tremolo !== undefined) copy.tremolo = event.tremolo;
+						if (event.lyrics !== undefined) {
+							copy.lyrics = event.lyrics.map((lyric) => ({ ...lyric }));
+						}
+						return copy;
+					}),
+				})),
 			};
 			if (part.kitId !== undefined) snapshot.kitId = part.kitId;
+			if (part.tuning !== undefined) snapshot.tuning = [...part.tuning];
+			if (part.capo !== undefined) snapshot.capo = part.capo;
 			return snapshot;
 		}),
 	};
@@ -202,14 +220,22 @@ function readPart(value: unknown, path: string): Part {
 	const name = value.name;
 	if (typeof name !== "string") invalid(`${path}.name must be text.`);
 
-	const events = value.events;
-	if (!Array.isArray(events)) invalid(`${path}.events must be an array.`);
+	const staves = readStaves(value, path, instrumentId);
+	// An instrument that is written on more than one staff always has them all
+	// available, even when an older or hand-written file named only the first.
+	const clefs = getInstrument(instrumentId).clefs;
+	for (let i = staves.length; i < clefs.length; i++) {
+		staves.push({ id: newId(), clef: clefs[i], events: [] });
+	}
+	if (getInstrument(instrumentId).playback === "drums") {
+		for (const staff of staves) staff.clef = "percussion";
+	}
 
 	const part: Part = {
 		id: typeof value.id === "string" && value.id ? value.id : newId(),
 		instrumentId,
 		name,
-		events: events.map((event, i) => readEvent(event, `${path}.events[${i}]`)),
+		staves,
 	};
 
 	if (value.kitId !== undefined) {
@@ -218,7 +244,77 @@ function readPart(value: unknown, path: string): Part {
 		}
 		part.kitId = value.kitId;
 	}
+	if (value.tuning !== undefined) {
+		if (!Array.isArray(value.tuning) || value.tuning.length === 0) {
+			invalid(`${path}.tuning must be a non-empty array of MIDI numbers.`);
+		}
+		if (value.tuning.length > 12) {
+			invalid(`${path}.tuning cannot have more than 12 strings.`);
+		}
+		part.tuning = value.tuning.map((n, i) => {
+			if (!isWholeNumber(n) || n < 0 || n > 127) {
+				invalid(`${path}.tuning[${i}] must be a MIDI number from 0 to 127.`);
+			}
+			return n;
+		});
+	}
+	if (value.capo !== undefined) {
+		if (!isWholeNumber(value.capo) || value.capo < 0 || value.capo > 12) {
+			invalid(`${path}.capo must be a whole number between 0 and 12.`);
+		}
+		part.capo = value.capo;
+	}
+	// A tuning belongs to a fretboard. A file that carries one on a keyboard is
+	// not wrong so much as meaningless; drop it rather than draw a tab staff.
+	if (!getInstrument(instrumentId).strings) {
+		part.tuning = undefined;
+		part.capo = undefined;
+	}
 	return part;
+}
+
+function readStaves(
+	value: Record<string, unknown>,
+	path: string,
+	instrumentId: string,
+): Staff[] {
+	// Version 2: a list of staves.
+	if (value.staves !== undefined) {
+		if (!Array.isArray(value.staves) || value.staves.length === 0) {
+			invalid(`${path}.staves must be a non-empty array.`);
+		}
+		return value.staves.map((staff, i) =>
+			readStaff(staff, `${path}.staves[${i}]`),
+		);
+	}
+	// Version 1: one flat event list, which becomes the first staff.
+	const events = value.events;
+	if (!Array.isArray(events)) invalid(`${path}.events must be an array.`);
+	const clef = getInstrument(instrumentId).clefs[0] ?? "treble";
+	return [
+		{
+			id: newId(),
+			clef,
+			events: events.map((event, i) =>
+				readEvent(event, `${path}.events[${i}]`),
+			),
+		},
+	];
+}
+
+function readStaff(value: unknown, path: string): Staff {
+	if (!isRecord(value)) invalid(`${path} must be an object.`);
+	const clef = value.clef;
+	if (typeof clef !== "string" || !CLEFS.has(clef as Clef)) {
+		invalid(`${path}.clef must be treble, bass or percussion.`);
+	}
+	const events = value.events;
+	if (!Array.isArray(events)) invalid(`${path}.events must be an array.`);
+	return {
+		id: typeof value.id === "string" && value.id ? value.id : newId(),
+		clef: clef as Clef,
+		events: events.map((event, i) => readEvent(event, `${path}.events[${i}]`)),
+	};
 }
 
 function readEvent(value: unknown, path: string): ScoreEvent {
@@ -269,7 +365,34 @@ function readEvent(value: unknown, path: string): ScoreEvent {
 		}
 		event.tremolo = tremolo;
 	}
+	if (value.lyrics !== undefined) {
+		if (!Array.isArray(value.lyrics)) {
+			invalid(`${path}.lyrics must be an array.`);
+		}
+		event.lyrics = value.lyrics.map((lyric, i) =>
+			readLyric(lyric, `${path}.lyrics[${i}]`),
+		);
+	}
 	return event;
+}
+
+function readLyric(value: unknown, path: string): Lyric {
+	if (!isRecord(value)) invalid(`${path} must be an object.`);
+	const text = value.text;
+	if (typeof text !== "string") invalid(`${path}.text must be text.`);
+	const verse = value.verse;
+	if (verse !== undefined && (!isWholeNumber(verse) || verse < 1)) {
+		invalid(`${path}.verse must be a whole number of 1 or more.`);
+	}
+	const lyric: Lyric = { text, verse: verse ?? 1 };
+	if (value.melisma !== undefined) {
+		lyric.melisma = readOptionalBoolean(
+			value.melisma,
+			false,
+			`${path}.melisma`,
+		);
+	}
+	return lyric;
 }
 
 function readNote(value: unknown, path: string): NotePitch {

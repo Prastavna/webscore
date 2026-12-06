@@ -25,6 +25,7 @@
 
 import { decompose, foldIntoRange } from "./arrange";
 import { DRUMS, getInstrument } from "./instruments";
+import { stavesForInstrument } from "./migrate";
 import {
 	DURATION_TICKS,
 	type DrumKey,
@@ -35,6 +36,7 @@ import {
 	type TimeSignature,
 	measureTicks,
 	newId,
+	partEvents,
 } from "./model";
 import { findStringFret, midiFromName } from "./pitch";
 
@@ -231,11 +233,13 @@ function buildPart(
 		);
 	}
 
+	const staves = stavesForInstrument(instrument.id);
+	staves[0].events = events;
 	return {
 		id: newId(),
 		instrumentId: instrument.id,
 		name: spec.name?.trim().slice(0, 40) || instrument.name,
-		events,
+		staves,
 	};
 }
 
@@ -262,7 +266,7 @@ export function parseNotation(
 		parts,
 		warnings,
 		noteCount: parts.reduce(
-			(total, part) => total + part.events.filter((e) => !e.rest).length,
+			(total, part) => total + partEvents(part).filter((e) => !e.rest).length,
 			0,
 		),
 	};

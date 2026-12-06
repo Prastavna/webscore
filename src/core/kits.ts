@@ -58,20 +58,32 @@ export interface KitDef {
 	/**
 	 * Which sample each drum voice is struck with.
 	 *
-	 * Only drum kits carry it, and machines disagree about names and about how
-	 * many toms they have — the TR-909 has exactly one, so all three tom voices
-	 * land on it. Adding a kit means checking every entry actually sounds, not
-	 * just that the name is spelled right: smplr numbers a machine's samples
-	 * from MIDI 36 upward, so on a set of more than 92 the last names resolve
-	 * past 127 and play silence.
+	 * Only drum kits carry it, and it is deliberately partial: a machine with no
+	 * pad for the ride bell or the china simply omits it, and that voice falls
+	 * back to the built-in synth rather than playing silence. Machines disagree
+	 * about names and about how many toms they have — the TR-909 has exactly
+	 * one, so all three tom voices land on it. Adding a kit means checking every
+	 * entry actually sounds, not just that the name is spelled right: smplr
+	 * numbers a machine's samples from MIDI 36 upward, so on a set of more than
+	 * 92 the last names resolve past 127 and play silence.
 	 */
-	drumVoices?: Record<DrumKey, string>;
+	drumVoices?: Partial<Record<DrumKey, string>>;
 }
 
 /** The kit every instrument falls back to: synthesized, offline, instant. */
 export const BUILTIN_KIT_ID = "builtin";
 
-const ALL_INSTRUMENTS = ["guitar", "bass", "piano", "violin", "flute", "drums"];
+const ALL_INSTRUMENTS = [
+	"guitar",
+	"bass",
+	"bass5",
+	"ukulele",
+	"piano",
+	"voice",
+	"violin",
+	"flute",
+	"drums",
+];
 
 /**
  * A soundfont kit, which is nearly all of them.
@@ -100,11 +112,12 @@ function sf(
 	};
 }
 
-const GUITAR = ["guitar"];
-const BASS = ["bass"];
+const GUITAR = ["guitar", "ukulele"];
+const BASS = ["bass", "bass5"];
 const PIANO = ["piano"];
 const VIOLIN = ["violin"];
 const FLUTE = ["flute"];
+const VOICE = ["voice"];
 
 /**
  * Drum voices on the machines whose sample names happen to agree, which is
@@ -412,6 +425,24 @@ export const KITS: KitDef[] = [
 		FLUTE,
 		2.5,
 		"Reed with a bite. Nothing like a flute, and that is the point.",
+	),
+	sf(
+		"voice-choir",
+		"Choir",
+		"choir_aahs",
+		53,
+		VOICE,
+		1.6,
+		"An 'aah' ensemble, for a vocal line that needs a body.",
+	),
+	sf(
+		"voice-oohs",
+		"Voice Oohs",
+		"voice_oohs",
+		54,
+		VOICE,
+		1.4,
+		"Rounded and wordless; the classic pad under a melody.",
 	),
 
 	// ----- drum kits -----

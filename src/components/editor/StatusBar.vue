@@ -24,9 +24,9 @@ const instrument = computed(() =>
 
 /** Bar and beat the cursor sits on, both counted from 1 the way players do. */
 const position = computed(() => {
-	const part = store.currentPart;
-	if (!part) return { bar: 1, beat: 1 };
-	const starts = eventStartTicks(part.events);
+	const staff = store.currentStaff;
+	if (!staff) return { bar: 1, beat: 1 };
+	const starts = eventStartTicks(staff.events);
 	const tick =
 		starts[Math.min(store.cursor.eventIndex, starts.length - 1)] ?? 0;
 	const perBar = measureTicks(store.score.timeSig);

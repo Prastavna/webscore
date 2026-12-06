@@ -8,6 +8,7 @@ import {
 	GraceNote,
 	GraceNoteGroup,
 	Renderer,
+	type RenderContext,
 	Stave,
 	StaveConnector,
 	StaveNote,
@@ -19,9 +20,10 @@ import {
 	Voice,
 } from "vexflow";
 // Renders the whole score with VexFlow into systems that wrap to the
-// container width. Notation stave per part, plus a linked tab stave for
-// fretted instruments. Maintains hit boxes for click-to-select and a
-// tick -> x map for the playhead overlay.
+// container width. Every staff of every part gets its own notation stave and
+// its own event timeline; a fretted part's upper staff also gets a linked tab
+// stave. Maintains hit boxes for click-to-select and a tick -> x map for the
+// playhead overlay.
 import {
 	computed,
 	nextTick,
@@ -32,13 +34,14 @@ import {
 } from "vue";
 
 import { MOD } from "@/composables/useCommands";
-import { getDrum, getInstrument } from "@/core/instruments";
+import { getDrum, getInstrument, tuningFor } from "@/core/instruments";
 import {
 	PPQ,
 	type ScoreEvent,
 	eventStartTicks,
 	eventTicks,
 	measureTicks,
+	partEvents,
 	sliceMeasures,
 } from "@/core/model";
 import { midiToVexKey, vexKeySignature } from "@/core/pitch";
@@ -53,16 +56,20 @@ const playheadStyle = ref<Record<string, string> | null>(null);
 const caretStyle = ref<Record<string, string> | null>(null);
 
 const isEmpty = computed(() =>
-	store.score.parts.every((part) => part.events.length === 0),
+	store.score.parts.every((part) => partEvents(part).length === 0),
 );
 
 const MARGIN_X = 16;
 const NOTATION_H = 110;
 const TAB_H = 120;
 const SYSTEM_GAP = 24;
+/** Breathing room between one part and the next inside a system. */
+const PART_GAP = 18;
+const LYRIC_LINE_H = 14;
 
 interface EventBox {
 	partIndex: number;
+	staffIndex: number;
 	eventIndex: number;
 	x: number;
 	y0: number;
@@ -70,6 +77,7 @@ interface EventBox {
 }
 interface MeasureBox {
 	partIndex: number;
+	staffIndex: number;
 	measureIndex: number;
 	x0: number;
 	x1: number;
@@ -85,6 +93,11 @@ interface TickSpan {
 	y0: number;
 	y1: number;
 }
+/** An event together with its index in its own staff's flat event list. */
+interface IndexedEvent {
+	event: ScoreEvent;
+	index: number;
+}
 
 let eventBoxes: EventBox[] = [];
 let measureBoxes: MeasureBox[] = [];
@@ -93,11 +106,18 @@ let tickSpans: TickSpan[] = [];
 // Rubric red: the colour reserved for "where you are". Ink for everything the
 // engraver would have punched, grey for the parts you are not editing.
 const RUBRIC = "#c1272d";
+const INK = "#16181d";
 const INK_MUTED = "#6a717c";
 const SELECTED_STYLE = { fillStyle: RUBRIC, strokeStyle: RUBRIC };
 
 function restKey(clef: string): string {
 	return clef === "bass" ? "d/3" : "b/4";
+}
+
+function vexNoteClef(clef: string): string {
+	// The stave shows the percussion clef, but VexFlow's note shapes are the
+	// same as treble, so the keys read against that.
+	return clef === "percussion" ? "treble" : clef;
 }
 
 function buildStaveNote(
@@ -127,7 +147,7 @@ function buildStaveNote(
 	const note = new StaveNote({
 		keys,
 		duration: event.duration + (isRest ? "r" : ""),
-		clef: clef === "percussion" ? "treble" : clef,
+		clef: vexNoteClef(clef),
 		autoStem: true,
 	});
 	accidentals.forEach((acc, i) => {
@@ -152,7 +172,7 @@ function buildStaveNote(
 				keys: [key],
 				duration: "8",
 				slash: true,
-				clef: clef === "percussion" ? "treble" : clef,
+				clef: vexNoteClef(clef),
 			});
 		});
 		const group = new GraceNoteGroup(graces, true);
@@ -204,6 +224,42 @@ function buildTabNote(event: ScoreEvent): TabNote | GhostNote {
 	});
 }
 
+/**
+ * Draw the syllables for one staff's measure just below the stave.
+ *
+ * Verse 1 sits nearest the staff; later verses stack under it, keeping the
+ * same line across every note so a missing syllable leaves a gap rather than
+ * pulling the line up. A melisma gets a short extender after the word.
+ */
+function drawLyrics(
+	ctx: RenderContext,
+	slice: IndexedEvent[],
+	staveNotes: StaveNote[],
+	bottomY: number,
+) {
+	// `getBottomY` includes VexFlow's below-staff margin, which would push the
+	// first verse into the next staff of a grand staff. Anchor to the last line
+	// instead and keep the stacking tight.
+	const baseline = bottomY + 12;
+	ctx.save();
+	ctx.setFont("IBM Plex Sans, system-ui", 11, "normal");
+	ctx.setFillStyle(INK);
+	slice.forEach(({ event }, i) => {
+		if (event.rest || event.notes.length === 0 || !event.lyrics?.length) return;
+		const x = staveNotes[i].getAbsoluteX();
+		for (const lyric of event.lyrics) {
+			const text = lyric.text;
+			const width = text ? ctx.measureText(text).width : 0;
+			const y = baseline + (lyric.verse - 1) * LYRIC_LINE_H;
+			if (text) ctx.fillText(text, x - width / 2, y);
+			if (lyric.melisma) {
+				ctx.fillRect(x + width / 2 + 2, y + 2, 12, 1);
+			}
+		}
+	});
+	ctx.restore();
+}
+
 function render() {
 	const el = container.value;
 	if (!el) return;
@@ -218,24 +274,47 @@ function render() {
 	const measuresPerSystem = Math.max(1, Math.floor(usable / 300));
 	const measureW = Math.floor(usable / measuresPerSystem);
 
-	// Slice each part into measures, keeping flat event indices; pad all
-	// parts to the same count plus one empty measure to append into.
-	const partMeasures = score.parts.map((part) => {
-		const slices = sliceMeasures(part.events, score.timeSig);
-		let idx = 0;
-		return slices.map((events) =>
-			events.map((event) => ({ event, index: idx++ })),
-		);
-	});
-	const measureCount = Math.max(1, ...partMeasures.map((m) => m.length)) + 1;
-	for (const m of partMeasures) {
-		while (m.length < measureCount) m.push([]);
+	// Slice every staff of every part into measures, keeping each event's
+	// index within its own staff so the cursor and click handling stay local
+	// to the hand being edited.
+	const partMeasures: IndexedEvent[][][][] = score.parts.map((part) =>
+		part.staves.map((staff) => {
+			let idx = 0;
+			return sliceMeasures(staff.events, score.timeSig).map((events) =>
+				events.map((event) => ({ event, index: idx++ })),
+			);
+		}),
+	);
+
+	// The whole score is as long as its longest staff; every other staff is
+	// padded so systems align. One extra empty measure is room to append into.
+	let measureCount = 1;
+	for (const staves of partMeasures) {
+		for (const staffMeasures of staves) {
+			measureCount = Math.max(measureCount, staffMeasures.length);
+		}
+	}
+	measureCount += 1;
+	for (const staves of partMeasures) {
+		for (const staffMeasures of staves) {
+			while (staffMeasures.length < measureCount) staffMeasures.push([]);
+		}
 	}
 
-	const partHeights = score.parts.map((part) =>
-		getInstrument(part.instrumentId).strings ? NOTATION_H + TAB_H : NOTATION_H,
-	);
-	const systemHeight = partHeights.reduce((a, b) => a + b, 0) + SYSTEM_GAP;
+	// A staff is one notation line; the upper staff of a fretted part also
+	// carries a tab line beneath it. A grand-staff part is simply two staffs.
+	const partHeights = score.parts.map((part) => {
+		const hasTab = !!getInstrument(part.instrumentId).strings;
+		return part.staves.reduce(
+			(height, _staff, staffIndex) =>
+				height + NOTATION_H + (hasTab && staffIndex === 0 ? TAB_H : 0),
+			0,
+		);
+	});
+	const systemHeight =
+		partHeights.reduce((total, height) => total + height, 0) +
+		PART_GAP * Math.max(0, score.parts.length - 1) +
+		SYSTEM_GAP;
 	const systemCount = Math.ceil(measureCount / measuresPerSystem);
 	const totalHeight = systemCount * systemHeight + 40;
 
@@ -244,7 +323,26 @@ function render() {
 	const ctx = renderer.getContext();
 
 	const mTicks = measureTicks(score.timeSig);
-	const partStartTicks = score.parts.map((p) => eventStartTicks(p.events));
+
+	// Playback follows one timeline, so pick the staff with the most events as
+	// the reference for mapping a tick to an x position. In the common case
+	// every staff starts at the same downbeat, so this is the whole score.
+	let refPartIndex = 0;
+	let refStaffIndex = 0;
+	let refEventCount = -1;
+	score.parts.forEach((part, partIndex) => {
+		part.staves.forEach((staff, staffIndex) => {
+			if (staff.events.length > refEventCount) {
+				refEventCount = staff.events.length;
+				refPartIndex = partIndex;
+				refStaffIndex = staffIndex;
+			}
+		});
+	});
+	const refEvents =
+		score.parts[refPartIndex]?.staves[refStaffIndex]?.events ?? [];
+	const refStarts = eventStartTicks(refEvents);
+	const refSlices = partMeasures[refPartIndex]?.[refStaffIndex] ?? [];
 
 	for (let sys = 0; sys < systemCount; sys++) {
 		const firstMeasure = sys * measuresPerSystem;
@@ -255,12 +353,16 @@ function render() {
 		const sysY = 10 + sys * systemHeight;
 
 		const systemStaves: Stave[] = [];
+		// First note x in each measure of the reference staff, for the playhead.
+		const refXs = new Map<number, number>();
 
 		let partY = sysY;
 		score.parts.forEach((part, partIndex) => {
 			const instr = getInstrument(part.instrumentId);
 			const hasTab = !!instr.strings;
-			const isDrums = instr.clef === "percussion";
+			const tabLines = tuningFor(part)?.length ?? instr.strings?.length ?? 6;
+			const partTop = partY;
+			const partFirstStaves: Stave[] = [];
 
 			if (sys === 0) {
 				ctx.save();
@@ -268,162 +370,193 @@ function render() {
 				ctx.setFillStyle(
 					partIndex === store.cursor.partIndex ? RUBRIC : INK_MUTED,
 				);
-				ctx.fillText(part.name, MARGIN_X, partY + 14);
+				ctx.fillText(part.name, MARGIN_X, partTop + 14);
 				ctx.restore();
 			}
 
-			for (let m = firstMeasure; m < lastMeasure; m++) {
-				const x = MARGIN_X + (m - firstMeasure) * measureW;
-				const stave = new Stave(x, partY + 20, measureW);
-				if (m === firstMeasure) {
-					stave.addClef(instr.clef);
-					if (!isDrums) {
-						stave.addKeySignature(vexKeySignature(score.keyFifths));
+			part.staves.forEach((staff, staffIndex) => {
+				const staffTop = partY;
+				// The instrument, not a possibly imported clef, decides whether
+				// this is percussion notation.
+				const isDrums = instr.playback === "drums";
+				const clef = isDrums ? "percussion" : staff.clef;
+				// Tab belongs to the upper staff of a fretted part only.
+				const isTabStaff = hasTab && staffIndex === 0;
+				const staffHeight = NOTATION_H + (isTabStaff ? TAB_H : 0);
+
+				for (let m = firstMeasure; m < lastMeasure; m++) {
+					const x = MARGIN_X + (m - firstMeasure) * measureW;
+					const stave = new Stave(x, staffTop + 20, measureW);
+					if (m === firstMeasure) {
+						stave.addClef(clef);
+						if (!isDrums) {
+							stave.addKeySignature(vexKeySignature(score.keyFifths));
+						}
+						partFirstStaves.push(stave);
+						systemStaves.push(stave);
 					}
-				}
-				if (m === 0) {
-					stave.addTimeSignature(
-						`${score.timeSig.beats}/${score.timeSig.beatValue}`,
-					);
-				}
-				stave.setContext(ctx).draw();
-				if (m === firstMeasure) systemStaves.push(stave);
+					if (m === 0) {
+						stave.addTimeSignature(
+							`${score.timeSig.beats}/${score.timeSig.beatValue}`,
+						);
+					}
+					stave.setContext(ctx).draw();
 
-				let tabStave: TabStave | null = null;
-				if (hasTab) {
-					tabStave = new TabStave(x, partY + NOTATION_H, measureW, {
-						numLines: instr.strings?.length ?? 6,
+					let tabStave: TabStave | null = null;
+					if (isTabStaff) {
+						tabStave = new TabStave(x, staffTop + NOTATION_H, measureW, {
+							numLines: tabLines,
+						});
+						if (m === firstMeasure) tabStave.addClef("tab");
+						tabStave.setContext(ctx).draw();
+					}
+
+					const slice = partMeasures[partIndex][staffIndex][m];
+					measureBoxes.push({
+						partIndex,
+						staffIndex,
+						measureIndex: m,
+						x0: x,
+						x1: x + measureW,
+						y0: staffTop,
+						y1: staffTop + staffHeight,
+						appendIndex:
+							slice.length > 0
+								? slice[slice.length - 1].index + 1
+								: staff.events.length,
 					});
-					if (m === firstMeasure) tabStave.addClef("tab");
-					tabStave.setContext(ctx).draw();
-				}
 
-				const slice = partMeasures[partIndex][m];
-				const y0 = partY;
-				const y1 = partY + partHeights[partIndex];
-				measureBoxes.push({
-					partIndex,
-					measureIndex: m,
-					x0: x,
-					x1: x + measureW,
-					y0,
-					y1,
-					appendIndex:
-						slice.length > 0
-							? slice[slice.length - 1].index + 1
-							: part.events.length,
-				});
+					if (slice.length === 0) {
+						// Whole-measure rest.
+						const rest = new StaveNote({
+							keys: [restKey(clef)],
+							duration: "wr",
+							clef: vexNoteClef(clef),
+						});
+						const voice = new Voice({
+							numBeats: score.timeSig.beats,
+							beatValue: score.timeSig.beatValue,
+						});
+						voice.setMode(Voice.Mode.SOFT);
+						voice.addTickables([rest]);
+						new Formatter()
+							.joinVoices([voice])
+							.format([voice], measureW - (stave.getNoteStartX() - x) - 20);
+						voice.draw(ctx, stave);
+						continue;
+					}
 
-				if (slice.length === 0) {
-					// Whole-measure rest.
-					const rest = new StaveNote({
-						keys: [restKey(instr.clef)],
-						duration: "wr",
-						clef: instr.clef === "percussion" ? "treble" : instr.clef,
+					const selectedStaff =
+						partIndex === store.cursor.partIndex &&
+						staffIndex === store.cursor.staffIndex;
+					const staveNotes = slice.map(({ event, index }) => {
+						const note = buildStaveNote(
+							event,
+							clef,
+							isDrums,
+							instr.displayTranspose,
+							score.keyFifths,
+						);
+						if (selectedStaff && index === store.cursor.eventIndex) {
+							note.setStyle(SELECTED_STYLE);
+						}
+						return note;
 					});
+					// Before formatting: the bracket rescales its notes' ticks, which is
+					// what makes three triplet eighths take one beat of width.
+					const tuplets = buildTuplets(slice, staveNotes);
 					const voice = new Voice({
 						numBeats: score.timeSig.beats,
 						beatValue: score.timeSig.beatValue,
 					});
 					voice.setMode(Voice.Mode.SOFT);
-					voice.addTickables([rest]);
-					new Formatter()
-						.joinVoices([voice])
-						.format([voice], measureW - (stave.getNoteStartX() - x) - 20);
-					voice.draw(ctx, stave);
-					continue;
-				}
+					voice.addTickables(staveNotes);
 
-				const staveNotes = slice.map(({ event, index }) => {
-					const note = buildStaveNote(
-						event,
-						instr.clef,
-						isDrums,
-						instr.displayTranspose,
-						score.keyFifths,
+					let tabVoice: Voice | null = null;
+					let tabNotes: (TabNote | GhostNote)[] = [];
+					if (isTabStaff && tabStave) {
+						tabNotes = slice.map(({ event, index }) => {
+							const note = buildTabNote(event);
+							if (
+								selectedStaff &&
+								index === store.cursor.eventIndex &&
+								note instanceof TabNote
+							) {
+								note.setStyle(SELECTED_STYLE);
+							}
+							return note;
+						});
+						tabVoice = new Voice({
+							numBeats: score.timeSig.beats,
+							beatValue: score.timeSig.beatValue,
+						});
+						tabVoice.setMode(Voice.Mode.SOFT);
+						tabVoice.addTickables(tabNotes);
+					}
+
+					const formatter = new Formatter();
+					formatter.joinVoices([voice]);
+					if (tabVoice) formatter.joinVoices([tabVoice]);
+					const formatWidth = measureW - (stave.getNoteStartX() - x) - 20;
+					formatter.format(
+						tabVoice ? [voice, tabVoice] : [voice],
+						Math.max(40, formatWidth),
 					);
-					const selected =
-						partIndex === store.cursor.partIndex &&
-						index === store.cursor.eventIndex;
-					if (selected) note.setStyle(SELECTED_STYLE);
-					return note;
-				});
-				// Before formatting: the bracket rescales its notes' ticks, which is
-				// what makes three triplet eighths take one beat of width.
-				const tuplets = buildTuplets(slice, staveNotes);
-				const voice = new Voice({
-					numBeats: score.timeSig.beats,
-					beatValue: score.timeSig.beatValue,
-				});
-				voice.setMode(Voice.Mode.SOFT);
-				voice.addTickables(staveNotes);
 
-				let tabVoice: Voice | null = null;
-				let tabNotes: (TabNote | GhostNote)[] = [];
-				if (hasTab && tabStave) {
-					tabNotes = slice.map(({ event, index }) => {
-						const note = buildTabNote(event);
-						const selected =
-							partIndex === store.cursor.partIndex &&
-							index === store.cursor.eventIndex;
-						if (selected && note instanceof TabNote) {
-							note.setStyle(SELECTED_STYLE);
-						}
-						return note;
+					const beams = Beam.generateBeams(
+						staveNotes.filter(
+							(n, i) => !slice[i].event.rest && slice[i].event.notes.length > 0,
+						) as StemmableNote[],
+					);
+					voice.draw(ctx, stave);
+					for (const beam of beams) beam.setContext(ctx).draw();
+					for (const tuplet of tuplets) tuplet.setContext(ctx).draw();
+					if (tabVoice && tabStave) tabVoice.draw(ctx, tabStave);
+
+					// A fretted staff's words sit under the tab line, which is the
+					// bottom of that staff's block.
+					drawLyrics(
+						ctx,
+						slice,
+						staveNotes,
+						(tabStave ?? stave).getBottomLineY(),
+					);
+
+					slice.forEach(({ index }, i) => {
+						eventBoxes.push({
+							partIndex,
+							staffIndex,
+							eventIndex: index,
+							x: staveNotes[i].getAbsoluteX(),
+							y0: staffTop,
+							y1: staffTop + staffHeight,
+						});
 					});
-					tabVoice = new Voice({
-						numBeats: score.timeSig.beats,
-						beatValue: score.timeSig.beatValue,
-					});
-					tabVoice.setMode(Voice.Mode.SOFT);
-					tabVoice.addTickables(tabNotes);
+
+					if (
+						partIndex === refPartIndex &&
+						staffIndex === refStaffIndex &&
+						staveNotes.length > 0
+					) {
+						refXs.set(m, staveNotes[0].getAbsoluteX());
+					}
 				}
 
-				const formatter = new Formatter();
-				formatter.joinVoices([voice]);
-				if (tabVoice) formatter.joinVoices([tabVoice]);
-				const formatWidth = measureW - (stave.getNoteStartX() - x) - 20;
-				formatter.format(
-					tabVoice ? [voice, tabVoice] : [voice],
-					Math.max(40, formatWidth),
+				partY += staffHeight;
+			});
+
+			// A grand-staff part gets a brace across its own staves. The
+			// system-wide singleLeft line below is the left connector; drawing
+			// another here would put two lines in the same place.
+			if (partFirstStaves.length > 1) {
+				const brace = new StaveConnector(
+					partFirstStaves[0],
+					partFirstStaves[partFirstStaves.length - 1],
 				);
-
-				const beams = Beam.generateBeams(
-					staveNotes.filter(
-						(n, i) => !slice[i].event.rest && slice[i].event.notes.length > 0,
-					) as StemmableNote[],
-				);
-				voice.draw(ctx, stave);
-				for (const beam of beams) beam.setContext(ctx).draw();
-				for (const tuplet of tuplets) tuplet.setContext(ctx).draw();
-				if (tabVoice && tabStave) tabVoice.draw(ctx, tabStave);
-
-				slice.forEach(({ index }, i) => {
-					eventBoxes.push({
-						partIndex,
-						eventIndex: index,
-						x: staveNotes[i].getAbsoluteX(),
-						y0,
-						y1,
-					});
-				});
-
-				// Playhead spans (first part only, spanning the whole system).
-				if (partIndex === 0) {
-					const starts = partStartTicks[0];
-					const first = slice[0].index;
-					const last = slice[slice.length - 1].index;
-					tickSpans.push({
-						startTick: starts[first] ?? m * mTicks,
-						endTick: starts[last + 1] ?? (m + 1) * mTicks,
-						x0: staveNotes[0].getAbsoluteX(),
-						x1: x + measureW,
-						y0: sysY,
-						y1: sysY + systemHeight - SYSTEM_GAP,
-					});
-				}
+				brace.setType("brace").setContext(ctx).draw();
 			}
-			partY += partHeights[partIndex];
+
+			if (partIndex < score.parts.length - 1) partY += PART_GAP;
 		});
 
 		// Connect the system's staves with a left line.
@@ -434,27 +567,56 @@ function render() {
 			);
 			connector.setType("singleLeft").setContext(ctx).draw();
 		}
+
+		// One playhead span per measure, covering the whole system's height.
+		for (let m = firstMeasure; m < lastMeasure; m++) {
+			const x = MARGIN_X + (m - firstMeasure) * measureW;
+			const slice = refSlices[m] ?? [];
+			let startTick: number;
+			let endTick: number;
+			if (slice.length > 0) {
+				startTick = refStarts[slice[0].index] ?? m * mTicks;
+				endTick =
+					refStarts[slice[slice.length - 1].index + 1] ?? (m + 1) * mTicks;
+			} else {
+				startTick = m * mTicks;
+				endTick = (m + 1) * mTicks;
+			}
+			tickSpans.push({
+				startTick,
+				endTick,
+				x0: refXs.get(m) ?? x + measureW * 0.12,
+				x1: x + measureW,
+				y0: sysY,
+				y1: sysY + systemHeight - SYSTEM_GAP,
+			});
+		}
 	}
 
 	updateCaret();
+	updatePlayhead();
 }
 
 /**
  * The insertion caret, drawn as an overlay rather than into the SVG. It marks
  * where you are, which is a fact about the editor and not about the music — so
- * it must not end up on the printed page.
+ * it must not end up on the printed page. It follows the staff being edited,
+ * not the part as a whole.
  */
 function updateCaret() {
 	caretStyle.value = null;
 	const part = store.currentPart;
-	if (!part) return;
-	if (store.cursor.eventIndex < part.events.length) return;
+	const staff = store.currentStaff;
+	if (!part || !staff) return;
+	if (store.cursor.eventIndex < staff.events.length) return;
 
 	let x: number;
 	let y0: number;
 	let y1: number;
 	const boxes = eventBoxes.filter(
-		(b) => b.partIndex === store.cursor.partIndex,
+		(b) =>
+			b.partIndex === store.cursor.partIndex &&
+			b.staffIndex === store.cursor.staffIndex,
 	);
 	if (boxes.length > 0) {
 		const last = boxes[boxes.length - 1];
@@ -463,7 +625,10 @@ function updateCaret() {
 		y1 = last.y1 - 12;
 	} else {
 		const box = measureBoxes.find(
-			(b) => b.partIndex === store.cursor.partIndex && b.measureIndex === 0,
+			(b) =>
+				b.partIndex === store.cursor.partIndex &&
+				b.staffIndex === store.cursor.staffIndex &&
+				b.measureIndex === 0,
 		);
 		if (!box) return;
 		x = box.x0 + 70;
@@ -492,13 +657,14 @@ function onClick(e: MouseEvent) {
 	const candidates = eventBoxes.filter(
 		(b) =>
 			b.partIndex === measure.partIndex &&
+			b.staffIndex === measure.staffIndex &&
 			y >= b.y0 &&
 			y <= b.y1 &&
 			b.x >= measure.x0 &&
 			b.x <= measure.x1,
 	);
 	if (candidates.length === 0) {
-		store.setCursor(measure.partIndex, measure.appendIndex);
+		store.setCursor(measure.partIndex, measure.appendIndex, measure.staffIndex);
 		return;
 	}
 	let best = candidates[0];
@@ -507,9 +673,9 @@ function onClick(e: MouseEvent) {
 	}
 	// Clicking well past the last note selects the append position.
 	if (x > best.x + 30 && best.eventIndex === measure.appendIndex - 1) {
-		store.setCursor(measure.partIndex, measure.appendIndex);
+		store.setCursor(measure.partIndex, measure.appendIndex, measure.staffIndex);
 	} else {
-		store.setCursor(best.partIndex, best.eventIndex);
+		store.setCursor(best.partIndex, best.eventIndex, best.staffIndex);
 	}
 }
 

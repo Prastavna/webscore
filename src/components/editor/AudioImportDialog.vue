@@ -20,6 +20,7 @@ import {
 import { type DrumHit, detectDrums } from "@/core/drums";
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import type { Score } from "@/core/model";
+import { partEvents } from "@/core/model";
 import { KEY_SIGNATURES } from "@/core/pitch";
 import {
 	type RawNote,
@@ -153,7 +154,7 @@ const canTranscribe = computed(
 const previewParts = computed(() =>
 	(preview.value?.parts ?? []).map((part) => ({
 		name: part.name,
-		noteCount: part.events.filter((e) => !e.rest).length,
+		noteCount: partEvents(part).filter((e) => !e.rest).length,
 	})),
 );
 

@@ -6,9 +6,14 @@
 import { type ComputedRef, computed } from "vue";
 
 import { EXAMPLES } from "@/core/examples";
-import { DRUMS, INSTRUMENTS, getInstrument } from "@/core/instruments";
+import {
+	DRUMS,
+	INSTRUMENTS,
+	getInstrument,
+	tuningFor,
+} from "@/core/instruments";
 import { type Duration, eventTicks, measureTicks } from "@/core/model";
-import { KEY_SIGNATURES } from "@/core/pitch";
+import { KEY_SIGNATURES, midiFromName, midiToName } from "@/core/pitch";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
@@ -85,12 +90,12 @@ export function useCommands(): ComputedRef<Command[]> {
 
 	/** Index of the first event in the bar the cursor is sitting in. */
 	function barBoundaries(): number[] {
-		const part = store.currentPart;
-		if (!part) return [0];
+		const staff = store.currentStaff;
+		if (!staff) return [0];
 		const mTicks = measureTicks(store.score.timeSig);
 		const starts: number[] = [0];
 		let filled = 0;
-		part.events.forEach((event, i) => {
+		staff.events.forEach((event, i) => {
 			if (filled >= mTicks) {
 				starts.push(i);
 				filled = 0;
@@ -101,13 +106,13 @@ export function useCommands(): ComputedRef<Command[]> {
 	}
 
 	function jumpBar(direction: 1 | -1) {
-		const part = store.currentPart;
-		if (!part) return;
+		const staff = store.currentStaff;
+		if (!staff) return;
 		const starts = barBoundaries();
 		const here = store.cursor.eventIndex;
 		const target =
 			direction === 1
-				? (starts.find((s) => s > here) ?? part.events.length)
+				? (starts.find((s) => s > here) ?? staff.events.length)
 				: ([...starts].reverse().find((s) => s < here) ?? 0);
 		store.setCursor(store.cursor.partIndex, target);
 	}
@@ -117,10 +122,9 @@ export function useCommands(): ComputedRef<Command[]> {
 		if (count < 2) return;
 		const next = (store.cursor.partIndex + direction + count) % count;
 		const part = store.score.parts[next];
-		store.setCursor(
-			next,
-			Math.min(store.cursor.eventIndex, part.events.length),
-		);
+		// A different part opens on its upper staff.
+		const length = part.staves[0]?.events.length ?? 0;
+		store.setCursor(next, Math.min(store.cursor.eventIndex, length));
 		ui.announce(`${part.name} selected.`);
 	}
 
@@ -128,6 +132,9 @@ export function useCommands(): ComputedRef<Command[]> {
 		const part = store.currentPart;
 		const instrument = part ? getInstrument(part.instrumentId) : null;
 		const onDrums = instrument?.playback === "drums";
+		/** The fretboard in use, its own tuning override winning. */
+		const fretboard = part ? tuningFor(part) : null;
+		const lyricPart = instrument?.entryModel === "lyrics";
 		const list: Command[] = [];
 
 		// ---- Transport ----
@@ -306,7 +313,7 @@ export function useCommands(): ComputedRef<Command[]> {
 				hint:
 					store.selectedDuration === d.value ? "Currently selected" : undefined,
 				section: "Write",
-				keys: instrument?.strings ? ["Shift", d.key] : [d.key],
+				keys: fretboard ? ["Shift", d.key] : [d.key],
 				keywords: "duration length note value rhythm",
 				run: () => store.setDuration(d.value),
 			});
@@ -377,7 +384,7 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => store.transposeSelection(-1),
 			},
 		);
-		if (instrument?.strings) {
+		if (fretboard) {
 			list.push(
 				{
 					id: "string-up",
@@ -410,6 +417,54 @@ export function useCommands(): ComputedRef<Command[]> {
 					run: () => store.inputDrum(drum.key),
 				});
 			}
+		}
+		if (lyricPart) {
+			// Lyrics follow the note under the cursor; the field in the rail is
+			// for typing, and these are for the palette and for a quick fix.
+			const event = store.currentEvent;
+			const lyricTarget = event && !event.rest ? event : null;
+			list.push(
+				{
+					id: "lyric-set",
+					title: "Set the lyric on this note",
+					hint: "Verse 1; one syllable per note",
+					section: "Write",
+					disabled: !lyricTarget,
+					keywords: "lyrics words voice sing text verse syllable",
+					run: () => {
+						const current = store.currentEvent;
+						if (!current || current.rest) return;
+						const existing = current.lyrics?.find((l) => l.verse === 1);
+						const text = prompt("Lyric for this note:", existing?.text ?? "");
+						if (text === null) return;
+						store.setLyric(
+							text,
+							1,
+							existing?.melisma ?? false,
+							store.cursor.eventIndex,
+						);
+						ui.announce(
+							text.trim() || existing?.melisma
+								? "Lyric written."
+								: "Lyric cleared.",
+						);
+					},
+				},
+				{
+					id: "lyric-clear",
+					title: "Clear the lyric",
+					hint: "Verse 1 on this note",
+					section: "Write",
+					disabled: !lyricTarget,
+					keywords: "lyrics words voice sing text verse remove",
+					run: () => {
+						const current = store.currentEvent;
+						if (!current || current.rest) return;
+						store.setLyric("", 1, false, store.cursor.eventIndex);
+						ui.announce("Lyric cleared.");
+					},
+				},
+			);
 		}
 
 		// ---- Move ----
@@ -459,7 +514,7 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () =>
 					store.setCursor(
 						store.cursor.partIndex,
-						store.currentPart?.events.length ?? 0,
+						store.currentStaff?.events.length ?? 0,
 					),
 			},
 			{
@@ -483,6 +538,33 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => stepPart(1),
 			},
 		);
+		// Between the hands of a grand staff. Absent on one-staff parts, where
+		// the keys do nothing rather than pretending there is a lower one.
+		if ((part?.staves.length ?? 0) > 1) {
+			const lastStaff = (part?.staves.length ?? 1) - 1;
+			list.push(
+				{
+					id: "staff-upper",
+					title: "Select the upper staff",
+					hint: "Write on the top hand",
+					section: "Move",
+					keys: ["Alt", "Shift", "↑"],
+					disabled: store.cursor.staffIndex === 0,
+					keywords: "staff hand grand piano upper treble left right",
+					run: () => store.setStaff(0),
+				},
+				{
+					id: "staff-lower",
+					title: "Select the lower staff",
+					hint: "Write on the bottom hand",
+					section: "Move",
+					keys: ["Alt", "Shift", "↓"],
+					disabled: store.cursor.staffIndex === lastStaff,
+					keywords: "staff hand grand piano lower bass left right",
+					run: () => store.setStaff(lastStaff),
+				},
+			);
+		}
 
 		// ---- Parts ----
 		for (const instr of INSTRUMENTS) {
@@ -573,6 +655,84 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => actions.removePart(store.cursor.partIndex),
 			},
 		);
+		if (fretboard) {
+			const capo = part?.capo ?? 0;
+			list.push(
+				{
+					id: "capo-up",
+					title: "Move the capo up a fret",
+					hint: capo === 0 ? "Currently no capo" : `Currently fret ${capo}`,
+					section: "Parts",
+					disabled: capo >= 12,
+					keywords: "capo fret clamp transposition fretted guitar bass",
+					run: () =>
+						store.setPartCapo(
+							store.cursor.partIndex,
+							(store.currentPart?.capo ?? 0) + 1,
+						),
+				},
+				{
+					id: "capo-down",
+					title: "Move the capo down a fret",
+					hint: capo === 0 ? "Currently no capo" : `Currently fret ${capo}`,
+					section: "Parts",
+					disabled: capo <= 0,
+					keywords: "capo fret clamp transposition fretted guitar bass",
+					run: () =>
+						store.setPartCapo(
+							store.cursor.partIndex,
+							(store.currentPart?.capo ?? 0) - 1,
+						),
+				},
+				{
+					id: "tuning-reset",
+					title: "Reset the tuning to factory",
+					hint: "Back to the instrument's own open strings",
+					section: "Parts",
+					disabled: !part?.tuning,
+					keywords: "tuning open strings factory standard reset fretted",
+					run: () => store.setPartTuning(store.cursor.partIndex, null),
+				},
+				{
+					id: "tuning-set",
+					title: "Set the tuning…",
+					hint: "String 1 first, e.g. E4 B3 G3 D3 A2 E2",
+					section: "Parts",
+					keywords: "tuning open strings alternate drop d dadgad fretboard",
+					run: () => {
+						const strings = store.currentPart
+							? tuningFor(store.currentPart)
+							: null;
+						if (!strings) return;
+						const answer = prompt(
+							"Open strings, string 1 first:",
+							strings.map(midiToName).join(" "),
+						);
+						if (answer === null) return;
+						const names = answer.split(/[\s,]+/).filter(Boolean);
+						const next: number[] = [];
+						for (const name of names) {
+							const midi = midiFromName(name);
+							if (midi === null) {
+								ui.announce(
+									"Tuning not changed — use note names like E4 or B3.",
+								);
+								return;
+							}
+							next.push(midi);
+						}
+						if (next.length < 1 || next.length > 12) {
+							ui.announce(
+								"Tuning not changed — a fretboard has 1 to 12 strings.",
+							);
+							return;
+						}
+						store.setPartTuning(store.cursor.partIndex, next);
+						ui.announce(`Tuning set to ${next.map(midiToName).join(" ")}.`);
+					},
+				},
+			);
+		}
 
 		// ---- Score ----
 		for (const ts of TIME_SIGS) {

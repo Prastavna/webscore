@@ -7,6 +7,7 @@ import { toast } from "vue-sonner";
 
 import { saveStoreToLocal } from "@/composables/useAutosave";
 import { EXAMPLES } from "@/core/examples";
+import { partEvents } from "@/core/model";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
 import { exportMidi, importMidi } from "@/core/smf";
 import { exportWebscore, importWebscore } from "@/core/webscore";
@@ -29,7 +30,7 @@ export function useScoreActions() {
 	const ui = useUiStore();
 
 	function hasContent(): boolean {
-		return store.score.parts.some((p) => p.events.length > 0);
+		return store.score.parts.some((p) => partEvents(p).length > 0);
 	}
 
 	/**

@@ -12,7 +12,9 @@
 import { nextTick, onBeforeUnmount, onMounted, watch } from "vue";
 import { toast } from "vue-sonner";
 
+import { normalizeScore } from "@/core/migrate";
 import type { Score } from "@/core/model";
+import { partEvents } from "@/core/model";
 import {
 	CLEAN_CLOSE_KEY,
 	LAST_SCORE_KEY,
@@ -79,7 +81,7 @@ function removeStorage(key: string) {
  * banner into noise, but a name or a composer line is someone's work too.
  */
 function hasContent(score: Score): boolean {
-	if (score.parts.some((part) => part.events.length > 0)) return true;
+	if (score.parts.some((part) => partEvents(part).length > 0)) return true;
 	if (score.composer.trim() !== "") return true;
 	return score.title.trim() !== "" && score.title !== "Untitled Score";
 }
@@ -169,7 +171,7 @@ export function useAutosave() {
 			removeStorage(LAST_SCORE_KEY);
 			return;
 		}
-		if (!hasContent(record.score)) return;
+		if (!hasContent(normalizeScore(record.score))) return;
 
 		// A keystroke can beat the database read. Never overwrite it silently.
 		if (store.hasUnsavedChanges) return;

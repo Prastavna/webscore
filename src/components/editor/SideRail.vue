@@ -24,10 +24,16 @@ import { DURATION_NAMES, TIME_SIGS } from "@/composables/useCommands";
 import { useScoreActions } from "@/composables/useScoreActions";
 import type { Grid } from "@/core/arrange";
 import { nameChord } from "@/core/chords";
-import { INSTRUMENTS, getInstrument } from "@/core/instruments";
+import {
+	DRUMS,
+	INSTRUMENTS,
+	defaultTuning,
+	getInstrument,
+	tuningFor,
+} from "@/core/instruments";
 import { getKit, kitsFor, voiceFor } from "@/core/kits";
-import type { Duration } from "@/core/model";
-import { KEY_SIGNATURES, midiToName } from "@/core/pitch";
+import type { DrumKey, Duration, Part, Staff } from "@/core/model";
+import { KEY_SIGNATURES, midiFromName, midiToName } from "@/core/pitch";
 import { type KitStatus, soundbank } from "@/core/soundbank";
 import {
 	CC_ACTIONS,
@@ -163,6 +169,19 @@ function setInstrument(event: Event) {
 	} else if (!toDrums) {
 		consequences.push("string and fret positions will be cleared");
 	}
+	// A grand staff is a pair of hands: gaining one adds an empty bass staff,
+	// and losing one keeps a lower staff that has music in it.
+	if (next.clefs.length > part.staves.length) {
+		consequences.push("a bass staff is added for the left hand");
+	} else if (next.clefs.length < part.staves.length) {
+		const extra = part.staves.slice(next.clefs.length);
+		const hasNotes = extra.some((staff) => staff.events.length > 0);
+		consequences.push(
+			hasNotes
+				? "its extra staff is kept, with its notes"
+				: "the empty lower staff is removed",
+		);
+	}
 	const detail = consequences.length > 0 ? ` ${consequences.join("; ")}.` : "";
 
 	if (
@@ -215,17 +234,167 @@ const timeSigLabel = computed(
 
 /** On a fretted part the plain digits are frets, so durations move to Shift. */
 const onTab = computed(() =>
-	store.currentPart
-		? !!getInstrument(store.currentPart.instrumentId).strings
-		: false,
+	store.currentPart ? tuningFor(store.currentPart) !== null : false,
 );
+
+/** Notes written in the part, across every staff it has. */
+function eventCount(part: Part): number {
+	return part.staves.reduce((count, staff) => count + staff.events.length, 0);
+}
+
+/** A hand's short name, read off the clef that staff draws in. */
+function staffLabel(staff: Staff): string {
+	if (staff.clef === "bass") return "Bass";
+	if (staff.clef === "percussion") return "Perc.";
+	return "Treble";
+}
 
 function selectPart(index: number) {
 	const part = store.score.parts[index];
 	if (!part) return;
-	store.setCursor(index, Math.min(store.cursor.eventIndex, part.events.length));
+	const samePart = index === store.cursor.partIndex;
+	// A different part opens on its upper staff; the same part stays on the
+	// hand it was on.
+	const length = samePart
+		? (store.currentStaff?.events.length ?? 0)
+		: (part.staves[0]?.events.length ?? 0);
+	store.setCursor(index, Math.min(store.cursor.eventIndex, length));
 	ui.announce(`${part.name} selected.`);
 }
+
+/** The part's fretboard, factory or overridden, or null on a non-fretted part. */
+const tuning = computed(() =>
+	store.currentPart ? tuningFor(store.currentPart) : null,
+);
+
+/** A note name or a MIDI number; null when the text is neither. */
+function parsePitch(text: string): number | null {
+	const trimmed = text.trim();
+	if (/^\d+$/.test(trimmed)) {
+		const midi = Number(trimmed);
+		return midi >= 0 && midi <= 127 ? midi : null;
+	}
+	return midiFromName(trimmed);
+}
+
+/**
+ * Retune one string, keeping the rest as they are.
+ *
+ * A field that cannot be read is put back rather than guessed at: a typo is
+ * not an instruction to retune the instrument.
+ */
+function commitString(index: number, event: Event) {
+	const input = event.target as HTMLInputElement;
+	const strings = tuning.value;
+	if (!strings) return;
+	const midi = parsePitch(input.value);
+	if (midi === null) {
+		input.value = midiToName(strings[index]);
+		ui.announce("Not a pitch — the string was left as it was.");
+		return;
+	}
+	// Put the canonical spelling back, so "e4" reads as "E4" after Enter.
+	input.value = midiToName(midi);
+	if (midi === strings[index]) return;
+	const next = [...strings];
+	next[index] = midi;
+	store.setPartTuning(store.cursor.partIndex, next);
+	ui.announce(`String ${index + 1} tuned to ${midiToName(midi)}.`);
+}
+
+function resetString(index: number) {
+	const part = store.currentPart;
+	const strings = tuning.value;
+	if (!part || !strings) return;
+	const factory = defaultTuning(part.instrumentId);
+	if (!factory || factory[index] === undefined) return;
+	const next = [...strings];
+	next[index] = factory[index];
+	// Returning every string to factory is the same as having no override.
+	const isFactory =
+		factory.length === next.length &&
+		next.every((midi, i) => midi === factory[i]);
+	store.setPartTuning(store.cursor.partIndex, isFactory ? null : next);
+}
+
+function setCapo(event: Event) {
+	const input = event.target as HTMLInputElement;
+	const value = Number(input.value);
+	if (!Number.isFinite(value)) {
+		input.value = String(store.currentPart?.capo ?? 0);
+		return;
+	}
+	store.setPartCapo(store.cursor.partIndex, value);
+	// Show the clamped value the part actually took, not what was typed.
+	input.value = String(store.currentPart?.capo ?? 0);
+}
+
+/** The lyric line being edited, and the verse it is written on. */
+const lyricVerse = ref(1);
+const lyricText = ref("");
+const lyricMelisma = ref(false);
+const lyricEvent = computed(() => {
+	const event = store.currentEvent;
+	return event && !event.rest ? event : null;
+});
+
+// Moving the cursor or changing verse loads that note's line into the field.
+watch(
+	[lyricEvent, lyricVerse],
+	() => {
+		const lyric = lyricEvent.value?.lyrics?.find(
+			(entry) => entry.verse === lyricVerse.value,
+		);
+		lyricText.value = lyric?.text ?? "";
+		lyricMelisma.value = lyric?.melisma ?? false;
+	},
+	{ immediate: true },
+);
+
+function commitLyric() {
+	const event = store.currentEvent;
+	if (!event) return;
+	store.setLyric(
+		lyricText.value,
+		lyricVerse.value,
+		lyricMelisma.value,
+		store.cursor.eventIndex,
+	);
+}
+
+function changeVerse(event: Event) {
+	// Commit the line being left before loading the next one, so a typed
+	// syllable is not lost by switching verses.
+	commitLyric();
+	lyricVerse.value = Number((event.target as HTMLSelectElement).value);
+}
+
+/** Drum voices split the way a player thinks of the kit: skins and metal. */
+const DRUM_SKINS = new Set<DrumKey>([
+	"kick",
+	"snare",
+	"crossstick",
+	"rimshot",
+	"tom1",
+	"tom2",
+	"floortom",
+]);
+const drumGroups = computed(() => [
+	{ label: "Drums", voices: DRUMS.filter((d) => DRUM_SKINS.has(d.key)) },
+	{ label: "Cymbals", voices: DRUMS.filter((d) => !DRUM_SKINS.has(d.key)) },
+]);
+
+const isDrumPart = computed(
+	() =>
+		store.currentPart !== null &&
+		getInstrument(store.currentPart.instrumentId).playback === "drums",
+);
+
+const isLyricPart = computed(
+	() =>
+		store.currentPart !== null &&
+		getInstrument(store.currentPart.instrumentId).entryModel === "lyrics",
+);
 
 /** The part being renamed inline, and the text currently in its field. */
 const editingPart = ref<number | null>(null);
@@ -395,8 +564,8 @@ function onTimeSigChange(e: Event) {
 											: 'text-ink-3'
 									"
 								>
-									{{ part.events.length }}
-									{{ part.events.length === 1 ? "event" : "events" }}
+									{{ eventCount(part) }}
+									{{ eventCount(part) === 1 ? "event" : "events" }}
 								</span>
 							</span>
 						</button>
@@ -450,6 +619,35 @@ function onTimeSigChange(e: Event) {
 				</div>
 			</div>
 
+			<!-- A grand staff is two hands; this says which one is being written. -->
+			<div
+				v-if="store.currentPart && store.currentPart.staves.length > 1"
+				class="mt-2 flex items-center gap-1.5"
+			>
+				<span class="field-label shrink-0">Staff</span>
+				<div
+					role="group"
+					aria-label="Staff of the selected part"
+					class="flex gap-0.5"
+				>
+					<button
+						v-for="(staff, i) in store.currentPart.staves"
+						:key="staff.id"
+						class="rounded-[3px] border px-1.5 py-0.5 text-[10.5px]"
+						:class="
+							i === store.cursor.staffIndex
+								? 'border-rubric-ring bg-rubric-soft text-rubric-2'
+								: 'border-rule-2 bg-paper text-ink-2 hover:border-ink-3'
+						"
+						:aria-pressed="i === store.cursor.staffIndex"
+						:title="`Write on the ${staffLabel(staff).toLowerCase()} staff`"
+						@click="store.setStaff(i)"
+					>
+						{{ staffLabel(staff) }}
+					</button>
+				</div>
+			</div>
+
 			<label v-if="store.currentPart" class="mt-2 block">
 				<span class="field-label">Instrument</span>
 				<select
@@ -490,6 +688,125 @@ function onTimeSigChange(e: Event) {
 			>
 				{{ kitNote }}
 			</p>
+
+			<!-- Alternate tunings: string 1 is the highest, and typing a new open
+			     note re-fingers the part without changing how it sounds. -->
+			<div v-if="tuning" class="mt-2">
+				<div class="mb-1 flex items-baseline justify-between">
+					<span class="field-label">Tuning</span>
+					<span class="text-[10px] text-ink-3">1 = highest</span>
+				</div>
+				<ul class="space-y-0.5">
+					<li
+						v-for="(midi, i) in tuning"
+						:key="i"
+						class="flex items-center gap-1"
+					>
+						<span
+							class="numeral w-3 shrink-0 text-right text-[10px] text-ink-3"
+						>
+							{{ i + 1 }}
+						</span>
+						<input
+							:value="midiToName(midi)"
+							class="field min-w-0 flex-1 text-[11px]"
+							:aria-label="`Open note of string ${i + 1}`"
+							@change="commitString(i, $event)"
+							@keydown.enter.prevent="commitString(i, $event)"
+						/>
+						<button
+							class="btn btn-quiet btn-icon h-5 w-5"
+							:aria-label="`Reset string ${i + 1} to factory`"
+							title="Reset this string to factory"
+							@click="resetString(i)"
+						>
+							<RefreshCw class="h-3 w-3" />
+						</button>
+					</li>
+				</ul>
+				<label class="mt-1 flex items-center gap-1.5">
+					<span class="field-label">Capo</span>
+					<input
+						type="number"
+						min="0"
+						max="12"
+						:value="store.currentPart?.capo ?? 0"
+						class="field numeral w-14 text-[11px]"
+						aria-label="Capo fret"
+						@change="setCapo"
+					/>
+				</label>
+				<button
+					class="btn btn-quiet mt-1 w-full text-[11px]"
+					title="Return every string to the instrument's own tuning"
+					@click="store.setPartTuning(store.cursor.partIndex, null)"
+				>
+					Factory tuning
+				</button>
+			</div>
+
+			<!-- One syllable per note, with a verse line and a hold for melismas. -->
+			<div v-if="isLyricPart" class="mt-2">
+				<div class="mb-1 flex items-baseline justify-between">
+					<span class="field-label">Lyrics</span>
+					<select
+						:value="lyricVerse"
+						class="field w-16 text-[11px]"
+						aria-label="Verse"
+						@change="changeVerse"
+					>
+						<option v-for="n in 4" :key="n" :value="n">Verse {{ n }}</option>
+					</select>
+				</div>
+				<input
+					v-model="lyricText"
+					class="field w-full text-[12px]"
+					placeholder="Syllable"
+					aria-label="Lyric on the selected note"
+					:disabled="!lyricEvent"
+					@blur="commitLyric"
+					@keydown.enter.prevent="commitLyric"
+				/>
+				<label class="mt-1 flex items-center gap-1.5 text-[10.5px] text-ink-2">
+					<input
+						v-model="lyricMelisma"
+						type="checkbox"
+						class="accent-ink"
+						:disabled="!lyricEvent"
+						@change="commitLyric"
+					/>
+					Hold through next notes
+				</label>
+				<p v-if="!lyricEvent" class="mt-1 text-[10.5px] text-ink-3">
+					Move to a note to write lyrics.
+				</p>
+			</div>
+
+			<!-- The kit's voices and their keys, on drums only. -->
+			<details v-if="isDrumPart" class="mt-2">
+				<summary
+					class="cursor-pointer list-none text-[11.5px] text-ink-3 select-none hover:text-ink-2"
+				>
+					Drum map
+				</summary>
+				<div class="scrollbar-thin mt-1 max-h-40 space-y-1 overflow-y-auto">
+					<div v-for="group in drumGroups" :key="group.label">
+						<p class="stamp">{{ group.label }}</p>
+						<ul class="grid grid-cols-2 gap-x-2">
+							<li
+								v-for="voice in group.voices"
+								:key="voice.key"
+								class="flex items-baseline justify-between gap-1 text-[10.5px]"
+							>
+								<span class="truncate text-ink-2">{{ voice.name }}</span>
+								<kbd class="keycap shrink-0">
+									{{ voice.shortcut.toUpperCase() }}
+								</kbd>
+							</li>
+						</ul>
+					</div>
+				</div>
+			</details>
 
 			<div class="mt-2 flex gap-1">
 				<select

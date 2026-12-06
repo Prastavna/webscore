@@ -283,9 +283,20 @@ export class Player {
 			case 36: // kick
 				this.scheduleDrop(time, 140, 45, 0.25, 1.0);
 				break;
+			case 37: // cross-stick
+				this.scheduleNoise(time, 0.04, "bandpass", 1800, 0.35);
+				this.scheduleDrop(time, 500, 320, 0.05, 0.25);
+				break;
 			case 38: // snare
+			case 40: // rimshot — same shell, tighter
 				this.scheduleDrop(time, 220, 120, 0.15, 0.5);
-				this.scheduleNoise(time, 0.18, "highpass", 1200, 0.6);
+				this.scheduleNoise(
+					time,
+					gmMidi === 40 ? 0.1 : 0.18,
+					"highpass",
+					1200,
+					0.6,
+				);
 				break;
 			case 42: // closed hat
 				this.scheduleNoise(time, 0.06, "highpass", 7000, 0.4);
@@ -303,10 +314,22 @@ export class Player {
 				this.scheduleDrop(time, 150, 80, 0.35, 0.8);
 				break;
 			case 49: // crash
+			case 57: // crash 2
 				this.scheduleNoise(time, 1.2, "bandpass", 4500, 0.5);
 				break;
 			case 51: // ride
+			case 59: // ride 2
 				this.scheduleNoise(time, 0.7, "bandpass", 6500, 0.3);
+				break;
+			case 53: // ride bell
+				this.scheduleNoise(time, 0.45, "bandpass", 5200, 0.45);
+				this.scheduleDrop(time, 780, 740, 0.25, 0.2);
+				break;
+			case 52: // china
+				this.scheduleNoise(time, 0.9, "bandpass", 3600, 0.45);
+				break;
+			case 55: // splash
+				this.scheduleNoise(time, 0.4, "bandpass", 6000, 0.35);
 				break;
 			default:
 				this.scheduleNoise(time, 0.15, "highpass", 2000, 0.4);
@@ -541,41 +564,43 @@ export class Player {
 				channel,
 				program: programFor(part.instrumentId, part.kitId) - 1,
 			});
-			let tick = 0;
-			for (const event of part.events) {
-				const ticks = eventTicks(event);
-				if (!event.rest) {
-					// A roll is written as one note but heard as strokes: retrigger
-					// at thirty-second spacing across the event's span.
-					const strokeTicks = PPQ / 8;
-					const strokes = event.tremolo
-						? Math.max(2, Math.round(ticks / strokeTicks))
-						: 1;
-					for (const note of event.notes) {
-						for (let s = 0; s < strokes; s++) {
+			for (const staff of part.staves) {
+				let tick = 0;
+				for (const event of staff.events) {
+					const ticks = eventTicks(event);
+					if (!event.rest) {
+						// A roll is written as one note but heard as strokes: retrigger
+						// at thirty-second spacing across the event's span.
+						const strokeTicks = PPQ / 8;
+						const strokes = event.tremolo
+							? Math.max(2, Math.round(ticks / strokeTicks))
+							: 1;
+						for (const note of event.notes) {
+							for (let s = 0; s < strokes; s++) {
+								pending.push({
+									voice,
+									midi: note.midi,
+									startTick: tick + s * strokeTicks,
+									durTicks: event.tremolo ? strokeTicks : ticks,
+									channel,
+								});
+							}
+						}
+						// A grace leans into the beat: just ahead of it, and short.
+						for (const grace of event.graceNotes ?? []) {
 							pending.push({
 								voice,
-								midi: note.midi,
-								startTick: tick + s * strokeTicks,
-								durTicks: event.tremolo ? strokeTicks : ticks,
+								midi: grace.midi,
+								startTick: Math.max(0, tick - PPQ / 8),
+								durTicks: PPQ / 16,
 								channel,
 							});
 						}
 					}
-					// A grace leans into the beat: just ahead of it, and short.
-					for (const grace of event.graceNotes ?? []) {
-						pending.push({
-							voice,
-							midi: grace.midi,
-							startTick: Math.max(0, tick - PPQ / 8),
-							durTicks: PPQ / 16,
-							channel,
-						});
-					}
+					tick += ticks;
 				}
-				tick += ticks;
+				totalTicks = Math.max(totalTicks, tick);
 			}
-			totalTicks = Math.max(totalTicks, tick);
 		});
 		pending.sort((a, b) => a.startTick - b.startTick);
 		return { pending, totalTicks, channelVoices, kitIds };

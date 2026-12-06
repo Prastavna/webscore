@@ -1,14 +1,27 @@
 // MusicXML export (full) and best-effort import (score-partwise).
 
-import { drumByMidi, getInstrument } from "./instruments";
 import {
+	type DrumDef,
+	DRUMS,
+	drumByMidi,
+	drumForDeviceNote,
+	getDrum,
+	getInstrument,
+	tuningFor,
+} from "./instruments";
+import {
+	type Clef,
 	DURATION_TICKS,
 	type Duration,
+	type Lyric,
 	type NotePitch,
 	PPQ,
+	type Part,
 	type Score,
 	type ScoreEvent,
+	type Staff,
 	eventTicks,
+	measureTicks,
 	newId,
 	sliceMeasures,
 } from "./model";
@@ -56,28 +69,58 @@ function pitchXml(midi: number): string {
 	);
 }
 
+/** A drum voice's MusicXML id, from the note's own key or its GM number. */
+function drumKeyOf(note: NotePitch): DrumDef["key"] | undefined {
+	return note.drum ?? drumByMidi(note.midi)?.key;
+}
+
+function unpitchedXml(note: NotePitch): string {
+	const drum = note.drum ? getDrum(note.drum) : drumByMidi(note.midi);
+	const staffKey = drum?.staffKey ?? "c/5";
+	const [step, octave] = staffKey.split("/");
+	return (
+		`<unpitched><display-step>${step.toUpperCase()}</display-step>` +
+		`<display-octave>${octave}</display-octave></unpitched>`
+	);
+}
+
+interface NoteOptions {
+	isDrums: boolean;
+	/** 1-based staff number; only set on a part with more than one staff. */
+	staff?: number;
+	/** Part-list instrument id, for a drum note. */
+	instrumentId?: string;
+	/** Lyric markup, attached to the first note of a chord only. */
+	lyricXml?: string;
+	/**
+	 * Semitones added to the sounding pitch for the written `<pitch>`.
+	 *
+	 * MusicXML carries written pitch; `note.midi` is sounding. Guitar and bass
+	 * are written an octave above what they sound, so an export that wrote the
+	 * sounding number would open an octave low in another notation program.
+	 */
+	writtenTranspose?: number;
+}
+
 function noteXml(
 	event: ScoreEvent,
 	note: NotePitch | null,
 	isChordNote: boolean,
-	isDrums: boolean,
+	options: NoteOptions,
 ): string {
 	const parts: string[] = ["<note>"];
 	if (isChordNote) parts.push("<chord/>");
 	if (event.rest || !note) {
 		parts.push("<rest/>");
-	} else if (isDrums) {
-		const drum = note.drum ? drumByMidi(note.midi) : undefined;
-		const staffKey = drum?.staffKey ?? "c/5";
-		const [step, octave] = staffKey.split("/");
-		parts.push(
-			`<unpitched><display-step>${step.toUpperCase()}</display-step>` +
-				`<display-octave>${octave}</display-octave></unpitched>`,
-		);
+	} else if (options.isDrums) {
+		parts.push(unpitchedXml(note));
 	} else {
-		parts.push(pitchXml(note.midi));
+		parts.push(pitchXml(note.midi + (options.writtenTranspose ?? 0)));
 	}
 	parts.push(`<duration>${eventTicks(event)}</duration>`);
+	if (note && options.isDrums && options.instrumentId) {
+		parts.push(`<instrument id="${options.instrumentId}"/>`);
+	}
 	parts.push(`<type>${TYPE_NAMES[event.duration]}</type>`);
 	if (event.dotted) parts.push("<dot/>");
 	if (event.triplet) {
@@ -85,6 +128,15 @@ function noteXml(
 			"<time-modification><actual-notes>3</actual-notes>" +
 				"<normal-notes>2</normal-notes></time-modification>",
 		);
+	}
+	if (note && options.isDrums) {
+		const drum = drumKeyOf(note);
+		if (drum && getDrum(drum).notehead) {
+			parts.push(`<notehead>${getDrum(drum).notehead}</notehead>`);
+		}
+	}
+	if (options.staff !== undefined) {
+		parts.push(`<staff>${options.staff}</staff>`);
 	}
 	if (note?.string && note.fret !== undefined) {
 		parts.push(
@@ -98,27 +150,160 @@ function noteXml(
 			`<notations><ornaments><tremolo type="single">${event.tremolo}</tremolo></ornaments></notations>`,
 		);
 	}
+	if (options.lyricXml) parts.push(options.lyricXml);
 	parts.push("</note>");
 	return parts.join("");
 }
 
 /** A grace note: struck ahead of the beat, so it carries no duration. */
-function graceXml(note: NotePitch, isDrums: boolean): string {
-	let body: string;
-	if (isDrums) {
-		const drum = note.drum ? drumByMidi(note.midi) : undefined;
-		const staffKey = drum?.staffKey ?? "c/5";
-		const [step, octave] = staffKey.split("/");
-		body =
-			`<unpitched><display-step>${step.toUpperCase()}</display-step>` +
-			`<display-octave>${octave}</display-octave></unpitched>`;
-	} else {
-		body = pitchXml(note.midi);
+function graceXml(
+	note: NotePitch,
+	isDrums: boolean,
+	staff?: number,
+	writtenTranspose = 0,
+): string {
+	const body = isDrums
+		? unpitchedXml(note)
+		: pitchXml(note.midi + writtenTranspose);
+	const staffXml = staff === undefined ? "" : `<staff>${staff}</staff>`;
+	return `<note><grace slash="yes"/>${body}<type>eighth</type>${staffXml}</note>`;
+}
+
+function clefXml(clef: Clef, number?: number): string {
+	const attribute = number === undefined ? "" : ` number="${number}"`;
+	const body =
+		clef === "percussion"
+			? "<sign>percussion</sign>"
+			: clef === "bass"
+				? "<sign>F</sign><line>4</line>"
+				: "<sign>G</sign><line>2</line>";
+	return `<clef${attribute}>${body}</clef>`;
+}
+
+function tuningXml(midi: number): string {
+	const [step, alter] = STEP_ALTER[((midi % 12) + 12) % 12];
+	const octave = Math.floor(midi / 12) - 1;
+	return (
+		`<tuning-step>${step}</tuning-step>` +
+		(alter ? `<tuning-alter>${alter}</tuning-alter>` : "") +
+		`<tuning-octave>${octave}</tuning-octave>`
+	);
+}
+
+/**
+ * The fretboard a tab staff is drawn against.
+ *
+ * MusicXML counts staff lines from the bottom, and the model counts strings
+ * from the highest, so the line numbers run downward: string 1 is the top line.
+ */
+function staffDetailsXml(tuning: number[], capo?: number): string {
+	const lines = tuning
+		.map(
+			(midi, i) =>
+				`<staff-tuning line="${tuning.length - i}">` +
+				`${tuningXml(midi)}</staff-tuning>`,
+		)
+		.join("");
+	const capoXml = capo === undefined ? "" : `<capo>${capo}</capo>`;
+	return (
+		`<staff-details><staff-lines>${tuning.length}</staff-lines>` +
+		`${lines}${capoXml}</staff-details>`
+	);
+}
+
+interface DrumInfo {
+	/** The voices this part uses, in kit order, so ids are stable. */
+	ordered: DrumDef[];
+	idFor: Map<string, string>;
+}
+
+function drumInfo(part: Part, partNumber: number): DrumInfo {
+	const idFor = new Map<string, string>();
+	if (getInstrument(part.instrumentId).playback !== "drums") {
+		return { ordered: [], idFor };
 	}
-	return `<note><grace slash="yes"/>${body}<type>eighth</type></note>`;
+	const used = new Set<string>();
+	for (const staff of part.staves) {
+		for (const event of staff.events) {
+			const notes = [...event.notes, ...(event.graceNotes ?? [])];
+			for (const note of notes) {
+				const key = drumKeyOf(note);
+				if (key) used.add(key);
+			}
+		}
+	}
+	const ordered = DRUMS.filter((drum) => used.has(drum.key));
+	ordered.forEach((drum, i) => idFor.set(drum.key, `P${partNumber}-I${i + 1}`));
+	return { ordered, idFor };
+}
+
+function hasLyric(event: ScoreEvent, verse: number): boolean {
+	return (event.lyrics ?? []).some((lyric) => (lyric.verse ?? 1) === verse);
+}
+
+/**
+ * One syllable's markup.
+ *
+ * The syllabic value is a best effort: MusicXML carries the word positions
+ * that the model does not, so they are inferred from whether the neighbouring
+ * events on the same staff are sung. A melisma is written as an extender.
+ */
+function lyricsXml(event: ScoreEvent, staffEvents: ScoreEvent[]): string {
+	if (!event.lyrics || event.lyrics.length === 0) return "";
+	const index = staffEvents.indexOf(event);
+	const before = index < 0 ? [] : staffEvents.slice(0, index);
+	const after = index < 0 ? [] : staffEvents.slice(index + 1);
+	return event.lyrics
+		.map((lyric) => {
+			const verse = lyric.verse ?? 1;
+			const prev = before.some((other) => hasLyric(other, verse));
+			const next = after.some((other) => hasLyric(other, verse));
+			const syllabic =
+				prev && next ? "middle" : prev ? "end" : next ? "begin" : "single";
+			const extend = lyric.melisma ? "<extend/>" : "";
+			return (
+				`<lyric number="${verse}"><syllabic>${syllabic}</syllabic>` +
+				`<text>${esc(lyric.text)}</text>${extend}</lyric>`
+			);
+		})
+		.join("");
+}
+
+/** Rests that fill a staff's measure out to the bar length, longest first. */
+const REST_VALUES: { duration: Duration; dotted: boolean; ticks: number }[] =
+	[];
+for (const duration of ["w", "h", "q", "8", "16", "32"] as Duration[]) {
+	for (const dotted of [false, true]) {
+		REST_VALUES.push({
+			duration,
+			dotted,
+			ticks: DURATION_TICKS[duration] * (dotted ? 1.5 : 1),
+		});
+	}
+}
+REST_VALUES.sort((a, b) => b.ticks - a.ticks);
+
+function paddedMeasure(events: ScoreEvent[], length: number): ScoreEvent[] {
+	const padded = events.slice();
+	const filled = events.reduce((sum, event) => sum + eventTicks(event), 0);
+	let gap = length - filled;
+	while (gap >= DURATION_TICKS["32"]) {
+		const value = REST_VALUES.find((rest) => rest.ticks <= gap);
+		if (!value) break;
+		padded.push({
+			id: newId(),
+			duration: value.duration,
+			dotted: value.dotted,
+			rest: true,
+			notes: [],
+		});
+		gap -= value.ticks;
+	}
+	return padded;
 }
 
 export function exportMusicXml(score: Score): string {
+	const drumInfos = score.parts.map((part, i) => drumInfo(part, i + 1));
 	const lines: string[] = [
 		'<?xml version="1.0" encoding="UTF-8"?>',
 		'<!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">',
@@ -131,34 +316,66 @@ export function exportMusicXml(score: Score): string {
 		"<part-list>",
 	];
 	score.parts.forEach((part, i) => {
+		const info = drumInfos[i];
 		lines.push(
-			`<score-part id="P${i + 1}"><part-name>${esc(part.name)}</part-name></score-part>`,
+			`<score-part id="P${i + 1}"><part-name>${esc(part.name)}</part-name>`,
 		);
+		for (const drum of info.ordered) {
+			const id = info.idFor.get(drum.key) ?? "";
+			lines.push(
+				`<score-instrument id="${id}">` +
+					`<instrument-name>${esc(drum.name)}</instrument-name>` +
+					"</score-instrument>",
+			);
+		}
+		for (const drum of info.ordered) {
+			const id = info.idFor.get(drum.key) ?? "";
+			lines.push(
+				`<midi-instrument id="${id}">` +
+					`<midi-unpitched>${drum.gmMidi + 1}</midi-unpitched>` +
+					"</midi-instrument>",
+			);
+		}
+		lines.push("</score-part>");
 	});
 	lines.push("</part-list>");
 
+	const barTicks = measureTicks(score.timeSig);
 	score.parts.forEach((part, i) => {
 		const instr = getInstrument(part.instrumentId);
 		const isDrums = instr.playback === "drums";
+		const info = drumInfos[i];
+		const staves: Staff[] =
+			part.staves.length > 0
+				? part.staves
+				: [{ id: newId(), clef: "treble", events: [] }];
+		const multi = staves.length > 1;
+		const sliced = staves.map((staff) =>
+			sliceMeasures(staff.events, score.timeSig),
+		);
+		const measureCount = Math.max(
+			1,
+			...sliced.map((measures) => measures.length),
+		);
+		const tuning = tuningFor(part);
 		lines.push(`<part id="P${i + 1}">`);
-		const measures = sliceMeasures(part.events, score.timeSig);
-		const measureList = measures.length > 0 ? measures : [[]];
-		measureList.forEach((measure, m) => {
+		for (let m = 0; m < measureCount; m++) {
 			lines.push(`<measure number="${m + 1}">`);
 			if (m === 0) {
-				const clefXml =
-					instr.clef === "percussion"
-						? "<clef><sign>percussion</sign></clef>"
-						: instr.clef === "bass"
-							? "<clef><sign>F</sign><line>4</line></clef>"
-							: "<clef><sign>G</sign><line>2</line></clef>";
+				const clefs = staves
+					.map((staff, s) => clefXml(staff.clef, multi ? s + 1 : undefined))
+					.join("");
+				const stavesXml = multi ? `<staves>${staves.length}</staves>` : "";
+				const details = tuning ? staffDetailsXml(tuning, part.capo) : "";
 				lines.push(
 					"<attributes>" +
 						`<divisions>${PPQ}</divisions>` +
 						`<key><fifths>${score.keyFifths}</fifths></key>` +
 						`<time><beats>${score.timeSig.beats}</beats>` +
 						`<beat-type>${score.timeSig.beatValue}</beat-type></time>` +
-						clefXml +
+						stavesXml +
+						clefs +
+						details +
 						"</attributes>",
 				);
 				lines.push(
@@ -167,20 +384,45 @@ export function exportMusicXml(score: Score): string {
 						`</direction-type><sound tempo="${score.tempo}"/></direction>`,
 				);
 			}
-			for (const event of measure) {
-				for (const grace of event.graceNotes ?? []) {
-					lines.push(graceXml(grace, isDrums));
+			staves.forEach((staff, s) => {
+				if (s > 0) {
+					lines.push(`<backup><duration>${barTicks}</duration></backup>`);
 				}
-				if (event.rest || event.notes.length === 0) {
-					lines.push(noteXml(event, null, false, isDrums));
-				} else {
-					event.notes.forEach((note, n) => {
-						lines.push(noteXml(event, note, n > 0, isDrums));
-					});
+				const events = paddedMeasure(sliced[s]?.[m] ?? [], barTicks);
+				const staffNumber = multi ? s + 1 : undefined;
+				const writtenTranspose = isDrums ? 0 : instr.displayTranspose;
+				for (const event of events) {
+					const lyricXml =
+						!event.rest && event.lyrics ? lyricsXml(event, staff.events) : "";
+					for (const grace of event.graceNotes ?? []) {
+						lines.push(graceXml(grace, isDrums, staffNumber, writtenTranspose));
+					}
+					if (event.rest || event.notes.length === 0) {
+						lines.push(
+							noteXml(event, null, false, {
+								isDrums,
+								staff: staffNumber,
+							}),
+						);
+					} else {
+						event.notes.forEach((note, n) => {
+							const key = isDrums ? drumKeyOf(note) : undefined;
+							const instrumentId = key ? info.idFor.get(key) : undefined;
+							lines.push(
+								noteXml(event, note, n > 0, {
+									isDrums,
+									staff: staffNumber,
+									instrumentId,
+									writtenTranspose,
+									lyricXml: n === 0 ? lyricXml : "",
+								}),
+							);
+						});
+					}
 				}
-			}
+			});
 			lines.push("</measure>");
-		});
+		}
 		lines.push("</part>");
 	});
 	lines.push("</score-partwise>");
@@ -235,7 +477,10 @@ const STEP_SEMITONE: Record<string, number> = {
 function guessInstrument(partName: string, hasUnpitched: boolean): string {
 	const name = partName.toLowerCase();
 	if (hasUnpitched || /drum|percussion|kit/.test(name)) return "drums";
+	if (/5[-\s]?string/.test(name)) return "bass5";
 	if (/bass/.test(name)) return "bass";
+	if (/ukulele|uke/.test(name)) return "ukulele";
+	if (/voice|vocal|choir|singer/.test(name)) return "voice";
 	if (/guitar/.test(name)) return "guitar";
 	if (/violin|fiddle/.test(name)) return "violin";
 	if (/flute|recorder|wind/.test(name)) return "flute";
@@ -246,6 +491,26 @@ function guessInstrument(partName: string, hasUnpitched: boolean): string {
 function text(el: Element | null | undefined, selector: string): string | null {
 	const child = el?.querySelector(selector);
 	return child?.textContent?.trim() ?? null;
+}
+
+function clefFromSign(sign: string): Clef {
+	if (sign === "F") return "bass";
+	if (sign === "percussion") return "percussion";
+	return "treble";
+}
+
+function readLyrics(el: Element): Lyric[] | undefined {
+	const lyrics: Lyric[] = [];
+	for (const lyricEl of el.querySelectorAll("lyric")) {
+		const value = text(lyricEl, "text");
+		if (!value) continue;
+		const number = lyricEl.getAttribute("number");
+		const verse = Math.max(1, Number.parseInt(number ?? "1", 10) || 1);
+		const lyric: Lyric = { text: value, verse };
+		if (lyricEl.querySelector("extend")) lyric.melisma = true;
+		lyrics.push(lyric);
+	}
+	return lyrics.length > 0 ? lyrics : undefined;
 }
 
 export function importMusicXml(xml: string): Score {
@@ -270,18 +535,42 @@ export function importMusicXml(xml: string): Score {
 	};
 
 	const partNames = new Map<string, string>();
+	/** Part-list `midi-instrument` ids and the GM number each unpitched voice is. */
+	const drumMidi = new Map<string, Map<string, number>>();
 	for (const sp of root.querySelectorAll("part-list > score-part")) {
-		partNames.set(sp.getAttribute("id") ?? "", text(sp, "part-name") ?? "Part");
+		const id = sp.getAttribute("id") ?? "";
+		partNames.set(id, text(sp, "part-name") ?? "Part");
+		const byInstrument = new Map<string, number>();
+		for (const mi of sp.querySelectorAll("midi-instrument")) {
+			const instrumentId = mi.getAttribute("id");
+			const unpitched = text(mi, "midi-unpitched");
+			if (instrumentId && unpitched) {
+				const midi = Number.parseInt(unpitched, 10) - 1;
+				if (midi >= 0 && midi <= 127) byInstrument.set(instrumentId, midi);
+			}
+		}
+		drumMidi.set(id, byInstrument);
 	}
 
 	root.querySelectorAll(":scope > part").forEach((partEl, partIdx) => {
 		const partId = partEl.getAttribute("id") ?? `P${partIdx + 1}`;
 		const name = partNames.get(partId) ?? `Part ${partIdx + 1}`;
+		const instruments = drumMidi.get(partId) ?? new Map<string, number>();
 		let divisions = PPQ;
-		const events: ScoreEvent[] = [];
 		let hasUnpitched = false;
+		let declaredStaves = 1;
+		const clefs = new Map<number, Clef>();
+		const staffEvents = new Map<number, ScoreEvent[]>();
+		let tuning: number[] | undefined;
+		let capo: number | undefined;
 
 		for (const measure of partEl.querySelectorAll(":scope > measure")) {
+			// A chord attaches within its own measure and its own staff, so each
+			// staff remembers where its current measure began.
+			const starts = new Map<number, number>();
+			for (const [number, events] of staffEvents) {
+				starts.set(number, events.length);
+			}
 			for (const el of measure.children) {
 				if (el.tagName === "attributes") {
 					const div = text(el, "divisions");
@@ -298,6 +587,48 @@ export function importMusicXml(xml: string): Score {
 					if (fifths && partIdx === 0) {
 						score.keyFifths = Number.parseInt(fifths, 10) || 0;
 					}
+					const staves = text(el, "staves");
+					if (staves) {
+						declaredStaves = Math.max(
+							declaredStaves,
+							Number.parseInt(staves, 10) || 1,
+						);
+					}
+					for (const clef of el.querySelectorAll("clef")) {
+						const number =
+							Number.parseInt(clef.getAttribute("number") ?? "1", 10) || 1;
+						clefs.set(number, clefFromSign(text(clef, "sign") ?? "G"));
+					}
+					for (const details of el.querySelectorAll("staff-details")) {
+						const strings: { line: number; midi: number }[] = [];
+						for (const string of details.querySelectorAll("staff-tuning")) {
+							const step = text(string, "tuning-step") ?? "E";
+							const semitone = STEP_SEMITONE[step.toUpperCase()];
+							if (semitone === undefined) continue;
+							const alter =
+								Number.parseInt(text(string, "tuning-alter") ?? "0", 10) || 0;
+							const octave =
+								Number.parseInt(text(string, "tuning-octave") ?? "0", 10) || 0;
+							const line =
+								Number.parseInt(string.getAttribute("line") ?? "0", 10) ||
+								strings.length + 1;
+							strings.push({
+								line,
+								midi: (octave + 1) * 12 + semitone + alter,
+							});
+						}
+						if (strings.length > 0) {
+							// Line 1 is the bottom (lowest) string; the model lists the
+							// highest string first.
+							strings.sort((a, b) => a.line - b.line);
+							tuning = strings.map((string) => string.midi).reverse();
+						}
+						const capoText = text(details, "capo");
+						if (capoText !== null) {
+							const value = Number.parseInt(capoText, 10);
+							if (Number.isFinite(value) && value >= 0) capo = value;
+						}
+					}
 				} else if (el.tagName === "direction" || el.tagName === "sound") {
 					const sound = el.tagName === "sound" ? el : el.querySelector("sound");
 					const tempo = sound?.getAttribute("tempo");
@@ -309,6 +640,15 @@ export function importMusicXml(xml: string): Score {
 					const ticks = (Number.parseInt(durText, 10) / divisions) * PPQ;
 					const isChord = el.querySelector("chord") !== null;
 					const isRest = el.querySelector("rest") !== null;
+					const staffNumber =
+						Number.parseInt(text(el, "staff") ?? "1", 10) || 1;
+					let events = staffEvents.get(staffNumber);
+					if (!events) {
+						events = [];
+						staffEvents.set(staffNumber, events);
+						starts.set(staffNumber, 0);
+					}
+					const measureStart = starts.get(staffNumber) ?? 0;
 
 					let note: NotePitch | null = null;
 					const pitch = el.querySelector("pitch");
@@ -327,60 +667,139 @@ export function importMusicXml(xml: string): Score {
 						}
 					} else if (unpitched) {
 						hasUnpitched = true;
-						// Rough drum mapping from staff position.
-						const step = text(unpitched, "display-step") ?? "C";
-						const octave = text(unpitched, "display-octave") ?? "5";
-						const pos = `${step.toLowerCase()}/${octave}`;
-						const map: Record<string, number> = {
-							"f/4": 36,
-							"c/5": 38,
-							"g/5": 42,
-							"e/5": 48,
-							"d/5": 45,
-							"a/4": 41,
-							"a/5": 49,
-							"f/5": 51,
+						// The part-list says which GM voice each instrument id is,
+						// which is how sixteen drum voices survive the trip.
+						const instrumentId = el
+							.querySelector("instrument")
+							?.getAttribute("id");
+						let gm = instrumentId ? instruments.get(instrumentId) : undefined;
+						if (gm === undefined) {
+							const nu = text(el, "midi-unpitched");
+							if (nu) {
+								const value = Number.parseInt(nu, 10) - 1;
+								if (value >= 0 && value <= 127) gm = value;
+							}
+						}
+						if (gm === undefined) {
+							// Rough drum mapping from staff position.
+							const step = text(unpitched, "display-step") ?? "C";
+							const octave = text(unpitched, "display-octave") ?? "5";
+							const pos = `${step.toLowerCase()}/${octave}`;
+							const map: Record<string, number> = {
+								"f/4": 36,
+								"c/5": 38,
+								"g/5": 42,
+								"e/5": 48,
+								"d/5": 45,
+								"a/4": 41,
+								"a/5": 49,
+								"f/5": 51,
+							};
+							gm = map[pos] ?? 38;
+						}
+						note = {
+							midi: gm,
+							drum: drumForDeviceNote(gm)?.key ?? "snare",
 						};
-						const gm = map[pos] ?? 38;
-						note = { midi: gm, drum: drumByMidi(gm)?.key ?? "snare" };
 					}
 
-					if (isChord && events.length > 0 && note) {
+					if (isChord && note && events.length > measureStart) {
 						events[events.length - 1].notes.push(note);
 						continue;
 					}
 					const { duration, dotted, triplet } = ticksToDuration(ticks);
-					events.push({
+					const event: ScoreEvent = {
 						id: newId(),
 						duration,
 						dotted,
 						rest: isRest || !note,
 						notes: note && !isRest ? [note] : [],
 						triplet: triplet || undefined,
-					});
+					};
+					const lyrics = readLyrics(el);
+					if (lyrics) event.lyrics = lyrics;
+					events.push(event);
 				}
 			}
 		}
 
 		const instrumentId = guessInstrument(name, hasUnpitched);
 		const instr = getInstrument(instrumentId);
-		// Fill in tab positions for fretted instruments when missing.
-		if (instr.strings) {
-			for (const e of events) {
-				const used: number[] = [];
-				for (const n of e.notes) {
-					if (n.string === undefined) {
-						const pos = findStringFret(n.midi, instr.strings, used);
-						if (pos) {
-							n.string = pos.string;
-							n.fret = pos.fret;
-						}
+		let staffCount = declaredStaves;
+		for (const number of staffEvents.keys()) {
+			staffCount = Math.max(staffCount, number);
+		}
+		const staves: Staff[] = [];
+		for (let number = 1; number <= staffCount; number++) {
+			const fallback =
+				number === 1
+					? (instr.clefs[0] ?? "treble")
+					: number === 2
+						? "bass"
+						: "treble";
+			const clef = clefs.get(number) ?? fallback;
+			staves.push({
+				id: newId(),
+				clef,
+				events: staffEvents.get(number) ?? [],
+			});
+		}
+		const part: Part = {
+			id: newId(),
+			instrumentId,
+			name,
+			staves,
+		};
+		if (instr.playback === "drums") {
+			// A drum file sometimes names a treble clef; the staff is still
+			// percussion, and the notator needs the percussion clef to read it.
+			for (const staff of part.staves) staff.clef = "percussion";
+		}
+		if (tuning) part.tuning = tuning;
+		if (capo !== undefined) part.capo = capo;
+
+		// MusicXML carries written pitch; the model stores sounding pitch.
+		// Guitar and bass are written an octave above what they sound, so the
+		// octave has to come back off on the way in. Other instruments are at
+		// concert pitch and this is zero.
+		if (instr.playback !== "drums" && instr.displayTranspose !== 0) {
+			for (const staff of part.staves) {
+				for (const event of staff.events) {
+					for (const note of event.notes) {
+						note.midi = Math.max(
+							0,
+							Math.min(127, note.midi - instr.displayTranspose),
+						);
 					}
-					if (n.string !== undefined) used.push(n.string);
 				}
 			}
 		}
-		score.parts.push({ id: newId(), instrumentId, name, events });
+
+		// Fill in tab positions for fretted instruments when missing.
+		const strings = tuningFor(part);
+		if (strings) {
+			for (const staff of part.staves) {
+				for (const event of staff.events) {
+					const used: number[] = [];
+					for (const note of event.notes) {
+						if (note.string === undefined) {
+							const position = findStringFret(
+								note.midi,
+								strings,
+								used,
+								part.capo ?? 0,
+							);
+							if (position) {
+								note.string = position.string;
+								note.fret = position.fret;
+							}
+						}
+						if (note.string !== undefined) used.push(note.string);
+					}
+				}
+			}
+		}
+		score.parts.push(part);
 	});
 
 	if (score.parts.length === 0) {

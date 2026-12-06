@@ -112,21 +112,39 @@ export function nearestMidiForLetter(letter: string, refMidi: number): number {
 /**
  * Find a playable (string, fret) for a sounding midi pitch. Prefers the lowest
  * fret; avoids strings already used in the chord.
+ *
+ * `capo` raises every open string by that many semitones, so a written fret is
+ * counted from the capo rather than from the nut. Reentrant tunings (a ukulele
+ * is not low-to-high) still work: the search asks which string can sound the
+ * pitch at the lowest fret, not which string is nearest the bottom.
  */
 export function findStringFret(
 	midi: number,
 	strings: number[],
 	usedStrings: number[] = [],
+	capo = 0,
 ): { string: number; fret: number } | null {
 	let best: { string: number; fret: number } | null = null;
 	for (let i = 0; i < strings.length; i++) {
 		const stringNum = i + 1;
 		if (usedStrings.includes(stringNum)) continue;
-		const fret = midi - strings[i];
+		const fret = midi - strings[i] - capo;
 		if (fret < 0 || fret > 24) continue;
 		if (!best || fret < best.fret) best = { string: stringNum, fret };
 	}
 	return best;
+}
+
+/** The sounding pitch of a written (string, fret), capo included. */
+export function soundingFretMidi(
+	strings: number[],
+	stringNum: number,
+	fret: number,
+	capo = 0,
+): number | null {
+	const open = strings[stringNum - 1];
+	if (open === undefined) return null;
+	return open + capo + fret;
 }
 
 export const KEY_SIGNATURES: { fifths: number; name: string; vex: string }[] = [
