@@ -393,6 +393,123 @@ describe("musicxml clef export", () => {
 	});
 });
 
+describe("musicxml ties, slurs and expression export", () => {
+	it("writes a tie as both a performance tie and a notation", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-clarinet",
+					instrumentId: "clarinet",
+					name: "Clarinet",
+					staves: [
+						staff("clarinet-staff", "treble", [
+							{ ...event("tie-from", "q", 60), tieToNext: true },
+							event("tie-to", "q", 60),
+						]),
+					],
+				},
+			]),
+		);
+		expect(xml).toContain('<tie type="start"/>');
+		expect(xml).toContain('<tie type="stop"/>');
+		expect(xml).toContain('<tied type="start"/>');
+		expect(xml).toContain('<tied type="stop"/>');
+		// One start on the first pitch and one stop on the continuation.
+		expect(xml.match(/<tie type="start"\/>/g)).toHaveLength(1);
+		expect(xml.match(/<tie type="stop"\/>/g)).toHaveLength(1);
+	});
+
+	it("writes the start of a tie whose next note is a different pitch", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-piano",
+					instrumentId: "piano",
+					name: "Piano",
+					staves: [
+						staff("piano-staff", "treble", [
+							{ ...event("tie-from", "q", 60), tieToNext: true },
+							event("other-pitch", "q", 62),
+						]),
+					],
+				},
+			]),
+		);
+		expect(xml).toContain('<tie type="start"/>');
+		expect(xml).not.toContain('<tie type="stop"/>');
+	});
+
+	it("writes slurs on the first note of the event", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-violin",
+					instrumentId: "violin",
+					name: "Violin",
+					staves: [
+						staff("violin-staff", "treble", [
+							{ ...event("slur-start", "q", 72), slurStart: true },
+							{ ...event("slur-end", "q", 74), slurEnd: true },
+						]),
+					],
+				},
+			]),
+		);
+		expect(xml).toContain('<slur type="start" number="1"/>');
+		expect(xml).toContain('<slur type="end" number="1"/>');
+	});
+
+	it("writes a dynamic direction and articulations", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-voice",
+					instrumentId: "voice",
+					name: "Voice",
+					staves: [
+						staff("voice-staff", "treble", [
+							{
+								...event("marked", "q", 60),
+								dynamic: "mf",
+								articulations: ["staccato", "accent"],
+							},
+						]),
+					],
+				},
+			]),
+		);
+		expect(xml).toContain(
+			'<direction placement="below"><direction-type><dynamics>' +
+				"<mf/></dynamics></direction-type></direction>",
+		);
+		expect(xml).toContain(
+			"<notations><articulations>" +
+				"<staccato/><accent/></articulations></notations>",
+		);
+	});
+
+	it("writes marcato with MusicXML's strong-accent element", () => {
+		const xml = exportMusicXml(
+			score([
+				{
+					id: "part-voice",
+					instrumentId: "voice",
+					name: "Voice",
+					staves: [
+						staff("voice-staff", "treble", [
+							{
+								...event("marked", "q", 60),
+								articulations: ["marcato"],
+							},
+						]),
+					],
+				},
+			]),
+		);
+		expect(xml).toContain("<articulations><strong-accent/></articulations>");
+	});
+});
+
 describe("musicxml clef and name import", () => {
 	it("reads G, F and C clefs, including alto and tenor lines", () => {
 		expect(clefFromSign("G", 2)).toBe("treble");

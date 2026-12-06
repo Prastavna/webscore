@@ -18,8 +18,10 @@ import {
 	stavesForPart,
 } from "@/core/migrate";
 import {
+	type Articulation,
 	type DrumKey,
 	type Duration,
+	type Dynamic,
 	type Lyric,
 	type NotePitch,
 	type Part,
@@ -204,6 +206,31 @@ export const useScoreStore = defineStore("score", {
 			const part = state.score.parts[state.cursor.partIndex];
 			const staff = part?.staves[state.cursor.staffIndex];
 			return staff?.events[state.cursor.eventIndex] ?? null;
+		},
+		/** The written dynamic on the note under the cursor, if it has one. */
+		currentDynamic(state): Dynamic | null {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			return staff?.events[state.cursor.eventIndex]?.dynamic ?? null;
+		},
+		/** The articulations on the note under the cursor, in written order. */
+		currentArticulations(state): Articulation[] {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			return [...(staff?.events[state.cursor.eventIndex]?.articulations ?? [])];
+		},
+		/** Whether the note under the cursor is written tied forward. */
+		hasTie(state): boolean {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			return staff?.events[state.cursor.eventIndex]?.tieToNext === true;
+		},
+		/** Whether the note under the cursor starts or ends a slur. */
+		hasSlur(state): boolean {
+			const part = state.score.parts[state.cursor.partIndex];
+			const staff = part?.staves[state.cursor.staffIndex];
+			const event = staff?.events[state.cursor.eventIndex];
+			return event?.slurStart === true || event?.slurEnd === true;
 		},
 		/**
 		 * Whether anything is written anywhere yet. An empty score has nothing to
@@ -561,6 +588,9 @@ export const useScoreStore = defineStore("score", {
 						notes: event.notes.map((note) => ({ ...note })),
 						graceNotes: event.graceNotes?.map((note) => ({ ...note })),
 						lyrics: event.lyrics?.map((lyric) => ({ ...lyric })),
+						articulations: event.articulations
+							? [...event.articulations]
+							: undefined,
 					})),
 				})),
 				tuning: source.tuning ? [...source.tuning] : undefined,
@@ -728,6 +758,103 @@ export const useScoreStore = defineStore("score", {
 				this.snapshot("Toggle the dot");
 				event.dotted = this.dotted;
 			}
+		},
+
+		// ----- expression -----
+		/**
+		 * Mark the current note as held into the next one, or take the mark off.
+		 *
+		 * A tie is a written promise that two noteheads are one sound: it needs a
+		 * note after this one to reach, and a rest cannot be tied. The model
+		 * allows the next note to be a different pitch so an imported or edited
+		 * tie is not silently discarded; playback merges only the pitches that
+		 * actually continue.
+		 */
+		toggleTie() {
+			const event = this.currentEvent;
+			const staff = this.currentStaff;
+			if (!event || !staff || event.rest) return;
+			const next = staff.events[this.cursor.eventIndex + 1];
+			if (!event.tieToNext && (!next || next.rest)) {
+				useUiStore().announce("A tie needs a note after this one.");
+				return;
+			}
+			this.snapshot(event.tieToNext ? "Untie the note" : "Tie the note");
+			event.tieToNext = event.tieToNext ? undefined : true;
+		},
+
+		/** Begin a slur on this note, which may end on a later note. */
+		toggleSlurStart() {
+			const event = this.currentEvent;
+			if (!event || event.rest) return;
+			this.snapshot(event.slurStart ? "Remove the slur start" : "Start a slur");
+			event.slurStart = event.slurStart ? undefined : true;
+		},
+
+		/** End a slur on this note, wherever it began. */
+		toggleSlurEnd() {
+			const event = this.currentEvent;
+			if (!event || event.rest) return;
+			this.snapshot(event.slurEnd ? "Remove the slur end" : "End a slur");
+			event.slurEnd = event.slurEnd ? undefined : true;
+		},
+
+		/** Remove either end of a slur from this note. */
+		clearSlur() {
+			const event = this.currentEvent;
+			if (!event || (!event.slurStart && !event.slurEnd)) return;
+			this.snapshot("Clear the slur");
+			event.slurStart = undefined;
+			event.slurEnd = undefined;
+		},
+
+		/**
+		 * Draw a slur from the current note to the next pitched one.
+		 *
+		 * Slurs are best effort in the model: both ends are flags on events, so a
+		 * mark can be left dangling by a later edit. The rail and canvas draw the
+		 * nearest sensible pair rather than inventing a structure the file cannot
+		 * hold.
+		 */
+		slurToNext() {
+			const event = this.currentEvent;
+			const staff = this.currentStaff;
+			if (!event || !staff || event.rest) return;
+			const next = staff.events
+				.slice(this.cursor.eventIndex + 1)
+				.find((candidate) => !candidate.rest);
+			if (!next) {
+				useUiStore().announce("A slur needs a later note to reach.");
+				return;
+			}
+			if (event.slurStart && next.slurEnd) return;
+			this.snapshot("Add a slur");
+			event.slurStart = true;
+			next.slurEnd = true;
+		},
+
+		/** Set or clear the written dynamic on the current note. */
+		setDynamic(dynamic: Dynamic | null) {
+			const event = this.currentEvent;
+			if (!event || event.rest) return;
+			if ((event.dynamic ?? null) === dynamic) return;
+			this.snapshot(dynamic ? "Set the dynamic" : "Remove the dynamic");
+			event.dynamic = dynamic ?? undefined;
+		},
+
+		/** Add or remove one articulation on the current note. */
+		toggleArticulation(articulation: Articulation) {
+			const event = this.currentEvent;
+			if (!event || event.rest) return;
+			const present = event.articulations?.includes(articulation) ?? false;
+			this.snapshot(
+				present ? `Remove the ${articulation}` : `Add the ${articulation}`,
+			);
+			const next = (event.articulations ?? []).filter(
+				(candidate) => candidate !== articulation,
+			);
+			if (!present) next.push(articulation);
+			event.articulations = next.length > 0 ? next : undefined;
 		},
 
 		// ----- note entry -----

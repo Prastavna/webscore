@@ -184,3 +184,75 @@ describe("score staves", () => {
 		expect(store.score.parts[0].staves[0].events[0].lyrics).toBeUndefined();
 	});
 });
+
+describe("score expression", () => {
+	it("ties the current note to the next and unties it", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Ties", 120, [part("piano")]));
+		store.inputLetter("c");
+		store.inputLetter("c");
+		store.setCursor(0, 0);
+
+		expect(store.hasTie).toBe(false);
+		store.toggleTie();
+		expect(store.hasTie).toBe(true);
+		expect(store.undoLabel).toBe("Tie the note");
+		expect(store.score.parts[0].staves[0].events[0].tieToNext).toBe(true);
+
+		store.toggleTie();
+		expect(store.hasTie).toBe(false);
+		expect(store.score.parts[0].staves[0].events[0].tieToNext).toBeUndefined();
+	});
+
+	it("refuses a tie into a rest", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Ties", 120, [part("piano")]));
+		store.inputLetter("c");
+		store.insertRest();
+		store.setCursor(0, 0);
+		store.toggleTie();
+		expect(store.score.parts[0].staves[0].events[0].tieToNext).toBeUndefined();
+	});
+
+	it("puts both ends of a slur on the written events", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Slurs", 120, [part("violin")]));
+		store.inputLetter("c");
+		store.inputLetter("d");
+		store.setCursor(0, 0);
+		store.slurToNext();
+
+		expect(store.hasSlur).toBe(true);
+		expect(store.undoLabel).toBe("Add a slur");
+		const events = store.score.parts[0].staves[0].events;
+		expect(events[0].slurStart).toBe(true);
+		expect(events[1].slurEnd).toBe(true);
+
+		store.clearSlur();
+		expect(events[0].slurStart).toBeUndefined();
+		expect(events[0].slurEnd).toBeUndefined();
+	});
+
+	it("sets and clears a dynamic and toggles articulations", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Expression", 120, [part("piano")]));
+		store.inputLetter("c");
+		store.setCursor(0, 0);
+
+		store.setDynamic("mf");
+		expect(store.currentDynamic).toBe("mf");
+		expect(store.undoLabel).toBe("Set the dynamic");
+
+		store.toggleArticulation("staccato");
+		store.toggleArticulation("accent");
+		expect(store.currentArticulations).toEqual(["staccato", "accent"]);
+		expect(store.undoLabel).toBe("Add the accent");
+
+		store.toggleArticulation("staccato");
+		expect(store.currentArticulations).toEqual(["accent"]);
+
+		store.setDynamic(null);
+		expect(store.currentDynamic).toBeNull();
+		expect(store.undoLabel).toBe("Remove the dynamic");
+	});
+});

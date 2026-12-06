@@ -1,20 +1,26 @@
 <script setup lang="ts">
 import {
 	Accidental,
+	Articulation,
 	Beam,
+	Curve,
 	Dot,
 	Formatter,
 	GhostNote,
 	GraceNote,
 	GraceNoteGroup,
+	Metrics,
 	Renderer,
 	type RenderContext,
 	Stave,
 	StaveConnector,
 	StaveNote,
+	StaveTie,
 	type StemmableNote,
 	TabNote,
 	TabStave,
+	TextDynamics,
+	TickContext,
 	Tremolo,
 	Tuplet,
 	Voice,
@@ -37,6 +43,7 @@ import { MOD } from "@/composables/useCommands";
 import { getDrum, getInstrument, tuningFor } from "@/core/instruments";
 import {
 	PPQ,
+	type Score,
 	type ScoreEvent,
 	eventStartTicks,
 	eventTicks,
@@ -101,9 +108,20 @@ interface IndexedEvent {
 	index: number;
 }
 
+/**
+ * A note as drawn, kept so ties and slurs can be drawn after every system is
+ * laid out. `system` is what lets a mark that would cross a system break be
+ * skipped rather than drawn through another staff.
+ */
+interface DrawnNote {
+	note: StaveNote;
+	system: number;
+}
+
 let eventBoxes: EventBox[] = [];
 let measureBoxes: MeasureBox[] = [];
 let tickSpans: TickSpan[] = [];
+let drawnNotes = new Map<string, DrawnNote>();
 
 // Rubric red: the colour reserved for "where you are". Ink for everything the
 // engraver would have punched, grey for the parts you are not editing.
@@ -111,6 +129,14 @@ const RUBRIC = "#c1272d";
 const INK = "#16181d";
 const INK_MUTED = "#6a717c";
 const SELECTED_STYLE = { fillStyle: RUBRIC, strokeStyle: RUBRIC };
+
+/** VexFlow's articulation codes for the marks the model can write. */
+const ARTICULATION_CODES: Record<string, string> = {
+	staccato: "a.",
+	accent: "a>",
+	tenuto: "a-",
+	marcato: "a^",
+};
 
 function restKey(clef: string): string {
 	if (clef === "bass") return "d/3";
@@ -159,6 +185,10 @@ function buildStaveNote(
 		if (acc) note.addModifier(new Accidental(acc), i);
 	});
 	if (event.dotted) Dot.buildAndAttach([note], { all: true });
+	for (const articulation of event.articulations ?? []) {
+		const code = ARTICULATION_CODES[articulation];
+		if (code) note.addModifier(new Articulation(code), 0);
+	}
 	// A roll blurs into slashes on the stem rather than a run of noteheads.
 	if (event.tremolo && !isRest) {
 		note.addModifier(new Tremolo(event.tremolo), 0);
@@ -241,11 +271,13 @@ function drawLyrics(
 	slice: IndexedEvent[],
 	staveNotes: StaveNote[],
 	bottomY: number,
+	hasDynamics = false,
 ) {
 	// `getBottomY` includes VexFlow's below-staff margin, which would push the
 	// first verse into the next staff of a grand staff. Anchor to the last line
-	// instead and keep the stacking tight.
-	const baseline = bottomY + 12;
+	// instead and keep the stacking tight. A dynamic sits immediately below the
+	// staff, so the words move down one line when both are present.
+	const baseline = bottomY + (hasDynamics ? 28 : 12);
 	ctx.save();
 	ctx.setFont("IBM Plex Sans, system-ui", 11, "normal");
 	ctx.setFillStyle(INK);
@@ -265,6 +297,147 @@ function drawLyrics(
 	ctx.restore();
 }
 
+/**
+ * Draw the written dynamics under a staff.
+ *
+ * `TextDynamics` needs a tick context to find its x, and is normally formatted
+ * inside a voice. Here the notes are already placed, so it is given a context
+ * at the matching note's x and drawn directly. `setLine(9)` puts it one space
+ * below the staff rather than above it, which also clears a six-line tab.
+ */
+function drawDynamics(
+	ctx: RenderContext,
+	slice: IndexedEvent[],
+	staveNotes: StaveNote[],
+	stave: Stave,
+) {
+	const padding = Metrics.get("Stave.padding", 0);
+	slice.forEach(({ event }, i) => {
+		if (event.rest || !event.dynamic) return;
+		const dynamics = new TextDynamics({
+			duration: "q",
+			text: event.dynamic,
+		}).setLine(9);
+		dynamics.setStave(stave);
+		const tickContext = new TickContext();
+		tickContext.setX(
+			staveNotes[i].getAbsoluteX() - stave.getNoteStartX() - padding,
+		);
+		dynamics.setTickContext(tickContext);
+		dynamics.preFormat();
+		dynamics.setContext(ctx).draw();
+	});
+}
+
+/**
+ * Draw the written ties after every system is on the page.
+ *
+ * A tie is a curve between two drawn noteheads, so it cannot be drawn while a
+ * measure is still being formatted. A tie whose ends fall in different systems
+ * is skipped rather than drawn across the page; playback still holds the note,
+ * which is the important half.
+ */
+function drawTies(ctx: RenderContext, score: Score) {
+	score.parts.forEach((part) => {
+		part.staves.forEach((staff) => {
+			staff.events.forEach((event, i) => {
+				if (!event.tieToNext || event.rest || event.notes.length === 0) return;
+				const next = staff.events[i + 1];
+				if (!next || next.rest) return;
+				const from = drawnNotes.get(event.id);
+				const to = drawnNotes.get(next.id);
+				if (!from || !to || from.system !== to.system) return;
+
+				const firstIndexes: number[] = [];
+				const lastIndexes: number[] = [];
+				event.notes.forEach((note, index) => {
+					const match = next.notes.findIndex(
+						(candidate) => candidate.midi === note.midi,
+					);
+					if (match !== -1) {
+						firstIndexes.push(index);
+						lastIndexes.push(match);
+					}
+				});
+				if (firstIndexes.length === 0) return;
+
+				ctx.save();
+				ctx.setStrokeStyle(INK);
+				ctx.setFillStyle(INK);
+				new StaveTie({
+					firstNote: from.note,
+					lastNote: to.note,
+					firstIndexes,
+					lastIndexes,
+				})
+					.setContext(ctx)
+					.draw();
+				ctx.restore();
+			});
+		});
+	});
+}
+
+/**
+ * Draw slurs between the nearest end marker after each start.
+ *
+ * Slurs are stored as two independent flags rather than as a pair, so a later
+ * edit can leave one dangling. Drawing the nearest sensible pair is the honest
+ * reading of what is left; a slur crossing a system break is skipped.
+ */
+function drawSlurs(ctx: RenderContext, score: Score) {
+	score.parts.forEach((part) => {
+		part.staves.forEach((staff) => {
+			staff.events.forEach((event, i) => {
+				if (!event.slurStart || event.rest || event.notes.length === 0) return;
+				const end = staff.events
+					.slice(i + 1)
+					.find((candidate) => candidate.slurEnd && !candidate.rest);
+				if (!end) return;
+				const from = drawnNotes.get(event.id);
+				const to = drawnNotes.get(end.id);
+				if (!from || !to || from.system !== to.system) return;
+
+				ctx.save();
+				ctx.setStrokeStyle(INK);
+				ctx.setFillStyle(INK);
+				if (from.note.hasStem() && to.note.hasStem()) {
+					new Curve(from.note, to.note, {
+						thickness: 2,
+						cps: [
+							{ x: 0, y: 10 },
+							{ x: 0, y: 10 },
+						],
+					})
+						.setContext(ctx)
+						.draw();
+				} else {
+					// A whole note has no stem, so VexFlow's curve has no stem
+					// extent to hang from. Draw the same arc from the noteheads.
+					const firstX = from.note.getTieRightX();
+					const lastX = to.note.getTieLeftX();
+					const firstY = Math.min(...from.note.getYs()) - 10;
+					const lastY = Math.min(...to.note.getYs()) - 10;
+					const reach = Math.max(16, (lastX - firstX) * 0.35);
+					ctx.beginPath();
+					ctx.moveTo(firstX, firstY);
+					ctx.bezierCurveTo(
+						firstX + reach,
+						firstY - 12,
+						lastX - reach,
+						lastY - 12,
+						lastX,
+						lastY,
+					);
+					ctx.stroke();
+					ctx.closePath();
+				}
+				ctx.restore();
+			});
+		});
+	});
+}
+
 function render() {
 	const el = container.value;
 	if (!el) return;
@@ -272,6 +445,7 @@ function render() {
 	eventBoxes = [];
 	measureBoxes = [];
 	tickSpans = [];
+	drawnNotes = new Map();
 
 	const score = store.score;
 	const width = Math.max(360, el.clientWidth);
@@ -524,15 +698,22 @@ function render() {
 					if (tabVoice && tabStave) tabVoice.draw(ctx, tabStave);
 
 					// A fretted staff's words sit under the tab line, which is the
-					// bottom of that staff's block.
+					// bottom of that staff's block. Dynamics go immediately below the
+					// staff and lyrics move down a line so the two do not collide.
+					const lyricStave = tabStave ?? stave;
+					const hasDynamics = slice.some(
+						({ event }) => !event.rest && !!event.dynamic,
+					);
+					drawDynamics(ctx, slice, staveNotes, lyricStave);
 					drawLyrics(
 						ctx,
 						slice,
 						staveNotes,
-						(tabStave ?? stave).getBottomLineY(),
+						lyricStave.getBottomLineY(),
+						hasDynamics,
 					);
 
-					slice.forEach(({ index }, i) => {
+					slice.forEach(({ event, index }, i) => {
 						eventBoxes.push({
 							partIndex,
 							staffIndex,
@@ -540,6 +721,10 @@ function render() {
 							x: staveNotes[i].getAbsoluteX(),
 							y0: staffTop,
 							y1: staffTop + staffHeight,
+						});
+						drawnNotes.set(event.id, {
+							note: staveNotes[i],
+							system: sys,
 						});
 					});
 
@@ -602,6 +787,11 @@ function render() {
 			});
 		}
 	}
+
+	// Ties and slurs need every note's final position, so they are drawn after
+	// the systems that carry them.
+	drawTies(ctx, score);
+	drawSlurs(ctx, score);
 
 	updateCaret();
 	updatePlayhead();

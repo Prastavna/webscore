@@ -12,9 +12,11 @@ import {
 	writtenTransposeFor,
 } from "./instruments";
 import {
+	type Articulation,
 	type Clef,
 	DURATION_TICKS,
 	type Duration,
+	type Dynamic,
 	type Lyric,
 	type NotePitch,
 	PPQ,
@@ -52,6 +54,25 @@ const STEP_ALTER: [string, number][] = [
 	["A", 1],
 	["B", 0],
 ];
+
+const DYNAMIC_NAMES: Dynamic[] = [
+	"ppp",
+	"pp",
+	"p",
+	"mp",
+	"mf",
+	"f",
+	"ff",
+	"fff",
+];
+
+/** MusicXML's element names for the articulations the model keeps. */
+const ARTICULATION_TAGS: Record<Articulation, string> = {
+	staccato: "staccato",
+	accent: "accent",
+	tenuto: "tenuto",
+	marcato: "strong-accent",
+};
 
 function esc(s: string): string {
 	return s
@@ -102,6 +123,15 @@ interface NoteOptions {
 	 * sounding number would open an octave low in another notation program.
 	 */
 	writtenTranspose?: number;
+	/** This note is tied forward to the same pitch in the next event. */
+	tieStart?: boolean;
+	/** This note is the continuation of a tie from the previous event. */
+	tieStop?: boolean;
+	/** A slur begins or ends on this note; only the first of a chord carries it. */
+	slurStart?: boolean;
+	slurEnd?: boolean;
+	/** Articulations written on the event, also only on the first chord note. */
+	articulations?: Articulation[];
 }
 
 function noteXml(
@@ -140,21 +170,55 @@ function noteXml(
 	if (options.staff !== undefined) {
 		parts.push(`<staff>${options.staff}</staff>`);
 	}
+	// `<tie>` is a note-level performance instruction; `<tied>` in notations is
+	// the engraving. Both are written so a reader and a sequencer agree.
+	if (note && !event.rest) {
+		if (options.tieStart) parts.push('<tie type="start"/>');
+		if (options.tieStop) parts.push('<tie type="stop"/>');
+	}
+
+	const notations: string[] = [];
+	if (note && !event.rest) {
+		if (options.tieStart) notations.push('<tied type="start"/>');
+		if (options.tieStop) notations.push('<tied type="stop"/>');
+		if (options.slurStart) notations.push('<slur type="start" number="1"/>');
+		if (options.slurEnd) notations.push('<slur type="end" number="1"/>');
+		const articulations = options.articulations ?? [];
+		if (articulations.length > 0) {
+			notations.push(
+				`<articulations>${articulations
+					.map((articulation) => `<${ARTICULATION_TAGS[articulation]}/>`)
+					.join("")}</articulations>`,
+			);
+		}
+	}
 	if (note?.string && note.fret !== undefined) {
-		parts.push(
-			"<notations><technical>" +
+		notations.push(
+			"<technical>" +
 				`<string>${note.string}</string><fret>${note.fret}</fret>` +
-				"</technical></notations>",
+				"</technical>",
 		);
 	}
 	if (event.tremolo && !isChordNote && !event.rest) {
-		parts.push(
-			`<notations><ornaments><tremolo type="single">${event.tremolo}</tremolo></ornaments></notations>`,
+		notations.push(
+			`<ornaments><tremolo type="single">${event.tremolo}</tremolo></ornaments>`,
 		);
+	}
+	if (notations.length > 0) {
+		parts.push(`<notations>${notations.join("")}</notations>`);
 	}
 	if (options.lyricXml) parts.push(options.lyricXml);
 	parts.push("</note>");
 	return parts.join("");
+}
+
+/** A written dynamic at an event, drawn below the staff. */
+function dynamicsXml(dynamic: Dynamic): string {
+	return (
+		'<direction placement="below"><direction-type><dynamics>' +
+		`<${dynamic}/>` +
+		"</dynamics></direction-type></direction>"
+	);
 }
 
 /** A grace note: struck ahead of the beat, so it carries no duration. */
@@ -405,6 +469,9 @@ export function exportMusicXml(score: Score): string {
 		// it. Drums have no transposition.
 		const writtenTranspose = isDrums ? 0 : writtenTransposeFor(part);
 		const keyFifths = writtenKeyFifths(score.keyFifths, writtenTranspose);
+		// Ties carry across barlines, so each staff remembers which pitches the
+		// previous event left hanging into this measure.
+		const tieCarry = staves.map(() => new Set<number>());
 		lines.push(`<part id="P${i + 1}">`);
 		for (let m = 0; m < measureCount; m++) {
 			lines.push(`<measure number="${m + 1}">`);
@@ -438,9 +505,13 @@ export function exportMusicXml(score: Score): string {
 				}
 				const events = paddedMeasure(sliced[s]?.[m] ?? [], barTicks);
 				const staffNumber = multi ? s + 1 : undefined;
+				const incomingTies = tieCarry[s];
 				for (const event of events) {
 					const lyricXml =
 						!event.rest && event.lyrics ? lyricsXml(event, staff.events) : "";
+					if (!event.rest && event.notes.length > 0 && event.dynamic) {
+						lines.push(dynamicsXml(event.dynamic));
+					}
 					for (const grace of event.graceNotes ?? []) {
 						lines.push(graceXml(grace, isDrums, staffNumber, writtenTranspose));
 					}
@@ -461,10 +532,19 @@ export function exportMusicXml(score: Score): string {
 									staff: staffNumber,
 									instrumentId,
 									writtenTranspose,
+									tieStart: event.tieToNext === true,
+									tieStop: incomingTies.has(note.midi),
+									slurStart: n === 0 && event.slurStart === true,
+									slurEnd: n === 0 && event.slurEnd === true,
+									articulations: n === 0 ? event.articulations : undefined,
 									lyricXml: n === 0 ? lyricXml : "",
 								}),
 							);
 						});
+					}
+					incomingTies.clear();
+					if (!event.rest && event.tieToNext) {
+						for (const note of event.notes) incomingTies.add(note.midi);
 					}
 				}
 			});
@@ -585,6 +665,36 @@ function readLyrics(el: Element): Lyric[] | undefined {
 	return lyrics.length > 0 ? lyrics : undefined;
 }
 
+/** The articulations a note element carries, in model order. */
+function readArticulations(el: Element): Articulation[] {
+	const found = new Set<Articulation>();
+	for (const child of el.querySelectorAll("articulations > *")) {
+		const tag = child.tagName;
+		if (tag === "staccato") found.add("staccato");
+		else if (tag === "accent") found.add("accent");
+		else if (tag === "tenuto") found.add("tenuto");
+		else if (tag === "strong-accent" || tag === "marcato") found.add("marcato");
+	}
+	return (Object.keys(ARTICULATION_TAGS) as Articulation[]).filter((value) =>
+		found.has(value),
+	);
+}
+
+/** A tie start or stop, from either the sounding `<tie>` or the `<tied>` mark. */
+function hasTie(el: Element, type: "start" | "stop"): boolean {
+	return (
+		el.querySelector(`tie[type="${type}"]`) !== null ||
+		el.querySelector(`tied[type="${type}"]`) !== null
+	);
+}
+
+/** The dynamic a direction marks, if it marks one the model understands. */
+function readDynamic(el: Element): Dynamic | undefined {
+	const element = el.querySelector("dynamics > *");
+	const name = element?.tagName;
+	return DYNAMIC_NAMES.find((value) => value === name);
+}
+
 export function importMusicXml(xml: string): Score {
 	const doc = new DOMParser().parseFromString(xml, "application/xml");
 	if (doc.querySelector("parsererror")) {
@@ -639,6 +749,8 @@ export function importMusicXml(xml: string): Score {
 		let declaredTranspose: number | undefined;
 		/** The key the first part is written in, converted after its offset. */
 		let declaredKeyFifths: number | undefined;
+		/** Tie starts waiting for their stop, keyed by staff and pitch. */
+		const pendingTies = new Map<string, ScoreEvent>();
 
 		for (const measure of partEl.querySelectorAll(":scope > measure")) {
 			// A chord attaches within its own measure and its own staff, so each
@@ -647,6 +759,8 @@ export function importMusicXml(xml: string): Score {
 			for (const [number, events] of staffEvents) {
 				starts.set(number, events.length);
 			}
+			/** A dynamic direction applies to the next note on the same staff. */
+			const pendingDynamics = new Map<number, Dynamic>();
 			for (const el of measure.children) {
 				if (el.tagName === "attributes") {
 					const div = text(el, "divisions");
@@ -729,6 +843,12 @@ export function importMusicXml(xml: string): Score {
 					const sound = el.tagName === "sound" ? el : el.querySelector("sound");
 					const tempo = sound?.getAttribute("tempo");
 					if (tempo) score.tempo = Math.round(Number.parseFloat(tempo));
+					const dynamic = readDynamic(el);
+					if (dynamic) {
+						const staffNumber =
+							Number.parseInt(text(el, "staff") ?? "1", 10) || 1;
+						pendingDynamics.set(staffNumber, dynamic);
+					}
 				} else if (el.tagName === "note") {
 					if (el.querySelector("grace") || el.querySelector("cue")) continue;
 					const durText = text(el, "duration");
@@ -799,8 +919,36 @@ export function importMusicXml(xml: string): Score {
 						};
 					}
 
+					const tieStart = hasTie(el, "start");
+					const tieStop = hasTie(el, "stop");
+					const slurStart = el.querySelector('slur[type="start"]') !== null;
+					const slurEnd = el.querySelector('slur[type="end"]') !== null;
+					const articulations = readArticulations(el);
+					const dynamic = isChord
+						? undefined
+						: pendingDynamics.get(staffNumber);
+					if (dynamic) pendingDynamics.delete(staffNumber);
+					const tieKey = note ? `${staffNumber}:${note.midi}` : null;
+
 					if (isChord && note && events.length > measureStart) {
-						events[events.length - 1].notes.push(note);
+						const target = events[events.length - 1];
+						target.notes.push(note);
+						if (tieStop && tieKey) {
+							const origin = pendingTies.get(tieKey);
+							if (origin) origin.tieToNext = true;
+							pendingTies.delete(tieKey);
+						}
+						if (tieStart && tieKey) pendingTies.set(tieKey, target);
+						if (slurStart) target.slurStart = true;
+						if (slurEnd) target.slurEnd = true;
+						if (articulations.length > 0) {
+							const existing = target.articulations ?? [];
+							target.articulations = [
+								...existing,
+								...articulations.filter((value) => !existing.includes(value)),
+							];
+						}
+						if (dynamic && !target.dynamic) target.dynamic = dynamic;
 						continue;
 					}
 					const { duration, dotted, triplet } = ticksToDuration(ticks);
@@ -812,6 +960,22 @@ export function importMusicXml(xml: string): Score {
 						notes: note && !isRest ? [note] : [],
 						triplet: triplet || undefined,
 					};
+					if (tieStop && tieKey) {
+						const origin = pendingTies.get(tieKey);
+						if (origin) origin.tieToNext = true;
+						pendingTies.delete(tieKey);
+					}
+					if (tieStart && tieKey) pendingTies.set(tieKey, event);
+					if (isRest || !note) {
+						// A rest breaks any tie that was waiting to be continued.
+						for (const key of pendingTies.keys()) {
+							if (key.startsWith(`${staffNumber}:`)) pendingTies.delete(key);
+						}
+					}
+					if (slurStart) event.slurStart = true;
+					if (slurEnd) event.slurEnd = true;
+					if (articulations.length > 0) event.articulations = articulations;
+					if (dynamic) event.dynamic = dynamic;
 					const lyrics = readLyrics(el);
 					if (lyrics) event.lyrics = lyrics;
 					events.push(event);

@@ -12,8 +12,14 @@ import {
 	getInstrument,
 	tuningFor,
 } from "@/core/instruments";
-import { type Duration, eventTicks, measureTicks } from "@/core/model";
+import {
+	type Articulation,
+	type Duration,
+	eventTicks,
+	measureTicks,
+} from "@/core/model";
 import { KEY_SIGNATURES, midiFromName, midiToName } from "@/core/pitch";
+import { DYNAMICS } from "@/core/sequence";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
@@ -27,6 +33,7 @@ export type CommandSection =
 	| "Transport"
 	| "Input"
 	| "Write"
+	| "Expression"
 	| "Move"
 	| "Parts"
 	| "Score"
@@ -80,6 +87,13 @@ export const DURATION_NAMES: {
 	{ value: "8", name: "Eighth note", short: "1/8", key: "4" },
 	{ value: "16", name: "Sixteenth note", short: "1/16", key: "3" },
 	{ value: "32", name: "Thirty-second note", short: "1/32", key: "2" },
+];
+
+export const ARTICULATION_NAMES: { value: Articulation; label: string }[] = [
+	{ value: "staccato", label: "Staccato" },
+	{ value: "accent", label: "Accent" },
+	{ value: "tenuto", label: "Tenuto" },
+	{ value: "marcato", label: "Marcato" },
 ];
 
 export function useCommands(): ComputedRef<Command[]> {
@@ -467,6 +481,90 @@ export function useCommands(): ComputedRef<Command[]> {
 					},
 				},
 			);
+		}
+
+		if (!onDrums) {
+			const current = store.currentEvent;
+			const noteAtCursor = current && !current.rest ? current : null;
+			const staff = store.currentStaff;
+			const after =
+				noteAtCursor && staff
+					? (staff.events[store.cursor.eventIndex + 1] ?? null)
+					: null;
+			const nextNote = after && !after.rest ? after : null;
+
+			list.push(
+				{
+					id: "tie",
+					title: store.hasTie ? "Untie this note" : "Tie this note to the next",
+					hint: store.hasTie
+						? "The note is already held into the next one"
+						: "Holds the same pitch across the next note",
+					section: "Expression",
+					keywords: "tie hold sustain join connect",
+					disabled: !noteAtCursor || (!store.hasTie && !nextNote),
+					run: () => store.toggleTie(),
+				},
+				{
+					id: "slur-next",
+					title: "Add a slur to the next note",
+					hint: "A curved line over the phrase, not a held note",
+					section: "Expression",
+					keywords: "slur phrase legato curve connect",
+					disabled: !noteAtCursor || !nextNote,
+					run: () => {
+						store.slurToNext();
+						ui.announce("Slur added.");
+					},
+				},
+				{
+					id: "slur-clear",
+					title: "Clear the slur on this note",
+					hint: "Removes either end of the slur written here",
+					section: "Expression",
+					keywords: "slur phrase legato curve remove",
+					disabled: !store.hasSlur,
+					run: () => {
+						store.clearSlur();
+						ui.announce("Slur cleared.");
+					},
+				},
+			);
+			for (const dynamic of DYNAMICS) {
+				list.push({
+					id: `dynamic-${dynamic}`,
+					title: `Mark this note ${dynamic}`,
+					hint:
+						store.currentDynamic === dynamic
+							? "Currently written on this note"
+							: "Sets the written dynamic and its playback level",
+					section: "Expression",
+					keywords: "dynamics loud soft velocity volume",
+					disabled: !noteAtCursor || store.currentDynamic === dynamic,
+					run: () => store.setDynamic(dynamic),
+				});
+			}
+			list.push({
+				id: "dynamic-clear",
+				title: "Clear the dynamic on this note",
+				section: "Expression",
+				keywords: "dynamics loud soft velocity volume remove",
+				disabled: !noteAtCursor || store.currentDynamic === null,
+				run: () => store.setDynamic(null),
+			});
+			for (const articulation of ARTICULATION_NAMES) {
+				const present = store.currentArticulations.includes(articulation.value);
+				list.push({
+					id: `articulation-${articulation.value}`,
+					title: present
+						? `Remove ${articulation.label.toLowerCase()} from this note`
+						: `Add ${articulation.label.toLowerCase()} to this note`,
+					section: "Expression",
+					keywords: "articulation attack bowing staccato accent tenuto marcato",
+					disabled: !noteAtCursor,
+					run: () => store.toggleArticulation(articulation.value),
+				});
+			}
 		}
 
 		// ---- Move ----

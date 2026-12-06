@@ -37,15 +37,12 @@ import {
 	type Score,
 	type ScoreEvent,
 	type TimeSignature,
-	eventTicks,
 	measureTicks,
 	newId,
 	totalTicks,
 } from "./model";
+import { timedNotesForStaff } from "./sequence";
 import type { RawNote } from "./transcribe";
-
-/** The model has no dynamics, so every note is written at one sensible level. */
-const DEFAULT_VELOCITY = 80;
 
 /** Enough for any real score, and a guard against a malformed file. */
 const MAX_PARTS = 16;
@@ -141,32 +138,36 @@ interface RawEvent {
 function partTrack(part: Part, channel: number): number[] {
 	const events: RawEvent[] = [];
 	// Staves are simultaneous, so their notes are merged by absolute tick rather
-	// than played one staff after another.
-	const timed: { tick: number; event: ScoreEvent }[] = [];
+	// than played one staff after another. The sequence reading is shared with
+	// playback, so ties, dynamics and articulations come out the same way here.
+	const timed: {
+		tick: number;
+		midi: number;
+		durTicks: number;
+		velocity: number;
+	}[] = [];
 	let endTick = 0;
 	for (const staff of part.staves) {
-		let tick = 0;
-		for (const event of staff.events) {
-			timed.push({ tick, event });
-			tick += eventTicks(event);
+		for (const note of timedNotesForStaff(staff)) {
+			timed.push({
+				tick: note.startTick,
+				midi: note.midi,
+				durTicks: note.durTicks,
+				velocity: note.velocity,
+			});
 		}
-		endTick = Math.max(endTick, tick);
+		endTick = Math.max(endTick, totalTicks(staff.events));
 	}
 	timed.sort((a, b) => a.tick - b.tick);
-	for (const { tick, event } of timed) {
-		const ticks = eventTicks(event);
-		if (!event.rest) {
-			for (const note of event.notes) {
-				events.push({
-					tick,
-					bytes: [0x90 | channel, note.midi & 0x7f, DEFAULT_VELOCITY],
-				});
-				events.push({
-					tick: tick + ticks,
-					bytes: [0x80 | channel, note.midi & 0x7f, 0],
-				});
-			}
-		}
+	for (const note of timed) {
+		events.push({
+			tick: note.tick,
+			bytes: [0x90 | channel, note.midi & 0x7f, note.velocity & 0x7f],
+		});
+		events.push({
+			tick: note.tick + note.durTicks,
+			bytes: [0x80 | channel, note.midi & 0x7f, 0],
+		});
 	}
 
 	// Note-offs sort before note-ons at the same tick, so a repeated pitch is

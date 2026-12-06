@@ -12,7 +12,8 @@
 
 import { type PlaybackKind, gmChannels } from "./instruments";
 import { type Voice, programFor, voiceFor } from "./kits";
-import { PPQ, type Score, eventTicks } from "./model";
+import { PPQ, type Score, totalTicks as scoreTicks } from "./model";
+import { timedNotesForStaff } from "./sequence";
 import { soundbank } from "./soundbank";
 
 /** How long to wait for a blocked AudioContext before giving up on it. */
@@ -38,9 +39,6 @@ const LOOKAHEAD_S = 5;
  * and nothing to undo.
  */
 export type PlayStatus = "started" | "blocked" | "empty" | "superseded";
-
-/** The level notes are played out at, the model having no dynamics. */
-const OUT_VELOCITY = 80;
 
 /**
  * Somewhere other than this browser to play notes.
@@ -89,6 +87,8 @@ interface PendingNote {
 	midi: number;
 	startTick: number;
 	durTicks: number;
+	/** How hard the note is struck, from its written dynamic and articulations. */
+	velocity: number;
 	/** Which MIDI channel this note belongs to when played out. */
 	channel: number;
 }
@@ -565,41 +565,19 @@ export class Player {
 				program: programFor(part.instrumentId, part.kitId) - 1,
 			});
 			for (const staff of part.staves) {
-				let tick = 0;
-				for (const event of staff.events) {
-					const ticks = eventTicks(event);
-					if (!event.rest) {
-						// A roll is written as one note but heard as strokes: retrigger
-						// at thirty-second spacing across the event's span.
-						const strokeTicks = PPQ / 8;
-						const strokes = event.tremolo
-							? Math.max(2, Math.round(ticks / strokeTicks))
-							: 1;
-						for (const note of event.notes) {
-							for (let s = 0; s < strokes; s++) {
-								pending.push({
-									voice,
-									midi: note.midi,
-									startTick: tick + s * strokeTicks,
-									durTicks: event.tremolo ? strokeTicks : ticks,
-									channel,
-								});
-							}
-						}
-						// A grace leans into the beat: just ahead of it, and short.
-						for (const grace of event.graceNotes ?? []) {
-							pending.push({
-								voice,
-								midi: grace.midi,
-								startTick: Math.max(0, tick - PPQ / 8),
-								durTicks: PPQ / 16,
-								channel,
-							});
-						}
-					}
-					tick += ticks;
+				// The same reading the MIDI writer uses: ties merged, written
+				// dynamics and articulations applied, graces and rolls heard.
+				for (const note of timedNotesForStaff(staff)) {
+					pending.push({
+						voice,
+						midi: note.midi,
+						startTick: note.startTick,
+						durTicks: note.durTicks,
+						velocity: note.velocity,
+						channel,
+					});
 				}
-				totalTicks = Math.max(totalTicks, tick);
+				totalTicks = Math.max(totalTicks, scoreTicks(staff.events));
 			}
 		});
 		pending.sort((a, b) => a.startTick - b.startTick);
@@ -755,7 +733,7 @@ export class Player {
 					out.noteOn(
 						note.channel,
 						note.midi,
-						OUT_VELOCITY,
+						note.velocity,
 						anchor + startSec * 1000,
 					);
 					out.noteOff(
@@ -770,7 +748,7 @@ export class Player {
 						note.midi,
 						t0 + startSec,
 						seconds,
-						OUT_VELOCITY,
+						note.velocity,
 					);
 				}
 			}

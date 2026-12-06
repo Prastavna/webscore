@@ -20,7 +20,11 @@ import {
 } from "lucide-vue-next";
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 
-import { DURATION_NAMES, TIME_SIGS } from "@/composables/useCommands";
+import {
+	ARTICULATION_NAMES,
+	DURATION_NAMES,
+	TIME_SIGS,
+} from "@/composables/useCommands";
 import { useScoreActions } from "@/composables/useScoreActions";
 import type { Grid } from "@/core/arrange";
 import { nameChord } from "@/core/chords";
@@ -33,13 +37,21 @@ import {
 	writtenTransposeFor,
 } from "@/core/instruments";
 import { getKit, kitsFor, voiceFor } from "@/core/kits";
-import type { DrumKey, Duration, Part, Staff } from "@/core/model";
+import type {
+	Articulation,
+	DrumKey,
+	Duration,
+	Dynamic,
+	Part,
+	Staff,
+} from "@/core/model";
 import {
 	KEY_SIGNATURES,
 	describeWrittenOffset,
 	midiFromName,
 	midiToName,
 } from "@/core/pitch";
+import { DYNAMICS } from "@/core/sequence";
 import { type KitStatus, soundbank } from "@/core/soundbank";
 import {
 	CC_ACTIONS,
@@ -410,6 +422,46 @@ const isDrumPart = computed(
 		store.currentPart !== null &&
 		getInstrument(store.currentPart.instrumentId).playback === "drums",
 );
+
+/** The note under the cursor, when it is something a mark can be written on. */
+const expressionEvent = computed(() => {
+	const event = store.currentEvent;
+	return event && !event.rest && event.notes.length > 0 ? event : null;
+});
+
+/** The next pitched note, which a tie or slur can reach. */
+const expressionNext = computed(() => {
+	const staff = store.currentStaff;
+	if (!staff || !expressionEvent.value) return null;
+	const next = staff.events[store.cursor.eventIndex + 1];
+	return next && !next.rest ? next : null;
+});
+
+const canTie = computed(
+	() => !!expressionEvent.value && (store.hasTie || !!expressionNext.value),
+);
+const canSlur = computed(
+	() => !!expressionEvent.value && (store.hasSlur || !!expressionNext.value),
+);
+
+function setDynamic(event: Event) {
+	const value = (event.target as HTMLSelectElement).value;
+	store.setDynamic(value ? (value as Dynamic) : null);
+}
+
+function toggleArticulation(articulation: Articulation) {
+	store.toggleArticulation(articulation);
+}
+
+function toggleSlur() {
+	if (store.hasSlur) {
+		store.clearSlur();
+		ui.announce("Slur cleared.");
+		return;
+	}
+	store.slurToNext();
+	ui.announce("Slur added.");
+}
 
 const isLyricPart = computed(
 	() =>
@@ -980,6 +1032,79 @@ function onTimeSigChange(e: Event) {
 					<Trash2 class="h-3.5 w-3.5" />
 				</button>
 			</div>
+		</section>
+
+		<!-- Expression: marks on the note under the cursor. Drums have no
+		     written pitch to tie, so the block is absent on a kit part. -->
+		<section v-if="!isDrumPart" class="min-w-[13rem] lg:min-w-0">
+			<h2 class="stamp mb-1.5">Expression</h2>
+			<template v-if="expressionEvent">
+				<label class="block">
+					<span class="field-label">Dynamic</span>
+					<select
+						:value="expressionEvent?.dynamic ?? ''"
+						class="field w-full text-[12px]"
+						aria-label="Dynamic on the selected note"
+						@change="setDynamic"
+					>
+						<option value="">No dynamic</option>
+						<option v-for="dynamic in DYNAMICS" :key="dynamic" :value="dynamic">
+							{{ dynamic }}
+						</option>
+					</select>
+				</label>
+
+				<div
+					role="group"
+					aria-label="Articulations on the selected note"
+					class="mt-1.5 flex flex-wrap gap-1"
+				>
+					<button
+						v-for="articulation in ARTICULATION_NAMES"
+						:key="articulation.value"
+						class="chip flex-1 justify-center"
+						:aria-pressed="
+							store.currentArticulations.includes(articulation.value)
+						"
+						:title="`Add or remove ${articulation.label.toLowerCase()} on this note`"
+						@click="toggleArticulation(articulation.value)"
+					>
+						{{ articulation.label }}
+					</button>
+				</div>
+
+				<div class="mt-1.5 flex gap-1">
+					<button
+						class="btn flex-1"
+						:aria-pressed="store.hasTie"
+						:disabled="!canTie"
+						:title="
+							store.hasTie
+								? 'Take the tie off this note'
+								: 'Hold this note into the next one'
+						"
+						@click="store.toggleTie()"
+					>
+						Tie
+					</button>
+					<button
+						class="btn flex-1"
+						:aria-pressed="store.hasSlur"
+						:disabled="!canSlur"
+						:title="
+							store.hasSlur
+								? 'Clear the slur on this note'
+								: 'Draw a slur to the next note'
+						"
+						@click="toggleSlur()"
+					>
+						Slur
+					</button>
+				</div>
+			</template>
+			<p v-else class="text-[11px] leading-snug text-ink-3">
+				Select a note to write a dynamic, articulation, tie or slur.
+			</p>
 		</section>
 
 		<!-- MIDI keyboards -->
