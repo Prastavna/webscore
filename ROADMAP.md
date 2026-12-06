@@ -4,10 +4,10 @@
 **Scope:** Next ~6–7 months, with a longer-horizon view.
 
 > **Delivery status:** M1 (local-first foundation), M2 (instrument core), M3
-> (credible notation) and M4 (practice and output) are implemented and
-> committed locally. The capability map is current; the diagnosis below records
-> the starting point this plan was written from. M5 (selection, AI on a
-> selection, reach) remains.
+> (credible notation), M4 (practice and output) and M5 (selection, AI on a
+> selection, reach) are implemented and committed locally. The capability map
+> is current; the diagnosis below records the starting point this plan was
+> written from. L8–L10 remain in the longer-horizon list.
 
 > **Product decisions locked in**
 > - **Any musician** is the target: guitarist, bassist, drummer, pianist, wind
@@ -76,17 +76,17 @@ plus optional AI is what makes it more than a generic staff editor.
 | Instrument coverage | 20 instruments in seven families; guitar/bass tab; grand staff; transposing winds/brass; 16 drum voices | Covers every family; sampled kits still only for the original instruments |
 | Notation depth | Up to four voices per staff; ties/slurs; dynamics/articulations; repeats/endings; pickup; bar insert/delete/split/join; chord symbols | Everyday notation and charts are covered; no nested repeats or tuplets beyond triplets |
 | Sound | 36 kits for the original instruments, per-part kit choice, synth fallback, written dynamics, per-part mixer | Strong; new instruments use the built-in synth until a kit exists |
-| Playback | JIT scheduling, playhead, transcription play-along, repeats/jumps, ties, dynamics, loop, count-in, click, 50–120% speed | Solid practice transport; no live mixer updates or practice history |
+| Playback | JIT scheduling, playhead, transcription play-along, repeats/jumps, ties, dynamics, loop over a bar or selection, count-in, click, 50–120% speed | Solid practice transport; no live mixer updates or practice history |
 | MIDI | Web MIDI in/out, monitoring, step entry, take recording, quantize, latency, pedal/CC bindings, `.mid` I/O | Deep and unusual; hardware still unverified |
 | Audio import | In-browser Basic Pitch + drum onset detection, optional AI arrangement/notation | Genuinely differentiated; drum detector still reads nine voices |
-| AI compose | BYO-key Claude composition into the notation contract | Differentiated; whole-score only, no expression marks |
+| AI | BYO-key composition; selection-scoped reharmonize, simplify, continue, fix, countermelody, chord/voicing suggestions, drum variations and lyric stress; preview and cost estimate | Differentiated; still no whole-score expression marks or automatic regeneration |
 | Files | Native `.webscore` v4, MusicXML, MIDI, WAV, SVG, PNG, real print pages, chart view | Strong local interchange; no MP3 or downloadable PDF |
-| Persistence | Autosave, searchable local library with tags/folders/metadata, recovery, dirty-state guard, optional cloud | Strong local-first; cloud sync is explicit, with offline retry |
+| Persistence | Autosave, searchable local library with tags/folders/metadata, recovery, dirty-state guard, optional per-score cloud with versions | Strong local-first; cloud sync is explicit, with conflict choices and offline retry |
 | Offline | Installable PWA, cached shell/chunks/fonts, offline editing | Works from a production build; Chromium validated |
-| Cloud | Optional Supabase save (Google sign-in) and score list | Minimal and optional, as intended |
-| Editing | Cursor entry, undo/redo (100 snapshots), voices, bar operations | Missing range selection and clipboard |
-| Accessibility | Skip link, ARIA labels, live region, keyboard-first | Good foundation; not audited |
-| Quality | 186 unit tests in 20 files, twelve Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
+| Cloud | Optional Supabase save (Google sign-in), per-score opt-in, version conflicts, history restore, account export/delete | Safe and optional; remote path needs a project to verify |
+| Editing | Cursor entry, range selection, shift-click, copy/cut/paste/duplicate across parts, undo/redo with a byte cap, voices, bar operations | Everyday editing is covered; no multi-lane selection |
+| Accessibility | Skip link, live cursor announcements, text score view, AA contrast test, coarse-pointer targets, focus-trapped dialogs | Audited against the M5 bar; not a formal third-party audit |
+| Quality | 239 unit tests in 29 files, nineteen Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
 
 ### 1.3 What is working well
 
@@ -109,7 +109,7 @@ plus optional AI is what makes it more than a generic staff editor.
 | Pianist / keyboardist | Write two-hand music; practice | Grand staff, independent hands and practice speed exist; no automatic hand splitting or fingerings |
 | Wind / string player | Write parts and etudes with phrasing | Transposition, slurs/ties, dynamics and articulations exist; no breath/bow marks or mid-piece transposition |
 | Singer / songwriter | Lead sheets with chords and lyrics | Chord symbols, lyrics and a lead-sheet/chart view exist; no automatic hyphenation or chord diagrams |
-| Teacher / band leader | Make readable charts to print or send | Rehearsal marks, repeats/endings, print pages and local files exist; no extracted parts, range selection or share links |
+| Teacher / band leader | Make readable charts to print or send | Rehearsal marks, repeats/endings, print pages, selection and local files exist; no extracted parts, multi-lane selection or share links |
 
 The common denominator is **trustworthy local files + instrument-correct
 notation + something to listen to or practice with**. That is the roadmap.
@@ -137,7 +137,7 @@ notation + something to listen to or practice with**. That is the roadmap.
 
 > This section preserves the starting diagnosis the plan was written from. The
 > [capability map](#12-capability-map) above is the current product; the gaps
-> below are the baseline that M1–M4 closed and M5 still addresses.
+> below are the baseline that M1–M5 closed.
 
 **Job: "Write for my instrument"**
 - Only six instruments; no voice/vocals, no ukulele/mandolin/banjo, no cello/
@@ -363,7 +363,7 @@ winds, strings, and transposition — plus the notation every musician expects.
 | **M2 — Instrument core** | N8, N10, N12, X1–X5 | Week 12 | Instrument picker; piano grand staff; drum/voice/tab depth |
 | **M3 — Credible notation** | X6–X12, X17, X20 | Week 18 | Ties, dynamics, voices, bar ops, repeats; winds/strings and transposition; print layout; templates |
 | **M4 — Practice & output** | X13–X16, X18–X19 | Week 23 | **Delivered:** bar loop, 50–120% speed, count-in and click; per-part/master mixer; chord symbols and lead-sheet/chord-chart view; offline WAV mix or stems; installable PWA with offline shell; searchable, sortable local library with tags, folders and metadata |
-| **M5 — Friction & reach** | L1–L4, L5–L7, L11 | Week 30 | Selection/clipboard; AI selection editing; optional sync; onboarding; a11y; performance |
+| **M5 — Friction & reach** | L1–L4, L5–L7, L11 | Week 30 | **Delivered:** range selection and clipboard across parts; AI on a selection with preview/diff and cost; assistive chord/voicing/doubling/groove/lyric tasks; per-score opt-in cloud with conflicts and versions; tour, sample and searchable help; opt-in local diagnostics; accessibility pass; windowed rendering and an undo byte cap |
 
 Do not start M2 until M1 exit criteria are met. Instrument breadth on an editor
 that can lose work would amplify the damage.
@@ -413,9 +413,12 @@ Instrumentation must be **opt-in**, minimal, and documented.
 ## 7. Quality & engineering hygiene
 
 - **Test pyramid:** unit tests for `model`, `musicxml`, `smf`, `ai-notation`,
-  `arrange`, `chords`, `practice`, `mix`, `audio-export`; store tests for
-  undo/save/import; Playwright e2e for "type → play → undo → export → import →
-  save/open", WAV, practice/mix, charts, library and the manifest.
+  `ai-selection`, `arrange`, `chords`, `practice`, `mix`, `audio-export`,
+  `selection`, `history`, `cloud-sync`, `diagnostics`, `score-text` and
+  `contrast`; store tests for undo/save/import/selection/doubling; Playwright
+  e2e for "type → play → undo → export → import → save/open", WAV,
+  practice/mix, charts, library, the manifest, selection/clipboard, AI preview,
+  help/tour, keyboard focus, diagnostics and the long-score budget.
 - **CI:** `vp check` + `vp test` on every PR; smoke e2e; build on PR; deploy
   only from `main`; keep artifacts for debugging.
 - **Error handling:** global handler, error boundary, actionable toasts,
@@ -459,12 +462,26 @@ Instrumentation must be **opt-in**, minimal, and documented.
 - **Print/PDF bar:** bandmate-ready, not publication engraving. M3 lays the
   score onto pages with a title block, page numbers, margins and systems per
   page; it does not re-engrave or reflow the music for paper.
-- **Cloud sync:** keep the optional Supabase path and do no new sync work in
-  this horizon. Local autosave and `.webscore` remain the primary store. A
-  cloud save that fails offline retries the current score on reconnect; there
-  is still no automatic sync.
-- **Practice loop:** a written-bar range until M5 brings range selection. It
-  follows performance order, so repeats are looped as heard.
+- **Cloud sync:** the optional Supabase path is kept, but sync is explicit per
+  score. A save carries the version it last saw; a mismatch is a conflict with
+  overwrite/open/copy choices, not a silent overwrite. Local autosave and
+  `.webscore` remain the primary store. There is still no automatic background
+  sync.
+- **Practice loop:** the selected written bars, or a bar range set in the rail.
+  It follows performance order, so repeats are looped as heard.
+- **Selection:** a range lives in one staff and voice. Shift-click and
+  shift-arrow extend it; copy, cut, paste, duplicate and AI editing cross parts
+  through the clipboard. A multi-lane piano selection is not claimed.
+- **AI on a selection:** the request carries the selected bars and one bar
+  either side, not the file. A reply is fitted to the selection's bar count,
+  and accepting is one undo step. A rough token/USD estimate is shown; it is
+  not a bill.
+- **Diagnostics:** usage events are opt-in and local. No analytics endpoint
+  ships. Error details are local, redacted and available in an export; a build
+  may name an endpoint, and the person still chooses to send.
+- **Accessibility:** the M5 audit is practical rather than a formal third-party
+  certification: keyboard paths, focus order, a text score view, contrast tests
+  and coarse-pointer targets.
 - **Mixer persistence:** mute, solo and levels live in the score so a
   `.webscore` file carries its balance; notation, print and MusicXML ignore
   them.
@@ -478,8 +495,9 @@ Instrumentation must be **opt-in**, minimal, and documented.
   Validated in Chromium; Firefox/Safari are not guaranteed.
 
 **Still open**
-1. **Analytics:** is opt-in usage analytics acceptable, or should the product
-   stay fully local with no telemetry? This changes what can be measured.
+1. **Remote analytics:** local opt-in diagnostics are implemented, but there is
+   no hosted dashboard. Is a maintained, privacy-respecting endpoint wanted, or
+   should exported bundles remain the only path?
 2. **Mobile:** is touch note entry a must-have this year, or is "works on a
    laptop" enough for now?
 

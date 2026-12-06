@@ -248,6 +248,7 @@ export function useScoreActions() {
 	 */
 	async function saveNow() {
 		await saveStoreToLocal(store);
+		diagnostics.record("score_saved", { source: "local" });
 	}
 
 	function openLibrary() {

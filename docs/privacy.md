@@ -2,7 +2,8 @@
 
 WebScore is local-first. The short version: your score is stored in your
 browser, audio transcription happens in your browser, AI uses your own key, and
-there is no analytics or telemetry. This page lists the exceptions plainly.
+usage events are opt-in and local. There is no analytics service and no default
+telemetry endpoint. This page lists the exceptions plainly.
 
 ## Stored in your browser
 
@@ -17,8 +18,9 @@ there is no analytics or telemetry. This page lists the exceptions plainly.
   path of their own.
 - **Preferences** — `localStorage`: default instrument, first-run answered
   flag, rail width, last kit per instrument, practice speed/click/count-in/loop,
-  the last-score pointer, the clean-close flag, and your AI key/base URL (unless
-  you choose session-only).
+  tour seen flag, dismissed contextual tips, the last-score pointer, the
+  clean-close flag, diagnostics consent and the bounded local event/error logs,
+  and your AI key/base URL (unless you choose session-only).
 - **Session-only AI key** — `sessionStorage`, cleared when the tab closes, when
   you tick “Keep the key only for this tab”.
 - **The transcription recording** — kept in memory for play-along during the
@@ -42,12 +44,26 @@ do:
   key is sent on that request; it does not pass through a WebScore server
   because there is none.
 - **Optional cloud, when you use it.** If Supabase is configured and you are
-  signed in, `Ctrl/Cmd+K → Save to your account` uploads the current score to
-  Supabase, where it is stored as a row in your account. Google handles the
-  sign-in. The `scores` table is protected by row-level security so a user can
-  read and change only their own rows. Local autosave, the local library and
-  file exports do not upload anything. Cloud is not required, an unconfigured
-  build never contacts Supabase, and the command is disabled in that case.
+  signed in, **Save to your account** or the Settings per-score control uploads
+  the current score to Supabase, where it is stored as a row in your account.
+  Google handles the sign-in. The `scores` table and its `score_versions`
+  archive are protected by row-level security so a user can read and change only
+  their own rows. A version conflict is resolved in the page; the server does
+  not receive both copies unless you choose to keep both. **Export every cloud
+  score** downloads a JSON archive; **Delete account** calls a scoped SQL
+  function that removes the account, its scores and its versions. Local
+  autosave, the local library and file exports do not upload anything. Cloud is
+  not required, an unconfigured build never contacts Supabase, and the commands
+  are disabled in that case.
+- **Usage events, only if you opt in.** Action names such as `first_note` or
+  `score_exported`, with counts, booleans and short enum values. No score, title,
+  note, key, email, URL fragment or account. They are stored locally and sent
+  only when the build names an endpoint (`VITE_DIAGNOSTICS_ENDPOINT`) and you
+  use **Send now** or leave with sharing enabled. There is no default endpoint.
+- **Error details, kept locally.** A crash records the message, stack, context,
+  page URL and user agent in this browser. Emails, API-key-like strings and
+  bearer tokens are redacted before storage. They leave only through your own
+  **Export** or **Send now** action.
 - **Third-party assets.** The app loads Google Fonts, sampled instrument kits
   (from the soundfont/drum-machine hosts named in `README.md`), and the Bravura
   fonts used when making a PNG. Those hosts see a normal asset request. The
@@ -61,9 +77,12 @@ do:
   built locally too; it is not fetched from a server. WAV rendering happens in
   an `OfflineAudioContext` and never leaves the page.
 
-There are no analytics, advertising pixels, crash-reporting services or
-telemetry. The crash screen says “Nothing has been sent anywhere” because it is
-true: **Export draft** and **Copy error details** are local actions you choose.
+There are no advertising pixels or crash-reporting services. Usage events are
+off until you enable them, and error details are local. The crash screen says
+“Nothing has been sent anywhere” because it is true: **Export draft** and
+**Copy error details** are local actions you choose. **Settings → Privacy and
+diagnostics → Open the local log** shows exactly what is stored and lets you
+export, copy or clear it.
 
 ## Accounts and control
 
@@ -73,10 +92,14 @@ true: **Export draft** and **Copy error details** are local actions you choose.
   browser storage is readable by any script running on the origin. **Forget
   key** removes it, and the session-only option limits its life to the tab.
 - In the local library you can rename, duplicate and delete local scores. In the
-  Cloud tab you can delete cloud scores.
-- Signing out ends the cloud session. Deleting the account itself is not exposed
-  in the app yet; use the Supabase project's normal account controls if you need
-  that.
+  Cloud tab you can delete cloud scores and open their version history.
+- Signing out ends the cloud session. **Settings → Cloud → Delete account**
+  removes the account, its cloud scores and its version history through a
+  `security definer` function scoped to `auth.uid()`. Export first if you want a
+  copy; the device scores are separate and are not touched by account deletion.
+- **Settings → Privacy and diagnostics** is the consent switch for usage events
+  and the local error log. Turning it off stops new events; clearing removes the
+  stored bundle.
 
 ## Limits worth knowing
 
@@ -97,4 +120,5 @@ true: **Export draft** and **Copy error details** are local actions you choose.
 
 Questions about this page should be answered by the code it describes:
 `src/lib/local-store.ts`, `src/stores/ai-key.ts`, `src/lib/supabase.ts`,
-`src/core/audio.ts`, `src/lib/ai-score.ts` and `src/lib/fatal.ts`.
+`src/core/audio.ts`, `src/lib/ai-score.ts`, `src/lib/fatal.ts`,
+`src/lib/diagnostics.ts` and `src/lib/scores.ts`.

@@ -95,12 +95,14 @@ Keep that behaviour explicit if you touch either side.
 
 ## Testing expectations
 
-- Add unit tests next to the module (`src/**/*.test.ts`). There are 186 tests
-  across 20 files. They cover arrangement/quantization, WAV planning, bars and
-  rests, chord parsing, form order, page planning, mix rules, `.webscore`
-  round-trip (including older fallbacks), MusicXML staves, voices,
-  transposition, lyrics, tuning/capo, drums, expression, harmony, pickup and
-  form, performance padding, ties/velocities, articulation, SMF tempo, the
+- Add unit tests next to the module (`src/**/*.test.ts`). There are 239 tests
+  across 29 files. They cover arrangement/quantization, WAV planning, bars and
+  rests, chord parsing, form order, page planning, mix rules, range selection
+  and paste adaptation, the undo byte budget, selection prompts, cloud versions,
+  help search, the text score view, palette contrast, diagnostics consent and
+  redaction, `.webscore` round-trip (including older fallbacks), MusicXML staves,
+  voices, transposition, lyrics, tuning/capo, drums, expression, harmony, pickup
+  and form, performance padding, ties/velocities, articulation, SMF tempo, the
   template shelf, transposition, the voice cursor, loop mapping and speed,
   library metadata, fatal-error behaviour, practice preferences, and
   undo/storage identity. Extend the nearest suite rather than building a
@@ -117,10 +119,13 @@ Keep that behaviour explicit if you touch either side.
   mark a repeat and ending, set a pickup, then export and re-import; print a
   score onto real pages; start from a first-run template; open the full
   template shelf; render a real WAV; loop a bar and mute a part; write a chord
-  and open the chart; check library metadata; and advertise the installable
-  manifest. If you change the shell, focus handling, first-run gate, staves,
-  voices, form, practice, mix, chords, export or file flow, keep those working.
-  Do not add live AI, network or credentials to them.
+  and open the chart; check library metadata; advertise the installable
+  manifest; select/copy/paste and loop a range; open the AI selection preview;
+  search help, walk the tour and load the sample; reach the score by keyboard
+  and read it as text; opt in to diagnostics; and render a 96-bar score in a
+  window. If you change the shell, focus handling, first-run gate, staves,
+  voices, form, practice, mix, chords, selection, AI, export or file flow, keep
+  those working. Do not add live AI, network or credentials to them.
 - For UI changes, include a screenshot or a short description of what you
   checked in the pull request. Test keyboard-only paths, since the editor is
   keyboard-first.
@@ -141,9 +146,18 @@ Keep that behaviour explicit if you touch either side.
   write marks it saved only if the score has not changed during the write.
   Do not mark saved optimistically.
 - **Respect local and cloud identity.** `localId` is the IndexedDB record;
-  `cloudId` is the Supabase row. They are not interchangeable. Opening a score
-  resets the local pointer so the next edit creates the right record. Undo
-  entries carry both ids; keep that behaviour when touching history.
+  `cloudId` is the Supabase row and `cloudVersion` is the row version this
+  device last saw. They are not interchangeable. Opening a score resets the
+  local pointer and stores the cloud version so the next save is optimistic.
+  Undo entries carry all three; keep that behaviour when touching history.
+  Never update a cloud row without naming its expected version.
+- **Selection stays in one lane.** Range maths lives in `core/selection.ts`.
+  Every structural edit clamps or clears the range, and copy/cut/paste/
+  duplicate/AI replacement takes one snapshot. Use the clipboard for cross-part
+  movement rather than pretending two staves are one timeline.
+- **Diagnostics are opt-in and local.** Add event names, counts and short enums,
+  never free text. Use the redactor in `lib/diagnostics.ts`; no default endpoint
+  and no automatic send.
 - **Clean close and crash are different.** The clean-close flag is set only on
   an unload with no unsaved work and no pending recovery. Do not clear a
   recovery record just because the banner was shown.

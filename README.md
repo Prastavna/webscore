@@ -10,11 +10,12 @@ guitar and bass with linked tab, piano and organ grand staves, a percussion
 staff with a full kit, voice parts with lyrics, strings, winds and brass written
 the way their players read them. Write a riff, a groove, a two-hand sketch, a
 short quartet or a march, hear it played back, loop the hard bar at half speed,
-mix the parts, play it in from a MIDI keyboard, or hand it to another program as
-MusicXML. Export a WAV, print pages a bandmate can read, or install the app and
-keep working offline. The editor is deliberately smaller than a desktop
-notation suite, and [the roadmap](ROADMAP.md) is honest about what is still
-missing.
+mix the parts, select a phrase and copy it to another part, ask Claude to
+reharmonize or simplify just that selection, play it in from a MIDI keyboard, or
+hand it to another program as MusicXML. Export a WAV, print pages a bandmate can
+read, or install the app and keep working offline. The editor is deliberately
+smaller than a desktop notation suite, and [the roadmap](ROADMAP.md) is honest
+about what is still missing.
 
 ## The shape of the thing
 
@@ -60,14 +61,20 @@ the score on system boundaries. Eight starter cards — a blank page and seven
 short scores — are one click away.
 
 Practice and output are part of the same page. The transport can play from the
-caret, loop a written-bar range, count in one bar, click the beat and run at
-50–120% without touching the notation. A mixer mutes, solos and levels each part
-and the master; the mix travels with the score but never changes a note. Chord
-symbols can be typed above a note or named from its notes, and a chart view reads
-the whole piece as a lead sheet or a bar-by-bar chord chart in the part's written
-key. The same score can be rendered offline to a stereo WAV, as one mix or one
-file per part. In a production build the app installs as a PWA and opens without
-a network; the score, library and samples were already local.
+caret, loop a written-bar range or the selected bars, count in one bar, click the
+beat and run at 50–120% without touching the notation. A mixer mutes, solos and
+levels each part and the master; the mix travels with the score but never changes
+a note. Chord symbols can be typed above a note or named from its notes, and a
+chart view reads the whole piece as a lead sheet or a bar-by-bar chord chart in
+the part's written key. A range selection copies, cuts, pastes and duplicates
+across parts, with one undo step each. The same selection can be handed to Claude
+for reharmonization, rhythmic simplification, a countermelody, a continued phrase,
+a transcription fix, a drum variation or a voicing. The same score can be rendered
+offline to a stereo WAV, as one mix or one file per part. In a production build the
+app installs as a PWA and opens without a network; the score, library and samples
+were already local. A six-step tour, a sample band score, searchable help and
+contextual tips make the first ten minutes easier, and an opt-in local diagnostics
+panel records only what you allow.
 
 ## Writing
 
@@ -96,6 +103,16 @@ writes a tie to the next note or a slur to a later one. A tie merges the same
 pitch into one sounding note, including across a barline. A dynamic applies to
 the note that carries it; it does not carry forward until the next mark. The
 palette has the same commands.
+
+A range is a contiguous run in one staff and voice. Click a note, then
+shift-click another, or hold `Shift` with arrows, Home/End or PageUp/PageDown.
+`Ctrl/Cmd+A` selects the whole voice; plain movement clears it. `Ctrl/Cmd+C`,
+`X`, `V` and `D` copy, cut, paste and duplicate; Delete removes the range. Paste
+keeps concert pitch and adapts tab fingering or drum voices for the destination,
+so a phrase can move from a guitar to a piano or a kit. `Shift+L` loops the bars
+the range touches, and `Ctrl/Cmd+Shift+A` opens the AI editor for it. A piano
+passage that needs both hands is selected one hand at a time; the status bar
+always names the lane.
 
 **Rail → Charts** writes a chord symbol on the note under the cursor, or names
 the chord the selected notes spell. The symbol is stored at concert pitch and
@@ -144,20 +161,34 @@ and bar count. No account is involved. Export a `.webscore` file to back one up
 or move it to another device; the local library is not a sync service.
 
 Cloud is optional. A build with Supabase configured offers Google sign-in, an
-explicit **Save to your account** command in the file palette, and a cloud tab
-in the library for scores saved to that account. **Save to your account** copies
-the current score to Supabase and is separate from `Ctrl/Cmd+S`, which stays
-local; it is disabled with an explanation when cloud is not configured or you
-are signed out. A build without Supabase keeps every local feature and says
-“cloud sync is not configured” rather than failing to boot. The local copy is
-always the primary save, and local autosave is the only automatic one. A cloud
-save that cannot reach the network is remembered and retried when the browser
-reports a connection; the local copy is never waiting on it.
+explicit **Save to your account** command in the file palette, a per-score
+control in Settings, and a cloud tab in the library for scores saved to that
+account. **Save to your account** copies the current score to Supabase and is
+separate from `Ctrl/Cmd+S`, which stays local; it is disabled with an explanation
+when cloud is not configured or you are signed out. A build without Supabase
+keeps every local feature and says “cloud sync is not configured” rather than
+failing to boot. The local copy is always the primary save, and local autosave is
+the only automatic one. A cloud save that cannot reach the network is remembered
+and retried when the browser reports a connection; the local copy is never
+waiting on it.
+
+A cloud row carries a version. Saves name the version they last saw, so another
+device cannot be overwritten silently: a mismatch opens a conflict dialog with
+**Overwrite**, **Open the cloud copy** and **Save mine as a copy**. Each
+replacement archives the previous row; the library's **Versions** button lists
+and restores those copies. Settings can opt one score in or out, export every
+cloud score as one JSON archive, or delete the account through a scoped SQL
+function. The remote path is implemented but not exercised against a live
+project in the repository's current state.
 
 Crash recovery is not the only safety net. A component error, an uncaught
 promise or a failed module load swaps the editor for a recovery screen with
 **Export draft**, **Reload** and **Copy error details**, instead of leaving a
-white page. The draft is JSON that the `.webscore` import accepts.
+white page. The draft is JSON that the `.webscore` import accepts. The error is
+also recorded in a bounded local log; emails, API-key-like strings and bearer
+tokens are redacted. Nothing is uploaded. **Settings → Privacy and diagnostics**
+shows the log, a local activation summary and an opt-in switch for anonymous
+action counts. No analytics endpoint ships with the app.
 
 ## Files and output
 
@@ -203,17 +234,20 @@ browser's print dialog makes the PDF. The
   AI boundary and CI fit together.
 - [Contributing](CONTRIBUTING.md) — setup, checks, style and invariants.
 - [Privacy](docs/privacy.md) — what stays in the browser and what does not.
+- [Accessibility](docs/accessibility.md) — the M5 audit and its limits.
 - [Roadmap](ROADMAP.md) — where the product is going, and what is deliberately
   not here yet.
 
 The rest of this README is a set of essays on the parts that were hardest to get
 right: transcription, sound, MIDI, settings and the bring-your-own-key AI.
 
-CI runs `vp check`, 186 unit tests across 20 files, a production build and
-twelve Playwright paths — note entry and MusicXML round trip, writing on either
+CI runs `vp check`, 239 unit tests across 29 files, a production build and
+nineteen Playwright paths — note entry and MusicXML round trip, writing on either
 piano hand, a second voice, form marks and a pickup, print pagination, the
 first-run and full template shelves, a real WAV render, practice/mixer controls,
-chord chart, library metadata, and the installable manifest — on every pull
+chord chart, library metadata, the installable manifest, selection/copy/paste and
+a selection loop, AI preview, help/tour/sample, keyboard focus and text score
+view, opt-in diagnostics, and the 96-bar windowing budget — on every pull
 request, and deploys only from `main`. `CONTRIBUTING.md` has the commands and the
 invariants.
 
@@ -655,6 +689,7 @@ browser clears when the tab closes — the safer choice on a shared computer.
 | --- | --- | --- |
 | Key and endpoint | Browser `localStorage` or `sessionStorage` | `src/stores/ai-key.ts` |
 | Prompt → notation | Anthropic API, called from the page | `src/lib/ai-compose.ts` |
+| Selection request → notation/chords | Anthropic API, called from the page | `src/lib/ai-selection.ts` |
 | Arrangement planning | Anthropic API, called from the page | `src/lib/ai-arrange.ts` |
 | Request, schema, response parsing | Shared with the audio path | `src/lib/ai-score.ts` |
 | Notation → `Score` | Browser, deterministic | `src/core/ai-notation.ts` |
@@ -662,6 +697,15 @@ browser clears when the tab closes — the safer choice on a shared computer.
 The same key and the same notation contract drive **AI arranges** and **AI
 writes the notation** in the transcription dialog — see
 [How much the AI does](#how-much-the-ai-does).
+
+**Edit the selection with AI** (`Ctrl/Cmd+Shift+A`) is the smaller, more useful
+path: reharmonize bars 9–16, suggest chords, simplify a rhythm, continue a
+phrase, fix a transcription, add a countermelody, vary a drum groove, suggest
+lyric stresses or voice a chord. The request contains the selected bars and one
+bar either side, never the file. The preview lists every changed bar, parser
+warnings and an approximate token/USD estimate; accepting replaces only the
+selection in one undo step. Part doubling is deterministic and sits beside it in
+the Parts commands.
 
 ### The model does not emit notes
 

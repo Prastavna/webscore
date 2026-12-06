@@ -4,13 +4,15 @@ WebScore is a notation and tab editor that runs in a browser tab. You write with
 the keyboard, hear the score back, and keep it on your own device. No account,
 installation or upload is required.
 
-This guide describes the current M4 feature set: twenty instruments in seven
+This guide describes the current M5 feature set: twenty instruments in seven
 families, written pitch for transposing players, up to four voices on a staff,
 ties, slurs, dynamics and articulations, repeat and ending marks, a pickup, real
-print pages and eight starter cards. It also covers the practice loop, speed and
-click, the per-part mixer, chord symbols and the chart view, offline WAV export,
-the searchable local library, and the installable offline app. The native file
-is still local-first and still yours. Where something is deliberately not built
+print pages and eight starter cards. It also covers range selection and the
+clipboard, selection-scoped AI editing, the practice loop, speed and click, the
+per-part mixer, chord symbols and the chart view, offline WAV export, the
+searchable local library, opt-in cloud versions, the installable offline app,
+the tour and searchable help, and the diagnostics panel. The native file is
+still local-first and still yours. Where something is deliberately not built
 yet, it says so rather than describing a feature that is not there.
 
 ## Getting started
@@ -56,6 +58,12 @@ the rail. It has eight cards: blank, piano grand staff, drum groove, lead sheet,
 band sketch, string quartet, B♭ clarinet wind etude, and march with first and
 second endings. Every template is an ordinary score, so undo brings the old one
 back.
+
+The first-run dialog also offers **Take the 60-second tour** and **Open the
+sample project**. The tour highlights the page, rail, transport and command
+palette; the sample is a full band score you can play, edit and export without
+writing anything. Both are available later from **Help** (`F1`) and the
+command palette.
 
 ## The screen
 
@@ -357,6 +365,34 @@ Clicking a note or a bar also moves the cursor; clicking a staff chooses that
 hand. The status bar names the part, bar and beat so the caret is never the
 only clue.
 
+## Selecting, copying and pasting
+
+A selection is a contiguous range of events inside one staff and voice. It is
+the basis for deleting a phrase, copying it to another part, looping it or
+asking AI to edit it.
+
+- **Start** — click a note. This puts the caret there and selects that event.
+- **Extend** — shift-click another note, or hold `Shift` and use `←`/`→`
+  (one event), `Home`/`End` (the edge of the voice) or `PageUp`/`PageDown`
+  (whole bars). `Ctrl/Cmd+A` selects the whole voice. A plain click or arrow
+  without `Shift` clears the range.
+- **Copy, cut, paste, duplicate** — `Ctrl/Cmd+C`, `X`, `V`, `D`. Delete removes
+  the range. Each operation is one undo step.
+- **Where paste lands** — at the caret. The copied events keep their concert
+  pitches; a fretted destination re-fingers them against its tuning and capo, a
+  drum destination maps pitches to the nearest kit voice, and a pitched
+  destination drops tab positions and drum keys.
+- **Across parts** — copy in one part, change part with `[`/`]` or the rail,
+  then paste. The clipboard is session-only and does not use the operating
+  system clipboard.
+- **Loop it** — `Shift+L` loops the written bars the selection touches.
+- **Edit it with AI** — `Ctrl/Cmd+Shift+A` or the rail's **Edit the selection
+  with AI**.
+
+A range stays in one lane. A piano passage that needs both hands is two
+selections, copied and pasted one hand at a time; the status bar says which
+staff and voice the range belongs to.
+
 ## Parts
 
 Each part has one instrument, one or two staves (piano and organ have two),
@@ -634,8 +670,8 @@ as one sound, written dynamics set the level, and staccato shortens the note.
 - **From cursor** (or `Shift+Space`) starts at the note under the caret.
 - **Loop this bar** loops the bar under the cursor. **From** and **To** set a
   written-bar range; a loop follows repeats and jumps in performance order.
-  Range selection is not here yet, so a loop is a bar range rather than a
-  highlighted passage.
+  **Shift+L**, or the rail's **Loop** button, uses the bars the current
+  selection touches. A selection that covers part of a bar loops that bar.
 - **Count-in** plays one bar of click before the first note.
 - **Click** keeps a metronome going during playback. 6/8 and other compound
   meters click the written beat.
@@ -763,8 +799,35 @@ no server proxy, and no AI request from the app without a key.
 (4, 8, 16, 24 or 32 bars), then previews the title, parts and any corrections
 before you accept it into the editor. Accepting is undoable.
 
-There is no selection-scoped AI editing, preview diff, regeneration, AI chord
-symbol or lyric writing, or model choice yet.
+**Edit the selection with AI** (`Ctrl/Cmd+Shift+A`, or the rail button that
+appears when a range is selected) sends the selected bars and one bar either
+side, never the whole file. Choose a job:
+
+| Job | What comes back |
+| --- | --- |
+| **Reharmonize** | New chord symbols over the selected bars, keeping the notes |
+| **Suggest chords** | One chord per selected bar, from the melody and key |
+| **Simplify this rhythm** | Fewer, longer notes while keeping the shape and words |
+| **Countermelody** | A second line that sits against the phrase |
+| **Continue this phrase** | Music that answers the selection |
+| **Fix this transcription** | Stray notes, unmusical leaps and unclear rhythm cleaned up |
+| **Vary the drum groove** | A new bar pattern for a drum part |
+| **Suggest lyric stresses** | Where the words should land, without rewriting notes |
+| **Suggest a voicing** | The chord on the first selected note turned into playable notes |
+
+The dialog shows the passage, the task, an optional instruction, and a rough
+input/output token and USD estimate before the request. A preview then shows
+each bar before and after, the bars that changed, any corrections the parser
+made, and the model's one-sentence explanation. **Apply to the selection**
+replaces only that passage and is one undo step; **Adjust request** or closing
+the dialog keeps the original.
+
+Part doubling is deterministic: **Ctrl/Cmd+K → Double the part an octave up** or
+**down** adds an independent copy, re-fingers it for the instrument and keeps it
+muted/solo state clear. Drum parts use **Duplicate the part** instead.
+
+There is no automatic regeneration, model choice, whole-score expression writing
+or hosted AI endpoint yet. Every request uses your key.
 
 ## Optional cloud
 
@@ -805,6 +868,65 @@ copy are independent. If the browser is offline, the failure is remembered and
 the current score is retried when the connection returns; there are no share
 links, embeds or collaboration.
 
+### Opting a score in or out
+
+The cloud copy is per score. **Settings → Cloud** shows whether the score in the
+editor has one. **Keep a cloud copy** saves it explicitly; **Stop keeping a
+cloud copy** deletes the cloud row and leaves the device copy untouched. A
+build without Supabase never offers either control.
+
+### Conflicts, versions and leaving
+
+Every save sends the version it last saw. If another tab or device saved first,
+the app does not overwrite either side. A **This score changed in the cloud**
+dialog shows both versions and offers:
+
+- **Overwrite the cloud copy** — keep this device's version.
+- **Open the cloud copy** — replace the editor with the server version; undo
+  brings the device version back.
+- **Save mine as a copy** — keep both rows, with the device version as a new
+  cloud score.
+
+Each replacement of a cloud row archives the previous one. The library's
+**Versions** button lists those earlier copies; **Restore** loads one into the
+editor without saving it over the current row until you press Save. Settings
+can **Export every cloud score** as one JSON archive or **Delete account**;
+deletion removes the account, its cloud scores and its version history from the
+server.
+
+The remote path is implemented but has not been exercised against a live
+project in this repository's current state. The unconfigured build remains the
+supported local-first default.
+
+## Help and onboarding
+
+- **Help** (`F1`, or **Ctrl/Cmd+K → Open help**) is searchable: try a word such
+  as “clipboard”, “offline”, “mixer” or “cloud”. It also opens the tour and the
+  sample project.
+- **Take the 60-second tour** walks the live page: the score, rail, transport,
+  selection and command palette. Finish or skip; the app remembers the answer.
+  **Settings → Help and onboarding → Replay the tour** runs it again.
+- Contextual tips appear one at a time under the masthead. Closing one remembers
+  that choice; **Show contextual tips again** resets them.
+- **Read the score as text** (in Help or the command palette) lists every part,
+  bar, duration, pitch, chord and lyric in reading order. It is the
+  screen-reader-friendly view of an SVG that cannot be walked like a document.
+
+## Privacy and diagnostics
+
+Nothing is sent to an analytics service. **Settings → Privacy and diagnostics**
+has an opt-in switch for anonymous usage events — action names and counts, no
+score, title, note, key or account. It is off by default and stored in this
+browser.
+
+**Open the local log** shows the activation funnel (wrote a note, heard it,
+saved it, sent it out), the event counts by name, and the recent error log.
+Error details are recorded locally through the crash path and redacted for
+emails, API keys and bearer tokens. **Export** writes a JSON bundle; **Copy
+summary** copies the headline numbers; **Clear** deletes the local log. A build
+may name an endpoint with `VITE_DIAGNOSTICS_ENDPOINT`, but **Send now** still
+exists only when the person has enabled sharing.
+
 ## Keyboard shortcuts
 
 These are the shortcuts the current command registry and keyboard layer
@@ -816,6 +938,7 @@ selected part.
 | `Space` | Play / stop |
 | `Shift+Space` | Play from the cursor |
 | `L` | Loop the bar under the cursor / clear the loop |
+| `Shift+L` | Loop the bars the selection touches |
 | `M` | Metronome during playback |
 | `Ctrl/Cmd+Z` | Undo |
 | `Ctrl/Cmd+Y` or `Ctrl/Cmd+Shift+Z` | Redo |
@@ -823,7 +946,14 @@ selected part.
 | `Ctrl/Cmd+K` | Open the command palette |
 | `Ctrl/Cmd+P` | Print / Save as PDF |
 | `Ctrl/Cmd+,` | Open settings |
+| `Ctrl/Cmd+A` | Select the whole current voice |
+| `Ctrl/Cmd+C` / `X` / `V` / `D` | Copy / cut / paste / duplicate the selection |
+| `Ctrl/Cmd+Shift+A` | Edit the selection with AI |
+| `Shift+←` / `Shift+→` | Extend the selection one event |
+| `Shift+Home` / `Shift+End` | Extend the selection to the edge of the voice |
+| `Shift+PageUp` / `Shift+PageDown` | Extend the selection by whole bars |
 | `?` | Show / hide the keyboard map |
+| `F1` | Open searchable help |
 | `←` / `→` | Previous / next event |
 | `↑` / `↓` | Transpose a semitone; on drums, previous / next voice |
 | `Ctrl/Cmd+↑` / `Ctrl/Cmd+↓` | On tab, move the note to the string above / below |
@@ -833,7 +963,7 @@ selected part.
 | `Alt+Shift+↑` / `Alt+Shift+↓` | Upper / lower staff on a two-staff part |
 | `Alt+1` – `Alt+4` | Select voice 1–4 on the current staff |
 | `R` | Write a rest |
-| `Delete` / `Backspace` | Delete the selected event |
+| `Delete` / `Backspace` | Delete the selection, or the event under the caret |
 | `.` | Toggle the dot |
 | `2`–`7` | Note length (on tab, use `Shift` + the digit) |
 | `A`–`G` | Write a note on a pitched part |
@@ -862,6 +992,9 @@ nothing on a one-staff part.
 | MIDI is not offered | Use Chrome or Edge over `https://` (or localhost). Safari and Firefox have no Web MIDI. If permission was refused, allow MIDI for the site and reconnect. Plugged in but missing? Press the refresh button beside **MIDI in**. |
 | AI does nothing or says a key is needed | Add a key in the AI dialog or **Settings → AI**. If the key was session-only, it is gone after closing the tab. Check the base URL if you entered one, and that the key is valid and not out of credit. |
 | A recovery banner appeared | The previous session closed without a clean save. **Restore** brings the draft back; **Discard** starts blank and leaves the record in the library. The record is not changed until you answer. |
+| A cloud save says the score changed elsewhere | Another tab or device saved that row first. The conflict dialog shows both versions; overwrite, open the cloud copy, or save yours as a new copy. Nothing is discarded until you choose. |
+| A cloud feature says it is not configured | This build has no Supabase project. Every local feature still works; check **Settings → Cloud** for the exact state. If cloud is wanted again, apply `supabase/migrations/` to a project and set the two `VITE_SUPABASE_*` secrets. |
+| I want to know what the app recorded | **Settings → Privacy and diagnostics → Open the local log**. Usage events are off unless you ticked the box; errors are local and can be exported or cleared. |
 | An import fails | Read the toast. `.webscore` rejects a newer schema and names an invalid field. MusicXML must be `score-partwise`. MIDI refuses SMPTE timing, a missing header/timebase, and files with no notes. The current score is left alone when parsing fails. A MusicXML part with more than one `<transpose>` keeps only the first. |
 | It will not autosave | Private/restricted browsing or a full storage quota can block IndexedDB. Export a `.webscore` file; the app warns when a write fails. |
 | The app will not load offline | Install it once from a production build (`chrome://apps` or the browser's install control) and open it online once so the service worker can cache the shell and chunks. A dev server does not register the worker. Samples and fonts are cached as they are used; AI and cloud always need the network. |
@@ -887,24 +1020,33 @@ These are real gaps, not bugs in the guide:
   removes an empty next bar. Nested repeats are not modelled, only one D.C. or
   D.S. jump is applied, in-app playback ignores bar tempo, and play-along audio
   ignores repeats and jumps.
-- A practice loop is a written-bar range, not a range selection; range
-  selection arrives with M5. Play-along stays out of a loop, and the mixer
-  applies when playback starts, not to notes already scheduled.
+- A practice loop is a written-bar range or the bars a selection touches. A
+  selection stays in one staff and voice, so a two-hand passage is selected one
+  hand at a time. Play-along stays out of a loop, and the mixer applies when
+  playback starts, not to notes already scheduled.
 - Chord symbols are text labels: they do not change playback, and detection
   only names the common triads and sevenths. The chart view is a screen view,
   not a stored file or a printed page.
+- AI selection editing replaces the selected passage as one undo step, but there
+  is no automatic regeneration, model choice, or AI-written expression marks.
+  The cost figure is an estimate, not a bill.
 - WAV export renders at the global tempo and ignores bar-tempo changes. It is
   stereo 44.1 kHz 16-bit WAV; there is no MP3, no reverb or mastering, and a
   sampled kit that cannot be loaded falls back to the synth.
 - The PWA/service worker path has been validated in Chromium. Firefox and
   Safari offline caching and install behaviour are not guaranteed. Tags and
-  folders are local library facts and do not travel in `.webscore`. Automatic
-  cloud sync is still not implemented: an explicit cloud save that fails
-  offline retries the current score on reconnect.
+  folders are local library facts and do not travel in `.webscore`.
+- Automatic cloud sync is still not implemented. An explicit cloud save that
+  fails offline retries the current score on reconnect. Version conflicts,
+  history restore and account deletion are implemented but not exercised
+  against a live Supabase project in this repository's current state.
+- Diagnostics are local and opt-in. There is no hosted analytics dashboard; the
+  in-app activation summary and the JSON export are the measurement path.
 - No automatic piano hand splitting: you choose the hand and write it.
 - No lyric hyphenation, word grouping or automatic syllable splitting; one
   syllable per event per verse.
-- No range selection, copy/cut/paste, or clipboard between parts.
+- No multi-lane range selection or operating-system clipboard; the internal
+  clipboard carries one lane at a time.
 - Print crops the screen engraving; it does not re-engrave or reflow measures.
   Browser print dialogs vary, and Firefox and Safari pagination is unvalidated.
 - The audio drum detector still classifies the original nine voices; the staff

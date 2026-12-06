@@ -16,6 +16,24 @@ const status = ref("");
 
 const summary = computed(() => diagnostics.summary);
 const eventRows = computed(() => summary.value.byName);
+const activation = computed(() => {
+	const names = new Set(diagnostics.events.map((event) => event.name));
+	return [
+		{ label: "Wrote a note", on: names.has("first_note") },
+		{ label: "Heard it", on: names.has("score_played") },
+		{
+			label: "Saved it",
+			on: names.has("score_saved") || names.has("cloud_saved"),
+		},
+		{
+			label: "Sent it out",
+			on:
+				names.has("score_exported") ||
+				names.has("score_printed") ||
+				names.has("score_imported"),
+		},
+	];
+});
 
 function formatDate(iso: string | null): string {
 	if (!iso) return "never";
@@ -122,6 +140,28 @@ onMounted(() => diagnostics.refresh());
 					<dd class="numeral mt-0.5 text-lg">{{ summary.errorCount }}</dd>
 				</div>
 			</dl>
+
+			<section>
+				<h3 class="stamp mb-1">Activation, at a glance</h3>
+				<div class="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+					<div
+						v-for="step in activation"
+						:key="step.label"
+						class="rounded-[3px] border px-2 py-1.5 text-center text-[11px]"
+						:class="
+							step.on
+								? 'border-ink bg-ink text-paper'
+								: 'border-rule bg-paper text-ink-3'
+						"
+					>
+						{{ step.label }}
+					</div>
+				</div>
+				<p class="mt-1 text-[10.5px] leading-snug text-ink-3">
+					This is the local equivalent of a funnel. It is never uploaded unless
+					sharing is on and the build names an endpoint.
+				</p>
+			</section>
 
 			<section>
 				<h3 class="stamp mb-1">Local usage summary</h3>

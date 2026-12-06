@@ -19,7 +19,7 @@ the map for changing it.
 | Audio transcription | Basic Pitch + TensorFlow.js | Loaded lazily, runs locally |
 | AI | Anthropic SDK | Called directly from the page with a user key |
 | Optional cloud | Supabase | Auth, Postgres row per score, RLS |
-| Tests | Vitest (via Vite+) and Playwright | 186 unit tests in 20 files; twelve Playwright paths |
+| Tests | Vitest (via Vite+) and Playwright | 239 unit tests in 29 files; nineteen Playwright paths |
 | Offline shell | Web app manifest + service worker | Production only; caches chunks and fonts |
 
 ## Commands
@@ -70,7 +70,14 @@ src/
     performance.ts        Performance-order events and notes for a staff or part
     practice.ts           Loop ranges, performance tick lookup, speed bounds
     mix.ts                Mute/solo/volume rules shared by every destination
+    selection.ts          Range maths, deep copies and paste adaptation
+    history.ts            Undo entry and byte ceilings
     chord-symbol.ts       Chord text parsing, transposition and display
+    ai-selection.ts       Selection notation, expression merge, task catalogue
+    cloud-sync.ts         Versions, conflicts and the account bundle
+    help.ts               Searchable help topics and tour steps
+    score-text.ts         Plain-text reading of the score
+    contrast.ts           WCAG contrast maths for the palette
     layout.ts             Page geometry and the system-per-page planner
     templates.ts          Starter scores built as ordinary Score objects
     musicxml.ts           MusicXML export/import, staves, voices, transposition
@@ -92,30 +99,34 @@ src/
     local-store.ts        IndexedDB score records
     export-image.ts       SVG and PNG export
     print-sheet.ts        Crops the rendered SVG into print pages
+    render-bus.ts         Asks the canvas for one full pass before output
     supabase.ts           Optional Supabase client and auth helpers
-    scores.ts             Cloud score CRUD
-    fatal.ts              Fatal-error store
+    scores.ts             Cloud score CRUD, versions and account export/delete
+    fatal.ts              Fatal-error store and local error capture
+    diagnostics.ts        Opt-in event log, redaction and export
     ai-score.ts           Shared AI request/schema/response handling
     ai-compose.ts         Prompt-to-score path
+    ai-selection.ts       Selection prompt, validation and bar fitting
     ai-arrange.ts         Transcription arrangement-plan path
     ai-transcribe.ts      Detected-notes-to-notation path
   stores/
-    score.ts              Score, cursor, history, local/cloud identity, playback
+    score.ts              Score, cursor, selection, history, local/cloud identity, playback
     practice.ts           Speed, click, count-in and loop, persisted per browser
-    settings.ts           Default instrument, rail width, kit defaults
+    settings.ts           Default instrument, rail width, kit, tips and tour
+    diagnostics.ts        Reactive view of the local diagnostics log
     ui.ts                 Overlay, keyboard map, announcements, focus requests
     midi.ts               MIDI devices, takes, routing, monitoring
     auth.ts               Optional Supabase session
     ai-key.ts             BYOK key and endpoint storage
     app-config.ts         An unused placeholder for theme/language
-  styles/global.css       Theme tokens and print rules
+  styles/global.css       Theme tokens, print rules and cursor/selection styling
 public/
   sw.js                   Production service worker: shell, chunks, fonts
   manifest.webmanifest    Install surface and icons
   icon-192.png            PWA icon
   icon-512.png            PWA icon
 e2e/                      Playwright specs and fixtures
-supabase/migrations/      SQL migrations (one `scores` table today)
+supabase/migrations/      SQL migrations: scores, versions and account deletion
 ```
 
 ## Score model
@@ -263,6 +274,31 @@ The part-row `Alt+↑/↓` is the deliberate exception in the keyboard layer: th
 row handles it and stops propagation so the global arrow handler does not
 transpose the note. See [the command registry](#the-command-registry).
 
+## Selection and clipboard
+
+A selection is two points in the same staff and voice:
+`selectionAnchor` and `selectionFocus`. `core/selection.ts` normalises them into
+an inclusive range, clamps to the events that still exist, and refuses to build
+a range across staves, voices or parts. That is a deliberate limit: a piano's
+hands are independent timelines, so a rectangle over both would not have one
+meaning. The clipboard is the cross-part route instead.
+
+- `selectPoint(point, extend)` is what shift-click and shift-arrow call. A plain
+  click clears the range; a point outside the anchor's lane starts a new range
+  rather than pretending the lanes are one.
+- `copySelection()` stores a deep copy with the source instrument and part name.
+  `pasteClipboard()` adapts it: concert pitches stay put, a fretted destination
+  re-fingers against its tuning and capo, a drum destination maps pitches to the
+  nearest kit voice, and a pitched destination drops drum keys and tab.
+- Cut, paste, duplicate, delete and AI replacement each take one snapshot. The
+  selection is cleared or clamped by structural edits and by undo/redo.
+- `selectionMeasures` feeds the practice loop and the AI scope. A selection that
+  touches part of a bar loops that whole written bar.
+
+The renderer tags each drawn note with its part/staff/voice/event. Cursor and
+selection changes toggle classes and a translucent band; they do not re-engrave
+the score. That is what keeps a caret move cheap on a long score.
+
 ## Instruments and the registry
 
 `core/instruments.ts` is the one source for what an instrument is.
@@ -352,8 +388,10 @@ durations.
 
 `stores/practice.ts` keeps speed, click, count-in and the loop in localStorage.
 They outlive a score and never enter `.webscore`: a loop names written bars,
-which mean something different in another piece. The loop UI is a bar range,
-not a range selection; M5 owns selection.
+which mean something different in another piece. The loop can be set from the
+rail's bar range, the caret or the current selection; it is still a written-bar
+range rather than an event-by-event range, because performance order is measured
+in bars.
 
 `core/mix.ts` is the one answer to "does this part sound, and how loud?". Mute
 wins over solo, solo silences non-soloed parts, and volume is 0..1. Live
@@ -626,6 +664,7 @@ compose        prompt -> requestScore() -> notation string
 transcribe     detector output -> aiTranscribe() -> notation string
 arrange        detector analysis -> arrangement JSON (key/time/tempo/
                roles/octaves) -> arrange() writes the notes
+selection      selected bars + task -> editSelection() -> notation or chords
                        |
                        v
                 core/ai-notation.ts
@@ -634,11 +673,19 @@ arrange        detector analysis -> arrangement JSON (key/time/tempo/
 
 - `lib/ai-score.ts` holds the shared schema, notation guide, lazy SDK load,
   streaming request, structured-output request, JSON extraction fallback and
-  response validation. The model is named in one place.
-- `lib/ai-compose.ts` frames a text request. `lib/ai-transcribe.ts` frames
-  detected notes (and segments long recordings into consecutive bar ranges with
-  a pinned tempo and time signature). `lib/ai-arrange.ts` asks only for an
-  arrangement plan, never notes.
+  response validation. `requestJson()` is the same browser-safe call for tasks
+  that are not a whole score. The model is named in one place.
+- `lib/ai-compose.ts` frames a text request. `lib/ai-selection.ts` frames one
+  selected passage, with one bar of context either side, and fits the reply back
+  to the selection's bar count. `lib/ai-transcribe.ts` frames detected notes
+  (and segments long recordings into consecutive bar ranges with a pinned tempo
+  and time signature). `lib/ai-arrange.ts` asks only for an arrangement plan,
+  never notes.
+- `core/ai-selection.ts` writes the selected events in the same compact notation,
+  describes the task catalogue, and merges lyrics, dynamics, articulations and
+  chord symbols back by start tick after a rhythmic rewrite. The parser still
+  owns every tick; a reply with too many or too few bars is trimmed or padded
+  with rests and the warnings are shown in the preview.
 - `core/ai-notation.ts` never throws on bad model output. It drops unreadable
   tokens, truncates an overflowing bar, pads a short bar with rests and returns
   warnings. A weak response can be dull or corrected; it cannot make the score
@@ -653,6 +700,62 @@ arrange        detector analysis -> arrangement JSON (key/time/tempo/
 
 Adding an AI feature means adding framing and, if needed, a schema — not a new
 notation parser and not a server endpoint.
+
+## Rendering budget
+
+The score is one long SVG, but the editor does not engrave all of it on every
+change. `ScoreCanvas.vue` computes the systems near the viewport, always adds
+the caret's system and any selected bars, and draws only that window. The SVG
+keeps the full height so scrolling is natural, and `lib/render-bus.ts` lets
+print, SVG and PNG ask for one full pass before they clone it.
+
+Two things make a caret move cheap:
+
+- Each note's SVG group is tagged with its event. Cursor and selection changes
+  toggle classes and one translucent band; they do not call VexFlow again.
+- Scroll redraws only when the visible system window actually changes.
+
+A 96-bar, six-part score (including tab staves) was measured on the development
+laptop at roughly 0.6 s from import to the first visible window, with 29 ms for
+a caret move; a visible-system re-engrave after typing was roughly 130 ms. The
+budget test asserts the window is smaller than the whole score and the caret
+move stays under 100 ms; the edit figure is recorded here rather than hidden
+behind a flaky timing assertion. Undo keeps 100 snapshots but also a 16 MB
+UTF-16 budget, always keeping the newest step.
+
+## Accessibility
+
+The app is keyboard-first and the M5 audit covers the practical AA surface:
+
+- The score region has a live `aria-label` naming the part, bar and selection;
+  the decorative SVG is hidden from the accessibility tree.
+- `StatusBar` announces the part, bar, beat, current note and selection through
+  a polite live region on every cursor move.
+- **Read the score as text** (`core/score-text.ts`) is a plain list of parts,
+  bars, durations, pitches, chords and lyrics for a screen reader.
+- Dialogs use `DialogShell`: Escape closes, Tab is trapped and focus returns to
+  the opener. The skip link reaches the score.
+- The palette's muted ink and the two accents are checked by
+  `core/contrast.test.ts` against the paper, plate and shell surfaces.
+- Coarse pointers get 44 px controls; fine pointers keep the compact layout.
+- A Playwright path exercises the skip link, focus landing and the text view.
+
+This is not a third-party WCAG certification. It is a documented pass over the
+paths the app actually offers.
+
+## Diagnostics
+
+`lib/diagnostics.ts` is the only writer. Events require an explicit opt-in and
+contain names, counts, booleans and short enum strings; strings are redacted and
+capped. Errors are recorded locally even when sharing is off, through
+`reportFatal()`, so a crash report can be exported without a network. Everything
+is bounded (200 events, 25 errors) and stored in localStorage.
+
+`stores/diagnostics.ts` wraps the local log reactively for the panel. There is no
+default endpoint. A build that sets `VITE_DIAGNOSTICS_ENDPOINT` gets a **Send
+now** button, but it still requires sharing to be enabled; the app never sends
+on its own. The in-app activation summary is the local dashboard; the JSON
+export is the path to any external one.
 
 ## Interchange
 
@@ -761,6 +864,8 @@ The score belongs on the device first. `lib/local-store.ts` owns IndexedDB;
 | `webscore.ai.apiKey` / `baseUrl` | BYOK settings (or in `sessionStorage`) |
 | `webscore.ai.sessionOnly` | Session-storage flag |
 | `webscore.practice` | Speed, click, count-in and loop range |
+| `webscore.tourSeen` / `webscore.dismissedTips` | Onboarding state |
+| `webscore.diagnostics.enabled` / `.events` / `.errors` | Opt-in local diagnostics |
 | `webscore.cloudDirty` | Not stored; runtime flag for a pending cloud retry |
 
 ### Autosave
@@ -804,10 +909,12 @@ cloud record, or both. Opening a score resets `localId` so the next autosave
 creates the right record; the library sets it explicitly and cancels the write
 that the replacement would otherwise queue.
 
-Undo entries carry the score snapshot, a label, and both ids. Undoing across an
-“open another score” step therefore restores the identity as well as the notes,
-so the next autosave goes back to the record it came from rather than writing
-the old music into the new score's file.
+Undo entries carry the score snapshot, a label, both ids and the cloud version.
+Undoing across an “open another score” or cloud-save step therefore restores the
+identity as well as the notes, so the next autosave goes back to the record it
+came from rather than writing the old music into the new score's file. The stack
+is bounded by both 100 entries and `core/history.ts`'s byte budget; the newest
+step is always kept.
 
 ### Offline shell
 
@@ -845,28 +952,45 @@ not broken.
   “not configured” message rather than dereferencing null.
 - The OAuth redirect includes `import.meta.env.BASE_URL`, which is what makes
   Google sign-in return to a GitHub Pages project subpath.
-- The migration creates `public.scores` with `user_id`, `title`, `data` JSONB
-  and timestamps, enables RLS, and gives each user select/insert/update/delete
-  policies scoped to `auth.uid()`. A trigger maintains `updated_at`.
+- The migrations create `public.scores` with `user_id`, `title`, `data` JSONB,
+  timestamps, a `version` and a per-score `sync_enabled` flag; RLS gives each
+  user select/insert/update/delete policies scoped to `auth.uid()`. A trigger
+  maintains `updated_at`. A second migration adds `public.score_versions` and a
+  before-update trigger that archives the old row and increments `version`.
+- `delete_my_account()` is a `security definer` SQL function scoped to
+  `auth.uid()`; the browser's anon key cannot delete from `auth.users`, but this
+  function can delete only the caller and cascades to scores and versions.
 - The library's Cloud tab is rendered only when configured; the Settings Cloud
-  section explains the local-only state otherwise.
+  section explains the local-only state otherwise. Each cloud row has a
+  **Versions** button.
 - The deploy workflow passes the two `VITE_SUPABASE_*` repository secrets into
   the build. Only the anon key belongs in the browser; never a service key.
 
 Cloud saving is explicit, not a second automatic writer. `saveToCloud()` is
-reachable only from the File command **Save to your account**. That command is
-disabled with a state-specific hint when `isCloudConfigured` is false or
-`auth.user` is null, and enabled only when both are true and no cloud save is
-already running. It creates a Supabase row when `cloudId` is null, and updates
-that row otherwise. Local autosave remains the primary and only automatic save;
-`Ctrl/Cmd+S` never uploads. `saveToCloud()` also checks `isCloudConfigured`
-itself, so an unexpected call explains that the build is local-only instead of
-reaching a null client.
+reachable from the File command **Save to your account**, the Settings per-score
+control, and conflict resolution. It is disabled with a state-specific hint when
+`isCloudConfigured` is false or `auth.user` is null, and enabled only when both
+are true and no cloud save is running.
+
+A save carries `cloudVersion`, the version this device last saw. The client
+updates the row with `.eq("version", expectedVersion)`; zero rows means another
+writer moved first, and `CloudConflictError` puts `cloudConflict` in the store
+instead of overwriting. The dialog offers overwrite (at the server version),
+open the server copy (with its version), or save a new row. Opening a cloud
+record stores the row's version; restoring an archived version loads its data
+but keeps the current row version, so saving is a deliberate replacement.
+
+`Ctrl/Cmd+S` never uploads. Local autosave remains the primary and only
+automatic save. The unconfigured build exercises none of this and says so
+plainly; the remote path needs a real project and the migrations applied.
 
 ## Error handling
 
 `lib/fatal.ts` holds one `shallowRef<FatalError | null>`. The first useful error
-wins; later errors may add a missing stack but do not replace the cause.
+wins; later errors may add a missing stack but do not replace the cause. Every
+fatal report also goes through `recordDiagnosticError()`, which redacts the
+message and keeps a bounded local copy. The crash screen can export the draft
+and the details; neither leaves the browser on its own.
 
 - `main.ts` installs `window.error` and `unhandledrejection` handlers before it
   dynamically imports `App.vue`, so a module-evaluation failure is still
@@ -889,8 +1013,8 @@ programming errors.
 
 ## Tests and CI
 
-- Unit tests are colocated with modules and run through Vite+'s Vitest: 186
-  tests across 20 files. The suite covers arrangement/quantization in
+- Unit tests are colocated with modules and run through Vite+'s Vitest: 239
+  tests across 29 files. The suite covers arrangement/quantization in
   `core/arrange.test.ts`; WAV duration and filenames in
   `core/audio-export.test.ts`; bars, rests and mark shifting in
   `core/bars.test.ts`; chord parsing/transposition in
@@ -900,24 +1024,35 @@ programming errors.
   tuning/capo, drums, ties, slurs, dynamics, articulations, harmony, pickup and
   form in `core/musicxml.test.ts`; performance padding and repeats in
   `core/performance.test.ts`; loop ranges and speed bounds in
-  `core/practice.test.ts`; ties, velocities, articulations, graces and tremolo
-  in `core/sequence.test.ts`; SMF tempo and repeat expansion in
-  `core/smf.test.ts`; all eight templates in `core/templates.test.ts`;
-  written/sounding offsets and keys in `core/transposition.test.ts`; voices and
-  the cursor in `core/voices.test.ts`; schema-4 round-trip, older fallbacks and
-  validation in `core/webscore.test.ts`; library metadata in
-  `lib/local-store.test.ts`; first-error behaviour in `lib/fatal.test.ts`; and
-  undo, storage identity, expression, bars, marks, mix and performance-tick
-  lookup in `stores/score.test.ts`, plus practice preferences in
-  `stores/practice.test.ts`.
-- Playwright runs twelve paths through the real app: type notes, undo, redo,
+  `core/practice.test.ts`; range maths and paste adaptation in
+  `core/selection.test.ts`; the undo byte budget in `core/history.test.ts`;
+  selection notation/expression merge in `core/ai-selection.test.ts`; cloud
+  versions/conflicts and the account bundle in `core/cloud-sync.test.ts`;
+  help search and tour data in `core/help.test.ts`; the text score view in
+  `core/score-text.test.ts`; palette contrast in `core/contrast.test.ts`; ties,
+  velocities, articulations, graces and tremolo in `core/sequence.test.ts`; SMF
+  tempo and repeat expansion in `core/smf.test.ts`; all eight templates in
+  `core/templates.test.ts`; written/sounding offsets and keys in
+  `core/transposition.test.ts`; voices and the cursor in
+  `core/voices.test.ts`; schema-4 round-trip, older fallbacks and validation in
+  `core/webscore.test.ts`; library metadata in `lib/local-store.test.ts`;
+  redaction/consent in `lib/diagnostics.test.ts`; selection prompts in
+  `lib/ai-selection.test.ts`; first-error behaviour in `lib/fatal.test.ts`; and
+  undo, storage identity, expression, bars, marks, mix, selection, part
+  doubling and performance-tick lookup in `stores/score.test.ts`, plus practice
+  preferences in `stores/practice.test.ts`.
+- Playwright runs nineteen paths through the real app: type notes, undo, redo,
   export MusicXML, then import a fixture and check the title and note count;
   import a two-staff piano score and write on either hand; keep voice 1 intact
   while writing on voice 2; mark a repeat and ending, set a pickup, export and
   re-import; print a score into real pages; start from a template in the
   first-run dialog; open the full template shelf from the palette; render a real
   WAV download; loop a bar and mute a part; write a chord and read the chart;
-  check library metadata; and advertise the installable manifest. They start
+  check library metadata; advertise the installable manifest; select/copy/paste
+  and loop a range; delete a range and undo it; open the AI preview with a
+  scoped passage; search help, walk the tour and open the sample; reach the
+  score by keyboard and read it as text; opt in to diagnostics and see the
+  funnel; and render a 96-bar score in a window with a fast caret. They start
   `vp dev` on `127.0.0.1:4173` with empty Supabase env vars, so the tests never
   need an account, backend or network. The offline service worker is validated
   separately against a production build.
@@ -961,6 +1096,16 @@ programming errors.
   staff lane, voice, lyric, tuning, transposition, expression mark, pickup or
   form mark, update the conformance suite in `core/musicxml.test.ts` and the
   webscore round-trip/version tests.
+- **Keep selection in one lane.** `core/selection.ts` is the only range maths.
+  Do not let a UI rectangle imply a piano's two hands are one timeline; use the
+  clipboard to carry a passage between staves or parts. Every structural edit
+  must clamp or clear the range, and every range edit must take one snapshot.
+- **Cloud writes must name a version.** Never update a `scores` row without the
+  version the device last saw. A conflict is a UI choice, not a silent last
+  write. Keep the local copy primary and the cloud save explicit.
+- **Diagnostics are opt-in and local.** Add event names, not free text. Never put
+  a score, title, note, key, email or token in a diagnostic; use the redactor in
+  `lib/diagnostics.ts`. No default endpoint, no automatic send.
 - **Keep local persistence on one path.** The debounce, `Ctrl/Cmd+S` and the
   library all use `saveStoreToLocal`; do not add a second local writer. Cloud
   saving is the one separate, explicit writer and must stay that way.

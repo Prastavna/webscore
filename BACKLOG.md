@@ -22,10 +22,34 @@ Operational follow-ups that are not product roadmap work.
   again.
 
 - [ ] **If cloud is wanted again, recreate it deliberately.**
-  Create a new Supabase project, apply the SQL in `supabase/migrations/`,
-  configure Google OAuth, and set the two `VITE_SUPABASE_*` secrets. The
-  optional cloud code stays in the repository for this; no new sync work is
-  planned in the current horizon.
+  Create a new Supabase project, apply every migration in
+  `supabase/migrations/` (including the M5 `cloud_sync_v2` one), configure
+  Google OAuth, and set the two `VITE_SUPABASE_*` secrets. The optional cloud
+  code stays in the repository; M5 added per-score opt-in, conflict versions,
+  history restore and account export/delete, none of which has been exercised
+  against a live project yet.
+
+## M5 follow-ups
+
+- [ ] **Verify cloud sync v2 against a real Supabase project.** Apply the
+  migration, then exercise: version conflict from two tabs, overwrite/open/copy,
+  restoring an archived version, per-score opt-out, account export and the
+  `delete_my_account()` RPC. The pure version/bundle rules are unit-tested; the
+  network path is not.
+- [ ] **Decide on a remote diagnostics sink.** Usage events are local and
+  opt-in, and no endpoint ships. If activation/retention dashboards are wanted,
+  choose a privacy-respecting endpoint and document its retention. Exported
+  bundles remain the fallback.
+- [ ] **Validate the AI selection path against the live API.** Prompts, parsing,
+  bar fitting, expression merge and cost display are unit-tested; a real
+  reharmonize/simplify/fix on a piano and a drum part would confirm the model
+  follows the same-bar constraint reliably.
+- [ ] **Try a multi-hand selection workflow.** A range is deliberately one
+  staff and voice. If real piano editing makes two-lane selection painful,
+  design it rather than widening the current model opportunistically.
+- [ ] **Repeat the accessibility pass with a screen reader.** The text score
+  view, live cursor announcements, focus order and contrast tests cover the M5
+  bar, but NVDA/VoiceOver on the score and rail has not been tested.
 
 ## M4 follow-ups
 
