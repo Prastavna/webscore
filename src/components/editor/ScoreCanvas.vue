@@ -665,6 +665,17 @@ function render() {
 	const systemCount = Math.ceil(measureCount / measuresPerSystem);
 	const totalHeight = systemCount * systemHeight + 40;
 
+	// The print sheet crops this drawing into pages instead of engraving a
+	// second time, so it needs the geometry rather than the DOM's opinion of it.
+	// The count leaves out the blank measure kept for appending: a last written
+	// bar that fills a system exactly must not add an empty one to the paper.
+	el.dataset.systemHeight = String(systemHeight);
+	el.dataset.systemTop = "10";
+	el.dataset.renderWidth = String(width);
+	el.dataset.systemCount = String(
+		Math.max(1, Math.ceil(barCount(score) / measuresPerSystem)),
+	);
+
 	const renderer = new Renderer(el, Renderer.Backends.SVG);
 	renderer.resize(width, totalHeight);
 	const ctx = renderer.getContext();

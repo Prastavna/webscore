@@ -1159,6 +1159,66 @@ export function useCommands(): ComputedRef<Command[]> {
 				"concert written transposed sounding transposition pitch view clarinet horn sax",
 			run: () => settings.toggleConcertPitch(),
 		});
+		// Page setup for print and PDF. Margins and systems per page are
+		// steppers in the rail; these are the choices worth finding by name.
+		for (const page of [
+			{ size: "a4" as const, label: "A4" },
+			{ size: "letter" as const, label: "Letter" },
+		]) {
+			list.push({
+				id: `page-size-${page.size}`,
+				title: `Print on ${page.label} paper`,
+				hint:
+					store.layout.pageSize === page.size
+						? "Currently selected"
+						: "Sets the printed page size",
+				section: "Score",
+				keywords: "page paper size print pdf a4 letter",
+				run: () => store.setLayout({ pageSize: page.size }),
+			});
+		}
+		list.push(
+			{
+				id: "page-portrait",
+				title: "Print in portrait",
+				hint: store.layout.landscape
+					? "Switches the page upright"
+					: "Currently portrait",
+				section: "Score",
+				keywords: "page orientation portrait upright print pdf",
+				run: () => store.setLayout({ landscape: false }),
+			},
+			{
+				id: "page-landscape",
+				title: "Print in landscape",
+				hint: store.layout.landscape
+					? "Currently landscape"
+					: "Turns the page on its side",
+				section: "Score",
+				keywords: "page orientation landscape sideways print pdf",
+				run: () => store.setLayout({ landscape: true }),
+			},
+			{
+				id: "page-title-block",
+				title: store.layout.titleBlock
+					? "Hide the title block"
+					: "Show the title block",
+				hint: "Title and composer at the top of page 1",
+				section: "Score",
+				keywords: "page title composer heading print pdf",
+				run: () => store.setLayout({ titleBlock: !store.layout.titleBlock }),
+			},
+			{
+				id: "page-numbers",
+				title: store.layout.pageNumbers
+					? "Hide page numbers"
+					: "Show page numbers",
+				hint: "Page number at the foot of each page",
+				section: "Score",
+				keywords: "page number footer print pdf",
+				run: () => store.setLayout({ pageNumbers: !store.layout.pageNumbers }),
+			},
+		);
 		for (const example of EXAMPLES) {
 			list.push({
 				id: `example-${example.id}`,
@@ -1288,7 +1348,7 @@ export function useCommands(): ComputedRef<Command[]> {
 			{
 				id: "print",
 				title: "Print or save as PDF",
-				hint: "Choose 'Save as PDF' in the print dialog",
+				hint: "Lays the score onto pages; choose 'Save as PDF'",
 				section: "File",
 				keys: [MOD, "P"],
 				primary: true,

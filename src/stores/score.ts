@@ -24,6 +24,7 @@ import {
 	writtenTransposeFor,
 } from "@/core/instruments";
 import { kitFits } from "@/core/kits";
+import { layoutFor } from "@/core/layout";
 import {
 	normalizeScore,
 	stavesForInstrument,
@@ -41,6 +42,7 @@ import {
 	PPQ,
 	type Score,
 	type ScoreEvent,
+	type ScoreLayout,
 	type Staff,
 	newId,
 	partEvents,
@@ -418,6 +420,10 @@ export const useScoreStore = defineStore("score", {
 		 */
 		hasNotes(state): boolean {
 			return state.score.parts.some((part) => partEvents(part).length > 0);
+		},
+		/** The print page setup, with the defaults filled in. */
+		layout(state) {
+			return layoutFor(state.score);
 		},
 		/** Whether the copy on this device is behind the screen. */
 		hasUnsavedChanges(state): boolean {
@@ -1928,6 +1934,29 @@ export const useScoreStore = defineStore("score", {
 		setKeyFifths(fifths: number) {
 			this.snapshot("Change the key");
 			this.score.keyFifths = fifths;
+		},
+
+		/**
+		 * Change the page setup.
+		 *
+		 * The layout is a fact about the piece — a file that printed on A4
+		 * should print on A4 again — so it is an undoable edit with the score,
+		 * not a browser preference. Persistence needs no second path: autosave
+		 * already stores whatever the score holds. Fields set to undefined are
+		 * dropped rather than stored, so a control that is reset leaves no
+		 * trace in the file.
+		 */
+		setLayout(patch: Partial<ScoreLayout>) {
+			const current = (this.score.layout ?? {}) as Record<string, unknown>;
+			const next: Record<string, unknown> = { ...current };
+			for (const [key, value] of Object.entries(patch)) {
+				if (value === undefined) delete next[key];
+				else next[key] = value;
+			}
+			if (JSON.stringify(next) === JSON.stringify(current)) return;
+			this.snapshot("Change the page layout");
+			this.score.layout =
+				Object.keys(next).length > 0 ? (next as ScoreLayout) : undefined;
 		},
 	},
 });

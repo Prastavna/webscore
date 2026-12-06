@@ -12,6 +12,7 @@ import { exportMusicXml, importMusicXml } from "@/core/musicxml";
 import { exportMidi, importMidi } from "@/core/smf";
 import { exportWebscore, importWebscore } from "@/core/webscore";
 import { exportPng, exportSvg } from "@/lib/export-image";
+import { clearPrintPages, preparePrintPages } from "@/lib/print-sheet";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
@@ -198,10 +199,26 @@ export function useScoreActions() {
 	 * Print is also the PDF export: every browser's dialog offers "Save as
 	 * PDF", and that keeps pagination and fonts in the browser's hands rather
 	 * than in a PDF library that would have to re-engrave the score.
+	 *
+	 * The score is already drawn on screen; the sheet clones it and crops one
+	 * system-boundary page per sheet box, so the browser paginates real pages
+	 * rather than slicing a staff in half. The sheet is hidden on screen and
+	 * removed once the dialog closes (or on the next attempt, if a browser
+	 * never fires `afterprint`).
 	 */
 	function downloadPdf() {
+		if (!preparePrintPages(store.score)) {
+			toast.error("The score is still being drawn — try again in a moment.");
+			return;
+		}
+		const clear = () => {
+			window.removeEventListener("afterprint", clear);
+			clearPrintPages();
+		};
+		window.addEventListener("afterprint", clear, { once: true });
 		toast.info("Choose 'Save as PDF' in the print dialog");
-		// One tick so the toast paints before the modal dialog blocks the page.
+		// One tick so the page and the toast paint before the modal dialog
+		// blocks the window.
 		window.setTimeout(() => window.print(), 150);
 	}
 

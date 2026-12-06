@@ -707,6 +707,50 @@ function commitMeasureTempo(e: Event) {
 	const tempo = currentMark.value?.tempo;
 	input.value = tempo !== undefined ? String(tempo) : "";
 }
+
+// ----- page -----
+// Print reads the same drawing the screen shows, cropped into pages. These
+// controls describe the paper, not the music, so they sit together and stay
+// out of the way of writing notes.
+
+function setPageSize(e: Event) {
+	const value = (e.target as HTMLSelectElement).value;
+	store.setLayout({ pageSize: value === "letter" ? "letter" : "a4" });
+}
+
+function setOrientation(e: Event) {
+	const landscape = (e.target as HTMLSelectElement).value === "landscape";
+	store.setLayout({ landscape });
+}
+
+/** A typed number, kept inside the range the layout can honour. */
+function clampNumber(input: HTMLInputElement, min: number, max: number) {
+	const value = Math.round(Number(input.value));
+	if (!Number.isFinite(value)) return null;
+	return Math.min(max, Math.max(min, value));
+}
+
+function commitMargin(e: Event) {
+	const input = e.target as HTMLInputElement;
+	const margin = clampNumber(input, 0, 200);
+	if (margin !== null) store.setLayout({ margin });
+	input.value = String(store.layout.margin);
+}
+
+function commitSystemsPerPage(e: Event) {
+	const input = e.target as HTMLInputElement;
+	const systemsPerPage = clampNumber(input, 1, 12);
+	if (systemsPerPage !== null) store.setLayout({ systemsPerPage });
+	input.value = String(store.layout.systemsPerPage);
+}
+
+function setTitleBlock(e: Event) {
+	store.setLayout({ titleBlock: (e.target as HTMLInputElement).checked });
+}
+
+function setPageNumbers(e: Event) {
+	store.setLayout({ pageNumbers: (e.target as HTMLInputElement).checked });
+}
 </script>
 
 <template>
@@ -1332,6 +1376,90 @@ function commitMeasureTempo(e: Event) {
 				/>
 				<span class="text-[10px] text-ink-3">BPM at this bar</span>
 			</label>
+		</section>
+
+		<!-- Page: how the printed sheet is laid out. The editor keeps its one
+		     continuous scroll; these are facts about the paper. -->
+		<section class="min-w-[13rem] lg:min-w-0">
+			<h2 class="stamp mb-1.5">Page</h2>
+			<div class="grid grid-cols-2 gap-1">
+				<label class="block">
+					<span class="field-label">Size</span>
+					<select
+						:value="store.layout.pageSize"
+						class="field w-full text-[11px]"
+						aria-label="Page size"
+						@change="setPageSize"
+					>
+						<option value="a4">A4</option>
+						<option value="letter">Letter</option>
+					</select>
+				</label>
+				<label class="block">
+					<span class="field-label">Orientation</span>
+					<select
+						:value="store.layout.landscape ? 'landscape' : 'portrait'"
+						class="field w-full text-[11px]"
+						aria-label="Page orientation"
+						@change="setOrientation"
+					>
+						<option value="portrait">Portrait</option>
+						<option value="landscape">Landscape</option>
+					</select>
+				</label>
+				<label class="block">
+					<span class="field-label">Margin</span>
+					<span class="flex items-center gap-1">
+						<input
+							type="number"
+							min="0"
+							max="200"
+							step="1"
+							:value="store.layout.margin"
+							class="field numeral w-14 text-[11px]"
+							aria-label="Page margin in pixels"
+							@change="commitMargin"
+							@keydown.enter.prevent="commitMargin"
+						/>
+						<span class="text-[10px] text-ink-3">px</span>
+					</span>
+				</label>
+				<label class="block">
+					<span class="field-label">Systems / page</span>
+					<input
+						type="number"
+						min="1"
+						max="12"
+						step="1"
+						:value="store.layout.systemsPerPage"
+						class="field numeral w-14 text-[11px]"
+						aria-label="Systems per page"
+						@change="commitSystemsPerPage"
+						@keydown.enter.prevent="commitSystemsPerPage"
+					/>
+				</label>
+			</div>
+			<div class="mt-1.5 flex flex-wrap gap-x-2 gap-y-1">
+				<label class="flex items-center gap-1 text-[11px] text-ink-2">
+					<input
+						type="checkbox"
+						:checked="store.layout.titleBlock"
+						@change="setTitleBlock"
+					/>
+					Title block
+				</label>
+				<label class="flex items-center gap-1 text-[11px] text-ink-2">
+					<input
+						type="checkbox"
+						:checked="store.layout.pageNumbers"
+						@change="setPageNumbers"
+					/>
+					Page numbers
+				</label>
+			</div>
+			<button class="btn mt-1.5 w-full text-[11px]" @click="actions.print()">
+				Print / Save as PDF
+			</button>
 		</section>
 
 		<!-- What the next keystroke writes -->
