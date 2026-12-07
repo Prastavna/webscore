@@ -13,9 +13,26 @@ export const isCloudConfigured: boolean = Boolean(
 
 const NOT_CONFIGURED = "Cloud sync is not configured in this build.";
 
+/**
+ * Browser auth settings.
+ *
+ * The implicit grant delivers a session in the URL fragment, so any page that
+ * can put a valid `#access_token` on the app's URL can sign the browser in as
+ * whoever minted it. PKCE keeps a verifier in this browser and requires the
+ * callback to carry a code this browser started the flow for, which is the
+ * binding implicit mode does not have.
+ */
+export const SUPABASE_AUTH_OPTIONS = {
+	flowType: "pkce",
+	detectSessionInUrl: true,
+	persistSession: true,
+} as const;
+
 export const supabase: SupabaseClient | null =
 	supabaseUrl && supabaseAnonKey
-		? createClient(supabaseUrl, supabaseAnonKey)
+		? createClient(supabaseUrl, supabaseAnonKey, {
+				auth: SUPABASE_AUTH_OPTIONS,
+			})
 		: null;
 
 /**
