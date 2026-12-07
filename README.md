@@ -126,6 +126,8 @@ invariants that are easy to break.
 
 ## License
 
+Copyright © 2026 Prastavna.
+
 WebScore is free software under the [GNU Affero General Public License,
 version 3 only](LICENSE). You may run, study, change and share it under those
 terms. Third-party components keep their own licenses; see
