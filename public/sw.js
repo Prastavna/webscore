@@ -144,14 +144,17 @@ self.addEventListener("fetch", (event) => {
 				})
 				.catch(async () => {
 					const cache = await caches.open(SHELL_CACHE);
-					return (await cache.match(`${BASE}index.html`)) ?? Response.error();
+					return (
+						(await cache.match(`${BASE}index.html`, { ignoreVary: true })) ??
+						Response.error()
+					);
 				}),
 		);
 		return;
 	}
 
 	event.respondWith(
-		caches.match(request).then((cached) => {
+		caches.match(request, { ignoreVary: true }).then((cached) => {
 			if (cached) return cached;
 			return fetch(request)
 				.then((response) => {
