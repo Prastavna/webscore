@@ -964,7 +964,10 @@ not broken.
   timestamps, a `version` and a per-score `sync_enabled` flag; RLS gives each
   user select/insert/update/delete policies scoped to `auth.uid()`. A trigger
   maintains `updated_at`. A second migration adds `public.score_versions` and a
-  before-update trigger that archives the old row and increments `version`.
+  before-update trigger that archives the old row and increments `version`. A
+  third binds version rows to a score the caller owns, fails loudly when a
+  foreign row occupies the slot, prunes history past 200 versions, and caps a
+  stored score at 2 MB.
 - `delete_my_account()` is a `security definer` SQL function scoped to
   `auth.uid()`; the browser's anon key cannot delete from `auth.users`, but this
   function can delete only the caller and cascades to scores and versions.
