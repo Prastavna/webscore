@@ -752,3 +752,10 @@ covers a deployed front end. And it drops `output_config`, so structured outputs
 are not enforced there; the system prompt states the JSON contract as well, and
 `extractJson` tolerates a fenced or wrapped reply, which is what makes one code
 path work against both endpoints.
+
+## License
+
+WebScore is free software under the [GNU Affero General Public License,
+version 3 only](LICENSE). You may run, study, change and share it under those
+terms. Third-party components keep their own licenses; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

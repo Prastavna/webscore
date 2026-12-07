@@ -5,6 +5,9 @@ usable with no account, no backend and no network, and should keep the notation
 math deterministic. This document covers setup, checks, conventions and the
 invariants that are easy to break.
 
+By contributing, you agree that your contribution is licensed under the
+project's [GNU Affero General Public License, version 3](LICENSE).
+
 ## Prerequisites
 
 - **Bun** is the declared package manager (`devEngines` pins `1.3.14`; Vite+
