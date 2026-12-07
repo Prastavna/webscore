@@ -6,18 +6,13 @@
 // for the hashed assets and fonts that make that page work.
 //
 // Deliberately not cached: Supabase, Anthropic and anything else outside the
-// app origin or the font hosts. Those are requests the person made on purpose,
-// and a stale score row or API reply is worse than an offline failure.
+// app origin. Those are requests the person made on purpose, and a stale score
+// row or API reply is worse than an offline failure.
 
 const SHELL_CACHE = "webscore-shell-v1";
-const FONT_HOSTS = new Set([
-	"fonts.googleapis.com",
-	"fonts.gstatic.com",
-]);
 
 const BASE = new URL("./", self.location).pathname;
-const FONT_CSS =
-	"https://fonts.googleapis.com/css2?family=Bodoni+Moda:opsz,wght@6..96,500;6..96,700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap";
+const FONT_CSS = `${BASE}fonts/fonts.css`;
 const SHELL = [
 	BASE,
 	`${BASE}index.html`,
@@ -25,6 +20,7 @@ const SHELL = [
 	`${BASE}logo.svg`,
 	`${BASE}icon-192.png`,
 	`${BASE}icon-512.png`,
+	`${BASE}fonts/fonts.css`,
 ];
 
 self.addEventListener("install", (event) => {
@@ -90,24 +86,18 @@ self.addEventListener("install", (event) => {
 			} catch {
 				// The shell is still cached; a later online visit fills the rest.
 			}
-			// The page uses real typefaces; without them offline still works, but
-			// caching the CSS and the files it names keeps the page looking right.
+			// The typefaces are part of the app now. Cache the CSS and every font
+			// file it names so the first offline reload keeps its typography.
 			try {
 				const css = await fetch(FONT_CSS, { cache: "no-cache" });
 				if (css.ok) {
 					const text = await css.text();
-					await cache.put(FONT_CSS, new Response(text, { headers: css.headers }));
-					const fontUrls = [
-						...text.matchAll(/url\((https:\/\/[^)]+)\)/g),
-					].map((match) => match[1]);
+					const fontUrls = [...text.matchAll(/url\(([^)]+)\)/g)]
+						.map((match) => match[1].replace(/["']/g, ""))
+						.filter((url) => !url.startsWith("data:"))
+						.map((url) => new URL(url, self.location.origin + FONT_CSS).href);
 					await Promise.all(
-						fontUrls.map((url) =>
-							fetch(url)
-								.then((response) =>
-									response.ok ? cache.put(url, response) : undefined,
-								)
-								.catch(() => undefined),
-						),
+						fontUrls.map((url) => cache.add(url).catch(() => undefined)),
 					);
 				}
 			} catch {
@@ -138,9 +128,7 @@ self.addEventListener("fetch", (event) => {
 	const request = event.request;
 	if (request.method !== "GET") return;
 	const url = new URL(request.url);
-	const sameOrigin = url.origin === self.location.origin;
-	const font = FONT_HOSTS.has(url.hostname);
-	if (!sameOrigin && !font) return;
+	if (url.origin !== self.location.origin) return;
 
 	// A page load asks the network first: a deploy that changed the hashed
 	// assets must reach the person, not be pinned to an old shell forever.

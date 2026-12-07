@@ -14,14 +14,15 @@ const RUBRIC = "#c1272d";
 const RUBRIC_RGB = "rgb(193, 39, 45)";
 
 /** Bravura draws the notes; Bravura Text draws words inside the staves. */
+const BASE = import.meta.env.BASE_URL || "/";
 const FONT_SOURCES = [
 	{
 		family: "Bravura",
-		url: "https://cdn.jsdelivr.net/npm/@vexflow-fonts/bravura/bravura.woff2",
+		url: `${BASE}fonts/bravura.woff2`,
 	},
 	{
 		family: "Bravura Text",
-		url: "https://cdn.jsdelivr.net/npm/@vexflow-fonts/bravuratext/bravuratext.woff2",
+		url: `${BASE}fonts/bravuratext.woff2`,
 	},
 ];
 

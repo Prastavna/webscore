@@ -64,12 +64,13 @@ do:
   page URL and user agent in this browser. Emails, API-key-like strings and
   bearer tokens are redacted before storage. They leave only through your own
   **Export** or **Send now** action.
-- **Third-party assets.** The app loads Google Fonts, sampled instrument kits
-  (from the soundfont/drum-machine hosts named in `README.md`), and the Bravura
-  fonts used when making a PNG. Those hosts see a normal asset request. The
-  service worker caches the app shell, its chunks and the fonts it can fetch;
-  sample kits keep their own cache. The Basic Pitch model is served with the
-  app, not fetched from a third party.
+- **Third-party assets.** The app loads sampled instrument kits from the
+  soundfont/drum-machine hosts named in `docs/sound.md`. Those hosts see a
+  normal asset request. The typefaces (Bodoni Moda, IBM Plex Mono, IBM Plex
+  Sans, Bravura and Bravura Text) are served with the app from its own origin,
+  not from a font CDN. The service worker caches the app shell, its chunks and
+  its fonts; sample kits keep their own cache. The Basic Pitch model is served
+  with the app, not fetched from a third party.
 - **Your own file downloads and print** are created in the browser; they are
   not uploaded. That includes `.webscore`, MusicXML (with its lyrics, tunings,
   voices, transposition, expression, chord symbols and form), MIDI, WAV, SVG,
@@ -108,8 +109,8 @@ export, copy or clear it.
 - A hosted AI key and a server-side proxy are deliberately absent, so a
   compromised key is yours to revoke rather than a project secret to rotate.
 - A production build installs a service worker and caches the app shell, chunks
-  and fonts, so a reload with no network can open the editor. Sample kits are
-  cached as they are used; AI, cloud and uncached samples still need the
+  and self-hosted fonts, so a reload with no network can open the editor. Sample
+  kits are cached as they are used; AI, cloud and uncached samples still need the
   network. Offline install/caching has been validated in Chromium; Firefox and
   Safari behaviour is not guaranteed.
 - Local data lives in one browser profile on one device. It does not sync

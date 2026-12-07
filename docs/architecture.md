@@ -531,9 +531,9 @@ validated, and the sheet is removed on `afterprint`.
 `lib/export-image.ts` clones the rendered SVG, resizes it to its natural
 on-screen size, paints a white background, replaces selection red with ink, and
 either writes the SVG or draws it into a canvas for a 2× PNG. The PNG embeds
-the Bravura/Bravura Text fonts as data URLs so it renders without the page's
-fonts; a failed font fetch degrades to fallback glyphs rather than failing the
-export. The masthead/title block is not inside the SVG, so it is not in an SVG
+the self-hosted Bravura/Bravura Text fonts as data URLs so it renders without
+the page's fonts; a failed font fetch degrades to fallback glyphs rather than
+failing the export. The masthead/title block is not inside the SVG, so it is not in an SVG
 or PNG export.
 
 ## Playback and sound
@@ -926,18 +926,19 @@ step is always kept.
 ### Offline shell
 
 `public/sw.js` is registered only in a production build, with the app's base
-path as its scope. It caches the index, manifest and icons; then, on install, it
-reads `asset-manifest.json` (emitted by `build.manifest` in `vite.config.ts`)
-and caches every chunk, including the lazily imported editor and crash screen.
-It also caches the Google Fonts CSS and the font files that CSS names, so an
-offline page keeps its typography when the network is gone.
+path as its scope. It caches the index, manifest, icons and the self-hosted font
+CSS; then, on install, it reads `asset-manifest.json` (emitted by
+`build.manifest` in `vite.config.ts`) and caches every chunk, including the
+lazily imported editor and crash screen. It also reads the font CSS and caches
+every font file it names, so an offline page keeps its typography when the
+network is gone.
 
 A navigation request is network-first with the cached index as the fallback, so
 a new deploy is picked up when online. Hashed assets and fonts are cache-first.
 The worker deliberately ignores Supabase, Anthropic and anything outside the
-app origin or the font hosts: a stale remote reply is worse than an offline
-failure. Scores and samples were already local in IndexedDB and CacheStorage;
-the service worker is only the application shell.
+app origin: a stale remote reply is worse than an offline failure. Scores and
+samples were already local in IndexedDB and CacheStorage; the service worker is
+only the application shell.
 
 A cloud save that fails while the browser reports no connection sets the
 runtime `cloudDirty` flag. `App.vue` listens for `online` and calls
