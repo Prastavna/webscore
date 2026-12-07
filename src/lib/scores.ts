@@ -31,6 +31,18 @@ export interface CloudVersionMeta {
 const NOT_CONFIGURED =
 	"Cloud sync is not configured in this build. Scores are saved on this device.";
 
+/** The same ceiling the database check enforces, applied before the request. */
+export const MAX_CLOUD_SCORE_BYTES = 2 * 1024 * 1024;
+
+function assertScoreSize(score: Score): void {
+	const bytes = new TextEncoder().encode(JSON.stringify(score)).length;
+	if (bytes > MAX_CLOUD_SCORE_BYTES) {
+		throw new Error(
+			`This score is ${(bytes / 1024 / 1024).toFixed(1)} MB — the cloud limit is ${MAX_CLOUD_SCORE_BYTES / 1024 / 1024} MB.`,
+		);
+	}
+}
+
 /**
  * Cloud calls are only reachable when the build has a backend. Throwing a
  * readable error here keeps every caller's existing try/catch useful without
@@ -102,6 +114,7 @@ export async function fetchCloudScore(id: string): Promise<CloudScoreRecord> {
 export async function createCloudScore(
 	score: Score,
 ): Promise<{ id: string; version: number; updatedAt: string }> {
+	assertScoreSize(score);
 	const { data, error } = await requireClient()
 		.from("scores")
 		.insert({
@@ -129,6 +142,7 @@ export async function updateCloudScore(
 	score: Score,
 	expectedVersion: number,
 ): Promise<{ version: number; updatedAt: string }> {
+	assertScoreSize(score);
 	const { data, error } = await requireClient()
 		.from("scores")
 		.update({
@@ -143,12 +157,17 @@ export async function updateCloudScore(
 	if (error) throw new Error(error.message);
 	if (!data) {
 		const meta = await getCloudScoreMeta(id);
+		if (!meta) {
+			// The row is gone (deleted here or in another session). Do not invent
+			// a newer version for a conflict dialog that cannot act on it.
+			throw new Error("That cloud copy is no longer in your account.");
+		}
 		throw new CloudConflictError({
 			scoreId: id,
 			expectedVersion,
-			serverVersion: meta?.version ?? expectedVersion + 1,
-			serverUpdatedAt: meta?.updatedAt ?? new Date().toISOString(),
-			title: meta?.title ?? score.title,
+			serverVersion: meta.version,
+			serverUpdatedAt: meta.updatedAt,
+			title: meta.title,
 		});
 	}
 	const row = data as { version: number; updated_at: string };
@@ -165,8 +184,16 @@ export async function overwriteCloudScore(
 }
 
 export async function deleteCloudScore(id: string): Promise<void> {
-	const { error } = await requireClient().from("scores").delete().eq("id", id);
+	const { data, error } = await requireClient()
+		.from("scores")
+		.delete()
+		.eq("id", id)
+		.select("id");
 	if (error) throw new Error(error.message);
+	if (!data || data.length === 0) {
+		// "deleted", "not mine" and "already gone" must not all report success.
+		throw new Error("That cloud copy was not found in your account.");
+	}
 }
 
 /** Turn a score's cloud copy on or off without deleting its data. */
@@ -188,7 +215,10 @@ export async function listCloudVersions(
 		.from("score_versions")
 		.select("id, version, title, created_at")
 		.eq("score_id", scoreId)
-		.order("version", { ascending: false });
+		.order("version", { ascending: false })
+		// The trigger prunes to the same window; the limit keeps a long-lived
+		// row from returning an unbounded list in one response.
+		.limit(200);
 	if (error) throw new Error(error.message);
 	return (data ?? []).map((row) => ({
 		id: row.id as string,
