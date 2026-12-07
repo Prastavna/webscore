@@ -1070,9 +1070,12 @@ programming errors.
 - `.github/workflows/ci.yml` runs on pull requests and non-`main` pushes:
   `vp install`, `vp check`, `vp test run`, `vp run build`, install Chromium,
   `playwright test`, and upload the report on failure.
-- `.github/workflows/deploy.yml` runs only on `main` (or manually), builds with
-  `BASE_PATH` from `actions/configure-pages`, injects the optional Supabase
-  env, and deploys `dist` to GitHub Pages.
+- `.github/workflows/deploy.yml` runs only on `main`, including for manual
+  dispatches; a dispatch from another ref skips both jobs. It re-runs `vp check`
+  and `vp test run` on the merge result, builds with `BASE_PATH` from
+  `actions/configure-pages`, injects the optional Supabase env, and deploys
+  `dist` to GitHub Pages. Only the deploy job holds `pages: write` and
+  `id-token: write`.
 
 ## Extension rules
 
