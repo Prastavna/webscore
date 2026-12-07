@@ -14,10 +14,14 @@
 		"test:e2e": "playwright test"
 	},
 	"dependencies": {
-		"@anthropic-ai/sdk": "^0.115.0",
+		"@ai-sdk/anthropic": "^4.0.27",
+		"@ai-sdk/google": "^4.0.31",
+		"@ai-sdk/openai": "^4.0.27",
+		"@ai-sdk/openai-compatible": "^3.0.20",
 		"@spotify/basic-pitch": "^1.0.1",
 		"@supabase/supabase-js": "^2.49.4",
 		"@tailwindcss/vite": "^4.3.3",
+		"ai": "^7.0.48",
 		"class-variance-authority": "^0.7.1",
 		"clsx": "^2.1.1",
 		"lucide-vue-next": "^0.501.0",

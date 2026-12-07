@@ -58,10 +58,11 @@ Chart view shows a lead sheet or a bar-by-bar chord chart with verse-1 lyrics. I
 	{
 		id: "ai",
 		title: "AI with your own key",
-		keywords: "ai claude byok key compose selection reharmonize simplify",
-		body: `WebScore has no hosted AI. Add an Anthropic key in Settings or the AI panel. The key is stored in this browser (or this tab only) and sent straight to Anthropic or the base URL you name.
+		keywords:
+			"ai provider byok key compose selection reharmonize simplify openai anthropic gemini ollama",
+		body: `WebScore has no hosted AI. Choose a provider and model in Settings or the AI panel, then add your key. Settings are stored in this browser (or this tab only) and requests go straight to the provider or the base URL you name.
 
-Ctrl/Cmd+Shift+A edits the selected passage: reharmonize, simplify the rhythm, continue a phrase, fix a transcription, vary a drum groove, suggest lyric stresses or a voicing. The dialog shows the passage, a preview and an approximate cost before you accept. Accepting is one undo step.
+Ctrl/Cmd+Shift+A edits the selected passage: reharmonize, simplify the rhythm, continue a phrase, fix a transcription, vary a drum groove, suggest lyric stresses or a voicing. The dialog shows the passage, a preview and an approximate token count before you accept. Accepting is one undo step.
 
 AI never receives the whole score unless you ask it to compose one.`,
 	},

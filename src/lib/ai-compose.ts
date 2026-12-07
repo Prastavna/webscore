@@ -6,6 +6,7 @@
 // audio-driven path.
 
 import { getInstrument } from "@/core/instruments";
+import type { AiProviderConfig } from "@/lib/ai-provider";
 import { NOTATION_GUIDE, type ScoreResult, requestScore } from "@/lib/ai-score";
 
 export type { ScoreResult } from "@/lib/ai-score";
@@ -15,9 +16,8 @@ export interface ComposeRequest {
 	/** Empty lets the model choose the line-up itself. */
 	instrumentIds: string[];
 	bars: number;
-	apiKey: string;
-	/** Anthropic by default; set to reach a local proxy. */
-	baseUrl: string;
+	/** Provider, model, endpoint and key selected in the AI settings. */
+	config: AiProviderConfig;
 	signal?: AbortSignal;
 }
 
@@ -60,8 +60,7 @@ export async function compose(request: ComposeRequest): Promise<ScoreResult> {
 	return requestScore({
 		system: SYSTEM_PROMPT,
 		user: buildUserPrompt(request),
-		apiKey: request.apiKey,
-		baseUrl: request.baseUrl,
+		config: request.config,
 		instrumentIds: request.instrumentIds,
 		signal: request.signal,
 	});

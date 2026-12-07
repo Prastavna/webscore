@@ -15,7 +15,7 @@
 > - **Local-first** is a product principle, not just a storage choice: no
 >   account required, no upload required, offline by default, cloud optional.
 > - **Free + BYOK** for AI. No paid tier, billing, or monetization work in this
->   horizon. **Every AI path uses the user's key**; no hosted Anthropic key.
+>   horizon. **Every AI path uses the user's key**; no hosted provider key.
 > - **Instrument order:** piano (grand staff) → drums → voice/lyrics → winds,
 >   strings, and transposing instruments.
 > - **Distribution order:** export a file and send it. **Share links are not in
@@ -233,7 +233,7 @@ are out of scope.
 ### Bet 5 — "BYOK AI as an editor" (differentiation, zero server cost)
 **Outcome:** AI composes, transcribes, and plans arrangements with the user's
 key, and later edits a selection with preview and one-step undo. No hosted
-Anthropic key and no unauthenticated proxy.
+provider key and no unauthenticated proxy.
 
 **Explicit non-goals:** paid tier/billing, share links, real-time collaboration,
 a plugin marketplace, a native mobile app, full engraving parity, and a public
@@ -456,7 +456,7 @@ Instrumentation must be **opt-in**, minimal, and documented.
   strings, transposition.
 - **Storage:** local-first; cloud sync is optional and later.
 - **AI:** BYOK everywhere; retire the hosted `arrange-score` function; no
-  hosted Anthropic key.
+  hosted provider key.
 - **Distribution:** export a file and send it; no share links in this horizon.
 - **Monetization:** none planned for now.
 - **Print/PDF bar:** bandmate-ready, not publication engraving. M3 lays the

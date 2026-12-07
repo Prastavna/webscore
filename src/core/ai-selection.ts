@@ -245,16 +245,15 @@ export function parseSelectionNotation(
 	};
 }
 
-/** A rough USD estimate from characters, labelled as an estimate in the UI. */
+/** A rough input/output token estimate from characters; the UI calls it that. */
 export function estimateSelectionCost(
 	system: string,
 	user: string,
 	maxOutputTokens = 2000,
-): { inputTokens: number; outputTokens: number; usd: number } {
+): { inputTokens: number; outputTokens: number } {
 	const inputTokens = Math.ceil((system.length + user.length) / 4);
 	const outputTokens = Math.min(maxOutputTokens, 1200);
-	// Published Opus rates at the time this path was written. The figure is
-	// deliberately rough; the dialog calls it an estimate, not a bill.
-	const usd = (inputTokens / 1_000_000) * 15 + (outputTokens / 1_000_000) * 75;
-	return { inputTokens, outputTokens, usd };
+	// Token counts only: price varies by provider and model, and the dialog
+	// cannot know which one is selected without duplicating provider tables.
+	return { inputTokens, outputTokens };
 }

@@ -16,9 +16,9 @@ was detected, never the recording.
 | Decode → mono 22050 Hz | Browser (`OfflineAudioContext`) | `src/core/audio.ts` |
 | Audio → note events | Browser ([Basic Pitch](https://github.com/spotify/basic-pitch-ts) on TensorFlow.js) | `src/core/transcribe.ts` |
 | Audio → drum hits | Browser, band-wise onset detection + timbre classifier | `src/core/drums.ts` |
-| Arrangement decisions | Claude, called from the page with your key *(optional)* | `src/lib/ai-arrange.ts` |
+| Arrangement decisions | Selected provider, called from the page with your key *(optional)* | `src/lib/ai-arrange.ts` |
 | Notes + hits → `Score` | Browser, deterministic | `src/core/arrange.ts` |
-| *or* detected notes → notation | Claude, called from the page with your key *(optional)* | `src/lib/ai-transcribe.ts` |
+| *or* detected notes → notation | Selected provider, called from the page with your key *(optional)* | `src/lib/ai-transcribe.ts` |
 | Notation → `Score` | Browser, deterministic | `src/core/ai-notation.ts` |
 
 Selecting only a drum kit skips the pitch model entirely — it is the slow half of
@@ -32,12 +32,12 @@ different things here.
 | Mode | What the model decides | Needs |
 | --- | --- | --- |
 | **Built-in arranger only** | Nothing — no request is made | — |
-| **AI arranges** | Key, time signature, tempo, part roles, octave placement, title. Never notes. | Your own API key |
-| **AI writes the notation** | The notes themselves, rewritten from the detected material | Your own API key |
+| **AI arranges** | Key, time signature, tempo, part roles, octave placement, title. Never notes. | Your own provider key |
+| **AI writes the notation** | The notes themselves, rewritten from the detected material | Your own provider key |
 
 **AI arranges** is the original behaviour: all note math stays deterministic, so
 a bad response can shift a part by an octave but cannot invent pitches. It uses
-the same in-browser BYOK call as the other AI paths; with no key entered, or if
+the same in-browser BYOK call as the other AI paths; with no provider configured, or if
 the request fails, transcription falls back to the built-in analysis and carries
 on.
 
@@ -53,9 +53,9 @@ A fidelity control decides how far it may go:
 - **Cleaned up** *(default)* — same music, notated the way someone would write it.
 - **Arranged** — treat the detection as source material and re-voice it idiomatically.
 
-Two things to be clear about. **Claude never hears the audio** — the Messages API
-has no audio content block, so the model reads the *detectors' output*, never the
-recording; the result is bounded by how good the detection was. And the note math
+Two things to be clear about. **The model never hears the audio** — WebScore sends
+the *detectors' output* as text, never the recording; the result is bounded by how
+good the detection was. And the note math
 is still not the model's job: it emits the same notation strings as the compose
 path and `src/core/ai-notation.ts` owns every tick.
 

@@ -3,30 +3,33 @@
 // audio). Both send the same notation contract and get parsed the same way —
 // only the framing differs.
 //
-// Requests go straight from the page to Anthropic, or to a configured base URL.
-// There is no WebScore server in this path; see `src/stores/ai-key.ts`.
-
-import type Anthropic from "@anthropic-ai/sdk";
+// Requests go straight from the page to the provider selected in settings.
+// There is no WebScore server in this path; see `src/stores/ai-key.ts` and
+// `src/lib/ai-provider.ts`.
 
 import { type NotationPart, parseNotation } from "@/core/ai-notation";
-import { INSTRUMENTS, getInstrument } from "@/core/instruments";
+import { INSTRUMENTS } from "@/core/instruments";
 import type { Score, TimeSignature } from "@/core/model";
 import { midiToName } from "@/core/pitch";
+import {
+	type AiProviderConfig,
+	describeAiError,
+	resolveLanguageModel,
+} from "@/lib/ai-provider";
 
-type Sdk = typeof import("@anthropic-ai/sdk");
+type AiSdk = typeof import("ai");
 
-const MODEL = "claude-opus-5";
 const INSTRUMENT_IDS = INSTRUMENTS.map((i) => i.id);
 const VALID_BEAT_VALUES = [2, 4, 8];
 
 /**
- * The SDK is ~170 KB and most sessions never call it, so it is fetched on first
- * use rather than shipped in the entry chunk — same reason the transcription
- * model is loaded lazily.
+ * The AI SDK and the provider packages are imported on first use. Most
+ * sessions never call them, so the editor's entry chunk stays small — the same
+ * reason the transcription model is loaded lazily.
  */
-let sdkPromise: Promise<Sdk> | null = null;
-function loadSdk(): Promise<Sdk> {
-	sdkPromise ??= import("@anthropic-ai/sdk");
+let sdkPromise: Promise<AiSdk> | null = null;
+function loadSdk(): Promise<AiSdk> {
+	sdkPromise ??= import("ai");
 	return sdkPromise;
 }
 
@@ -41,12 +44,11 @@ export interface ScoreResult {
 export interface ScoreRequest {
 	system: string;
 	user: string;
-	apiKey: string;
-	/** Anthropic by default; set to reach a local proxy. */
-	baseUrl: string;
+	/** Provider, model, endpoint and key selected in the AI settings. */
+	config: AiProviderConfig;
 	/** Used only to warn when the model ignored the requested line-up. */
 	instrumentIds: string[];
-	/** Streaming keeps a long multi-part score under the SDK's HTTP timeout. */
+	/** Streaming keeps a long multi-part score from timing out. */
 	maxTokens?: number;
 	/**
 	 * Parse the notation against this time signature regardless of what the
@@ -56,74 +58,6 @@ export interface ScoreRequest {
 	forceTimeSig?: TimeSignature;
 	signal?: AbortSignal;
 }
-
-/**
- * Numeric bounds are expressed as enums where they matter — structured outputs
- * do not support `minimum`/`maximum`, so a plain integer would be unconstrained.
- */
-const SCHEMA = {
-	type: "object",
-	properties: {
-		title: { type: "string", description: "Short title, 2-5 words." },
-		composer: {
-			type: "string",
-			description: "Leave as an empty string unless one is known.",
-		},
-		tempo: {
-			type: "integer",
-			description: "Quarter notes per minute, between 40 and 220.",
-		},
-		timeSig: {
-			type: "object",
-			properties: {
-				beats: { type: "integer", enum: [2, 3, 4, 5, 6, 7, 9, 12] },
-				beatValue: { type: "integer", enum: [2, 4, 8] },
-			},
-			required: ["beats", "beatValue"],
-			additionalProperties: false,
-		},
-		keyFifths: {
-			type: "integer",
-			enum: [-4, -3, -2, -1, 0, 1, 2, 3, 4],
-			description: "Key signature as a position on the circle of fifths.",
-		},
-		parts: {
-			type: "array",
-			description: "One entry per instrument in the piece.",
-			items: {
-				type: "object",
-				properties: {
-					instrumentId: { type: "string", enum: [...INSTRUMENT_IDS] },
-					name: {
-						type: "string",
-						description: "Staff name, e.g. 'Lead Guitar'.",
-					},
-					notation: {
-						type: "string",
-						description:
-							"The part written in the bar notation described in the system prompt.",
-					},
-				},
-				required: ["instrumentId", "name", "notation"],
-				additionalProperties: false,
-			},
-		},
-		notes: {
-			type: "string",
-			description: "One sentence on the musical choices you made.",
-		},
-	},
-	required: [
-		"title",
-		"composer",
-		"tempo",
-		"timeSig",
-		"keyFifths",
-		"parts",
-		"notes",
-	],
-	additionalProperties: false,
-} as const;
 
 function instrumentCatalogue(): string {
 	return INSTRUMENTS.map((instrument) => {
@@ -178,77 +112,83 @@ Reply with a single JSON object and nothing else — no prose around it and no m
  "parts": [{"instrumentId": string, "name": string, "notation": string}],
  "notes": string}
 
-Structured outputs enforce this shape when the endpoint supports them; the
-instruction is here because a proxy may not.`;
+Prompt instructions are the portable contract: not every provider supports
+native structured outputs, so the shape is written out here and validated
+afterwards.`;
 
 /** A structured-output request that is not a whole score. */
 export interface JsonRequest {
 	system: string;
 	user: string;
-	schema: Record<string, unknown>;
-	apiKey: string;
-	/** Anthropic by default; set to reach a local proxy. */
-	baseUrl: string;
+	/** Provider, model, endpoint and key selected in the AI settings. */
+	config: AiProviderConfig;
+	/** Appended as a JSON Schema when the caller has no prose contract. */
+	schema?: Record<string, unknown>;
 	maxTokens?: number;
 	signal?: AbortSignal;
 }
 
 /**
+ * Add the schema to the prompt. Providers differ in whether they enforce JSON
+ * natively, so every request states the shape in text as well.
+ */
+function withSchema(system: string, schema?: Record<string, unknown>): string {
+	if (!schema) return system;
+	return `${system}
+
+# Response format
+
+Return one JSON object only — no prose and no markdown fence. It must match this JSON Schema:
+
+${JSON.stringify(schema)}`;
+}
+
+/**
  * Call the model for a JSON object and return it, with no score assumptions.
  *
- * The selection editor and the assistive tasks reuse the same browser-safe
- * client, streaming and error wording as the composer. Keeping that in one
- * place means a rejected key reads the same everywhere.
+ * The selection editor and the assistive tasks reuse the same streaming request
+ * and error wording as the composer. Keeping that in one place means a rejected
+ * key reads the same everywhere, whichever provider is selected.
  */
 export async function requestJson(request: JsonRequest): Promise<unknown> {
+	const model = await resolveLanguageModel(request.config);
 	const sdk = await loadSdk();
-	const client = new sdk.default({
-		apiKey: request.apiKey,
-		baseURL: request.baseUrl || undefined,
-		dangerouslyAllowBrowser: true,
-		defaultHeaders: { "anthropic-dangerous-direct-browser-access": "true" },
-		maxRetries: 1,
-	});
 
-	let message: Anthropic.Message;
+	let text: string;
+	let finishReason: string;
 	try {
-		const stream = client.messages.stream(
-			{
-				model: MODEL,
-				max_tokens: request.maxTokens ?? 4000,
-				system: request.system,
-				output_config: {
-					format: {
-						type: "json_schema",
-						schema: request.schema as never,
-					},
-				},
-				messages: [{ role: "user", content: request.user }],
-			},
-			{ signal: request.signal },
-		);
-		message = await stream.finalMessage();
+		const result = sdk.streamText({
+			model,
+			system: withSchema(request.system, request.schema),
+			prompt: request.user,
+			maxOutputTokens: request.maxTokens ?? 4000,
+			maxRetries: 1,
+			abortSignal: request.signal,
+		});
+		// Reading the text waits for the stream to finish. Streaming keeps a
+		// long score from hitting a provider's request timeout.
+		text = await result.text;
+		finishReason = await result.finishReason;
 	} catch (error) {
-		throw new Error(describeError(error, request.baseUrl, sdk));
+		throw new Error(describeAiError(error, request.config));
 	}
 
-	if (message.stop_reason === "refusal") {
+	if (finishReason === "content-filter") {
 		throw new Error(
-			"Claude declined that request. Try describing the edit differently.",
+			"The model declined that request. Try describing the edit differently.",
 		);
 	}
 
-	const text = message.content.find((block) => block.type === "text");
-	if (!text || text.type !== "text") {
-		throw new Error("Claude returned an empty response. Try again.");
+	if (!text.trim()) {
+		throw new Error("The model returned an empty response. Try again.");
 	}
 
-	const raw = extractJson(text.text);
+	const raw = extractJson(text);
 	if (raw === null) {
 		throw new Error(
-			message.stop_reason === "max_tokens"
+			finishReason === "length"
 				? "The response was cut off before it finished. Try a shorter passage."
-				: "Claude's response could not be read. Try again.",
+				: "The model's response could not be read. Try again.",
 		);
 	}
 	return raw;
@@ -261,9 +201,7 @@ export async function requestScore(
 	const raw = await requestJson({
 		system: request.system,
 		user: request.user,
-		schema: SCHEMA as unknown as Record<string, unknown>,
-		apiKey: request.apiKey,
-		baseUrl: request.baseUrl,
+		config: request.config,
 		maxTokens: request.maxTokens ?? 32000,
 		signal: request.signal,
 	});
@@ -271,13 +209,11 @@ export async function requestScore(
 }
 
 /**
- * Read the JSON object out of a reply. Structured outputs make this a plain
- * `JSON.parse`, but a custom endpoint may not support `output_config` — the
- * proxy in `subscription-to-api`, for one, drops it — so a reply can arrive
- * fenced or with a sentence around it. Recovering costs a few lines and saves
- * the whole request.
+ * Read the JSON object out of a reply. The prompts ask for a bare object, but
+ * a model may still fence it or wrap it in a sentence. Recovering costs a few
+ * lines and saves the whole request.
  */
-function extractJson(text: string): unknown | null {
+function extractJson(text: string): unknown {
 	const candidates = [text.trim()];
 
 	const fenced = /```(?:json)?\s*([\s\S]*?)```/.exec(text);
@@ -305,7 +241,7 @@ function toResult(
 	forceTimeSig?: TimeSignature,
 ): ScoreResult {
 	if (typeof raw !== "object" || raw === null) {
-		throw new Error("Claude's response was not in the expected shape.");
+		throw new Error("The model's response was not in the expected shape.");
 	}
 	const value = raw as Record<string, unknown>;
 
@@ -324,7 +260,8 @@ function toResult(
 	const specs: NotationPart[] = rawParts
 		.map((entry): NotationPart | null => {
 			const part = (entry ?? {}) as Record<string, unknown>;
-			const instrumentId = String(part.instrumentId ?? "");
+			const instrumentId =
+				typeof part.instrumentId === "string" ? part.instrumentId : "";
 			if (!INSTRUMENT_IDS.includes(instrumentId)) return null;
 			return {
 				instrumentId,
@@ -335,13 +272,13 @@ function toResult(
 		.filter((spec): spec is NotationPart => spec !== null);
 
 	if (specs.length === 0) {
-		throw new Error("Claude did not return any parts. Try again.");
+		throw new Error("The model did not return any parts. Try again.");
 	}
 
 	const parsed = parseNotation(specs, timeSig);
 	if (parsed.noteCount === 0) {
 		throw new Error(
-			"Claude's notation could not be read as music. Try again, or rephrase the request.",
+			"The model's notation could not be read as music. Try again, or rephrase the request.",
 		);
 	}
 
@@ -354,7 +291,7 @@ function toResult(
 			.join(",");
 		if (asked !== got) {
 			warnings.unshift(
-				"Claude did not use exactly the instruments you picked — check the parts below.",
+				"The model did not use exactly the instruments you picked — check the parts below.",
 			);
 		}
 	}
@@ -385,37 +322,4 @@ function toResult(
 		notes: typeof value.notes === "string" ? value.notes.slice(0, 300) : "",
 		warnings,
 	};
-}
-
-function describeError(error: unknown, baseUrl: string, sdk: Sdk): string {
-	const Client = sdk.default;
-
-	// Checked first: the SDK wraps an aborted request in its own error type, and
-	// Cancel is a user action, not a failure worth explaining.
-	if (
-		error instanceof Client.APIUserAbortError ||
-		(error instanceof DOMException && error.name === "AbortError")
-	) {
-		return "Cancelled.";
-	}
-	if (error instanceof Client.AuthenticationError) {
-		return "That API key was rejected. Check it and try again.";
-	}
-	if (error instanceof Client.PermissionDeniedError) {
-		return "That key does not have access to this model.";
-	}
-	if (error instanceof Client.RateLimitError) {
-		return "Rate limited by the API. Wait a moment and try again.";
-	}
-	if (error instanceof Client.APIConnectionError) {
-		// The browser reports a blocked preflight as a generic network failure, so
-		// a custom endpoint is by far the likeliest cause of getting here.
-		return baseUrl
-			? `Could not reach ${baseUrl}. Check the server is running and that it allows cross-origin requests from this page.`
-			: "Could not reach the Anthropic API. Check your connection.";
-	}
-	if (error instanceof Client.APIError) {
-		return `The API returned an error: ${error.message}`;
-	}
-	return error instanceof Error ? error.message : "Something went wrong.";
 }

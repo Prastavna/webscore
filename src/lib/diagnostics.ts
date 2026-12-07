@@ -45,19 +45,27 @@ function storage(): Storage | null {
 
 /** Remove the obvious identifiers before a message or property is stored. */
 export function redactDiagnostic(text: string): string {
-	return text
-		.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
-		.replace(/\bsk-ant-[A-Za-z0-9_-]{8,}\b/g, "[api-key]")
-		.replace(/\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi, "Bearer [token]")
-		.replace(
-			/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
-			"[token]",
-		)
-		.replace(
-			/\b(access_token|refresh_token|id_token|provider_token|code_verifier|code)=([^&\s]+)/gi,
-			"$1=[redacted]",
-		)
-		.slice(0, 1000);
+	return (
+		text
+			.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
+			// Covers Anthropic (sk-ant-…), OpenAI (sk-…), OpenRouter (sk-or-…)
+			// and the other services that use an sk- prefix.
+			.replace(/\bsk-[A-Za-z0-9_-]{8,}\b/g, "[api-key]")
+			.replace(/\bgsk_[A-Za-z0-9]{8,}\b/g, "[api-key]")
+			.replace(/\bAIza[A-Za-z0-9_-]{8,}\b/g, "[api-key]")
+			.replace(/\bxai-[A-Za-z0-9_-]{8,}\b/g, "[api-key]")
+			.replace(/\bhf_[A-Za-z0-9]{8,}\b/g, "[api-key]")
+			.replace(/\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi, "Bearer [token]")
+			.replace(
+				/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
+				"[token]",
+			)
+			.replace(
+				/\b(access_token|refresh_token|id_token|provider_token|code_verifier|code)=([^&\s]+)/gi,
+				"$1=[redacted]",
+			)
+			.slice(0, 1000)
+	);
 }
 
 const SENSITIVE_URL_PARAMS =

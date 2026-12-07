@@ -187,21 +187,25 @@ Keep that behaviour explicit if you touch either side.
 ## AI security
 
 - **BYOK only.** Every AI path uses the user's own key, sent straight from the
-  page to Anthropic or a configured base URL. Do not add a hosted Anthropic key,
-  a server-side proxy, an unauthenticated function, or a fallback that spends
-  the project's money.
+  page to the provider they configured. Do not add a hosted key, a server-side
+  proxy, an unauthenticated function, or a fallback that spends the project's
+  money.
+- **Provider-agnostic.** The protocol, preset list and model resolution live in
+  `lib/ai-provider.ts`; feature code only calls `requestJson()`. Add a provider
+  as a preset, not as a second request path or a vendor SDK call in a feature.
 - **No secrets in the repository.** Never commit `.env`, `client_secret_*.json`
   (already ignored), a Supabase service-role key, or any Google OAuth client
   secret. Only the Supabase anon key is allowed in the browser build.
-- The key lives in `stores/ai-key.ts`: `localStorage` by default,
-  `sessionStorage` when the user chooses session-only. Do not move it into a
-  cookie, URL, log, error report or score file.
+- The provider settings live in `stores/ai-key.ts`: `localStorage` by default,
+  `sessionStorage` when the user chooses session-only. Do not move the key into
+  a cookie, URL, log, error report or score file. Changing provider must clear
+  the key rather than carry it across.
 - AI output is untrusted input. It goes through `core/ai-notation.ts` (or the
   arrangement validator), which must stay total and warning-based. Do not let a
   model response write ticks, bypass range folding, or throw into the renderer.
-- The transcription path never sends the recording. The API has no audio input
-  block; it receives detector output. Keep it that way.
-- If you add a custom endpoint or a new provider, keep the key handling
+- The transcription path never sends the recording. It sends detector output as
+  text. Keep it that way.
+- If you add a custom endpoint or a new protocol, keep the key handling
   client-side and document it in the user guide/privacy note.
 
 ## Optional Supabase setup

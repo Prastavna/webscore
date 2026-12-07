@@ -63,8 +63,13 @@ function request() {
 		end: 1,
 		task,
 		instruction: "Keep it simple",
-		apiKey: "test",
-		baseUrl: "",
+		config: {
+			presetId: "anthropic",
+			protocol: "anthropic" as const,
+			baseUrl: "https://api.anthropic.com/v1",
+			apiKey: "test",
+			model: "claude-opus-5",
+		},
 	};
 }
 

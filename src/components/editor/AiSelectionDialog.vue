@@ -34,7 +34,7 @@ import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
-import AiKeyPanel from "./AiKeyPanel.vue";
+import AiProviderPanel from "./AiProviderPanel.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const store = useScoreStore();
@@ -95,8 +95,7 @@ const request = computed(() => {
 		end: selectedRange.end,
 		task: task.value,
 		instruction: instruction.value,
-		apiKey: keyStore.apiKey,
-		baseUrl: keyStore.baseUrl,
+		config: keyStore.config,
 	};
 });
 
@@ -107,7 +106,9 @@ const cost = computed(() => {
 	return estimateSelectionCost(prompts.system, prompts.user, 2000);
 });
 
-const canRun = computed(() => !!range.value && !!task.value && keyStore.hasKey);
+const canRun = computed(
+	() => !!range.value && !!task.value && keyStore.isConfigured,
+);
 
 const previewRows = computed(() => {
 	const current = result.value;
@@ -225,7 +226,7 @@ async function copySuggestions() {
 			</div>
 
 			<div>
-				<p class="field-label">What should Claude do?</p>
+				<p class="field-label">What should the model do?</p>
 				<div class="flex flex-wrap gap-1.5">
 					<button
 						v-for="option in taskList"
@@ -262,21 +263,16 @@ async function copySuggestions() {
 				</span>
 				<span v-if="cost">
 					~{{ cost.inputTokens.toLocaleString() }} input tokens, up to
-					{{ cost.outputTokens.toLocaleString() }} output · about ${{
-						cost.usd.toFixed(3)
-					}}
+					{{ cost.outputTokens.toLocaleString() }} output
 				</span>
 			</div>
 
-			<AiKeyPanel />
+			<AiProviderPanel />
 		</div>
 
 		<div v-else-if="stage === 'working'" class="py-12 text-center">
 			<Loader2 class="mx-auto h-6 w-6 animate-spin text-ink-3" />
 			<p class="mt-3 font-medium">Working on {{ bars.length }} bars…</p>
-			<p v-if="cost" class="mt-1 text-[11.5px] text-ink-3">
-				About ${{ cost.usd.toFixed(3) }} at the listed rates
-			</p>
 		</div>
 
 		<div v-else-if="stage === 'preview' && result" class="space-y-4">

@@ -778,9 +778,9 @@ figures in particular may need adjustment on your kit.
 4. Choose how much AI, if any, should do:
    - **Built-in arranger only** — no AI request; the deterministic arranger
      writes the score.
-   - **AI arranges** — Claude chooses key, time, tempo, part roles and octaves;
-     the notes stay as detected. Needs your own API key.
-   - **AI writes the notation** — Claude rewrites the detected notes as clean
+   - **AI arranges** — the model chooses key, time, tempo, part roles and
+     octaves; the notes stay as detected. Needs your own provider key.
+   - **AI writes the notation** — the model rewrites the detected notes as clean
      notation. Needs your own key, and never hears the audio; it reads the
      detector output.
 5. Preview the result and accept it into the editor. The recording is kept for
@@ -798,19 +798,28 @@ the drum keys, the rail and imported files.
 
 ## AI, with your own key
 
-Every AI path uses your own Anthropic API key. There is no hosted WebScore key,
-no server proxy, and no AI request from the app without a key.
+Every AI path uses your own provider key. There is no hosted WebScore key, no
+server proxy, and no AI request from the app without a configured provider.
 
-- Add or change the key in any AI dialog, or in **Settings → AI**. The default
-  is to keep it in this browser's `localStorage`.
-- Tick **Keep the key only for this tab** to move it to `sessionStorage`, which
+- Choose a **Provider** and a **Model** in any AI dialog, or in **Settings →
+  AI**. Presets cover OpenAI, Anthropic, Google Gemini, OpenRouter, Groq,
+  DeepSeek, Mistral, xAI, Together, Fireworks, Cerebras, Perplexity, Nebius,
+  Hyperbolic, Novita, Ollama, LM Studio, llama.cpp and vLLM. **Custom
+  (OpenAI-compatible)** accepts any other endpoint.
+- The model is a text field, seeded with suggestions for the preset. Any model
+  id the provider accepts works.
+- Add the API key for a hosted provider. Local runtimes accept any bearer, so
+  the key can stay empty.
+- The provider, model and key are kept in this browser's `localStorage` by
+  default.
+- Tick **Keep this only for this tab** to move them to `sessionStorage`, which
   the browser clears when the tab closes. This is the safer choice on a shared
-  computer.
-- **Forget key** removes it. Use a key you are willing to revoke: any script
+  computer, and changing provider clears the key either way.
+- **Forget key** removes the key. Use one you are willing to revoke: any script
   running on this origin can read browser storage.
-- **Base URL** can point at anything that speaks the Anthropic Messages API,
-  such as a local proxy. Leave it blank for Anthropic.
-- The key is sent directly from the page to the endpoint; nothing is proxied
+- **Base URL** is normally left blank. It can point at a gateway, proxy or local
+  server that speaks the selected protocol.
+- The request goes directly from the page to the provider; nothing is proxied
   through WebScore.
 
 **Write a score with AI** takes a description, optional instruments and a length
@@ -834,7 +843,7 @@ side, never the whole file. Choose a job:
 | **Suggest a voicing** | The chord on the first selected note turned into playable notes |
 
 The dialog shows the passage, the task, an optional instruction, and a rough
-input/output token and USD estimate before the request. A preview then shows
+input/output token estimate before the request. A preview then shows
 each bar before and after, the bars that changed, any corrections the parser
 made, and the model's one-sentence explanation. **Apply to the selection**
 replaces only that passage and is one undo step; **Adjust request** or closing

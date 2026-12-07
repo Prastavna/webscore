@@ -5,19 +5,18 @@
 // deterministic arranger in `src/core/arrange.ts` owns all note math, so a bad
 // response can shift a part by an octave but can never invent pitches.
 //
-// Requests go straight from the page to Anthropic, or to a configured base URL.
-// There is no WebScore server in this path; see `src/stores/ai-key.ts`. The AI
-// pass is optional: any failure — no key, a refusal, an unreadable reply — makes
-// `requestArrangement` resolve to null and the caller falls back to the
-// deterministic analysis.
+// Requests go straight from the page to the provider selected in settings.
+// There is no WebScore server in this path; see `src/stores/ai-key.ts` and
+// `src/lib/ai-provider.ts`. The AI pass is optional: any failure — no key, a
+// refusal, an unreadable reply — makes `requestArrangement` resolve to null and
+// the caller falls back to the deterministic analysis.
 
 import type { Analysis, PartSpec } from "@/core/arrange";
 import { INSTRUMENTS } from "@/core/instruments";
 import type { RawNote } from "@/core/transcribe";
+import type { AiProviderConfig } from "@/lib/ai-provider";
+import { requestJson } from "@/lib/ai-score";
 
-type Sdk = typeof import("@anthropic-ai/sdk");
-
-const MODEL = "claude-opus-5";
 const MAX_TOKENS = 4000;
 const INSTRUMENT_IDS = INSTRUMENTS.map((i) => i.id);
 
@@ -36,24 +35,13 @@ const MAX_SAMPLE_NOTES = 200;
 
 const VALID_BEAT_VALUES = [2, 4, 8];
 
-/**
- * The SDK is ~170 KB and most sessions never call it, so it is fetched on first
- * use rather than shipped in the entry chunk.
- */
-let sdkPromise: Promise<Sdk> | null = null;
-function loadSdk(): Promise<Sdk> {
-	sdkPromise ??= import("@anthropic-ai/sdk");
-	return sdkPromise;
-}
-
 export interface ArrangementRequest {
 	analysis: Analysis;
 	notes: RawNote[];
 	instrumentIds: string[];
 	filename?: string;
-	apiKey: string;
-	/** Anthropic by default; set to reach a local proxy. */
-	baseUrl: string;
+	/** Provider, model, endpoint and key selected in the AI settings. */
+	config: AiProviderConfig;
 }
 
 /**
@@ -141,44 +129,22 @@ Keep responses focused and concise.`;
 export async function requestArrangement(
 	request: ArrangementRequest,
 ): Promise<Arrangement | null> {
-	const { analysis, notes, instrumentIds, filename, apiKey, baseUrl } = request;
+	const { analysis, notes, instrumentIds, filename, config } = request;
 
 	try {
-		const sdk = await loadSdk();
-		const client = new sdk.default({
-			apiKey,
-			baseURL: baseUrl || undefined,
-			dangerouslyAllowBrowser: true,
-			// Anthropic requires this opt-in for calls made from a page. Harmless
-			// on a local proxy, which ignores headers it does not know.
-			defaultHeaders: { "anthropic-dangerous-direct-browser-access": "true" },
-			maxRetries: 1,
-		});
-
-		const response = await client.messages.create({
-			model: MODEL,
-			max_tokens: MAX_TOKENS,
+		const raw = await requestJson({
 			system: SYSTEM_PROMPT,
-			output_config: { format: { type: "json_schema", schema: SCHEMA } },
-			messages: [
-				{
-					role: "user",
-					content: buildPrompt(
-						analysis,
-						sampleNotes(notes, analysis),
-						instrumentIds,
-						filename,
-					),
-				},
-			],
+			user: buildPrompt(
+				analysis,
+				sampleNotes(notes, analysis),
+				instrumentIds,
+				filename,
+			),
+			schema: SCHEMA,
+			config,
+			maxTokens: MAX_TOKENS,
 		});
-
-		if (response.stop_reason === "refusal") return null;
-
-		const text = response.content.find((block) => block.type === "text");
-		if (!text || text.type !== "text") return null;
-
-		return normalize(JSON.parse(text.text), instrumentIds);
+		return normalize(raw, instrumentIds);
 	} catch {
 		// A missing key, a network failure, a malformed reply — all the same to
 		// the caller, which uses the deterministic arranger in every case.

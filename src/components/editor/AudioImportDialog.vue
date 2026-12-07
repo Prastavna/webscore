@@ -39,7 +39,7 @@ import { useAiKeyStore } from "@/stores/ai-key";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
-import AiKeyPanel from "./AiKeyPanel.vue";
+import AiProviderPanel from "./AiProviderPanel.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const store = useScoreStore();
@@ -88,7 +88,7 @@ const manualTempo = ref(120);
 /**
  * How much of the score the model is allowed to decide. `plan` is the original
  * behaviour — the model picks key, tempo, roles and octaves while `arrange()`
- * writes the notes literally. `notes` lets Claude write the notation itself.
+ * writes the notes literally. `notes` lets the model write the notation itself.
  * Both call the API from this page with the user's own key.
  */
 type Arranger = "none" | "plan" | "notes";
@@ -148,7 +148,7 @@ const canTranscribe = computed(
 	() =>
 		decoded.value !== null &&
 		selectedInstruments.value.length > 0 &&
-		(arranger.value !== "notes" || keyStore.hasKey),
+		(arranger.value !== "notes" || keyStore.isConfigured),
 );
 
 const previewParts = computed(() =>
@@ -290,8 +290,7 @@ async function run() {
 					maxBars,
 					fidelity: fidelity.value,
 					filename: fileName.value,
-					apiKey: keyStore.apiKey,
-					baseUrl: keyStore.baseUrl,
+					config: keyStore.config,
 					onProgress: (done, total) => {
 						progressLabel.value =
 							total > 1
@@ -313,7 +312,7 @@ async function run() {
 
 		let plan: Arrangement | null = null;
 		if (arranger.value === "plan") {
-			if (keyStore.hasKey) {
+			if (keyStore.isConfigured) {
 				progressLabel.value = "Arranging for your instruments…";
 				progressFraction.value = 1;
 				plan = await requestArrangement({
@@ -321,8 +320,7 @@ async function run() {
 					notes: detected,
 					instrumentIds: selectedInstruments.value,
 					filename: fileName.value,
-					apiKey: keyStore.apiKey,
-					baseUrl: keyStore.baseUrl,
+					config: keyStore.config,
 				});
 				if (!plan) {
 					toast.info("AI arranger unavailable — used the built-in arranger.");
@@ -330,7 +328,7 @@ async function run() {
 			} else {
 				// No key means no request at all, rather than a call that is
 				// guaranteed to fail — say plainly which arranger ran instead.
-				toast.info("No API key added — used the built-in arranger.");
+				toast.info("AI provider not set up — used the built-in arranger.");
 			}
 		}
 		arrangement.value = plan;
@@ -548,8 +546,8 @@ function back() {
 					<span>
 						<span class="font-medium">AI arranges</span>
 						<span class="mt-0.5 block text-[11.5px] text-ink-3">
-							Claude picks the key, time signature, part roles and octaves; the
-							notes stay exactly as detected. Needs your own API key — the
+							The model picks the key, time signature, part roles and octaves;
+							the notes stay exactly as detected. Needs your own API key — the
 							analysis is sent straight from this page. Falls back to the
 							built-in arranger if unavailable.
 						</span>
@@ -561,23 +559,24 @@ function back() {
 					<span>
 						<span class="font-medium">AI writes the notation</span>
 						<span class="mt-0.5 block text-[11.5px] text-ink-3">
-							Claude reads the detected notes and re-writes them as clean
+							The model reads the detected notes and re-writes them as clean
 							notation, fixing the artefacts a detector leaves behind. Needs
-							your own API key. Claude never hears the audio — the API takes no
-							audio — so this is only as good as the detection above.
+							your own API key. The model never hears the audio — WebScore sends
+							detector output, never the recording — so this is only as good as
+							the detection above.
 						</span>
 					</span>
 				</label>
 
 				<div v-if="arranger === 'plan'" class="border-t border-rule pt-3">
-					<AiKeyPanel />
+					<AiProviderPanel />
 				</div>
 
 				<div
 					v-if="arranger === 'notes'"
 					class="space-y-3 border-t border-rule pt-3"
 				>
-					<AiKeyPanel />
+					<AiProviderPanel />
 
 					<div class="grid gap-3 sm:grid-cols-2">
 						<label class="block">

@@ -146,6 +146,6 @@ describe("cost estimate", () => {
 		const small = estimateSelectionCost("a", "b");
 		const large = estimateSelectionCost("a".repeat(4000), "b".repeat(4000));
 		expect(small.inputTokens).toBeGreaterThan(0);
-		expect(large.usd).toBeGreaterThan(small.usd);
+		expect(large.inputTokens).toBeGreaterThan(small.inputTokens);
 	});
 });

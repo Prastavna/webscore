@@ -14,7 +14,7 @@ import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
-import AiKeyPanel from "./AiKeyPanel.vue";
+import AiProviderPanel from "./AiProviderPanel.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const store = useScoreStore();
@@ -42,7 +42,7 @@ const IDEAS = [
 ];
 
 const canCompose = computed(
-	() => keyStore.hasKey && prompt.value.trim().length > 2,
+	() => keyStore.isConfigured && prompt.value.trim().length > 2,
 );
 
 const previewParts = computed(() =>
@@ -74,8 +74,7 @@ async function run() {
 			prompt: prompt.value,
 			instrumentIds: selectedInstruments.value,
 			bars: bars.value,
-			apiKey: keyStore.apiKey,
-			baseUrl: keyStore.baseUrl,
+			config: keyStore.config,
 			signal: controller.value.signal,
 		});
 		stage.value = "preview";
@@ -113,7 +112,7 @@ function accept() {
 <template>
 	<DialogShell
 		title="Write a score with AI"
-		subtitle="Describe the music. Claude returns notation; WebScore does the note maths."
+		subtitle="Describe the music. The model returns notation; WebScore does the note maths."
 		@close="emit('close')"
 	>
 		<p v-if="errorMessage" class="note-hint mb-3 px-3 py-2">
@@ -122,11 +121,11 @@ function accept() {
 
 		<!-- 1. Prompt -->
 		<div v-if="stage === 'prompt'" class="space-y-4">
-			<AiKeyPanel />
+			<AiProviderPanel />
 
 			<div>
 				<label class="field-label" for="compose-prompt">
-					What should Claude write?
+					What should the model write?
 				</label>
 				<textarea
 					id="compose-prompt"
@@ -162,7 +161,7 @@ function accept() {
 					</button>
 				</div>
 				<p class="mt-1.5 text-[11.5px] text-ink-3">
-					Pick none and Claude chooses a line-up to suit the request.
+					Pick none and the model chooses a line-up to suit the request.
 				</p>
 			</div>
 

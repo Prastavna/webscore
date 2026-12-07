@@ -64,6 +64,11 @@ describe("error log", () => {
 
 	it("redacts keys and bearer tokens", () => {
 		expect(redactDiagnostic("sk-ant-abcdefghijklmnop")).toContain("[api-key]");
+		expect(redactDiagnostic("sk-or-v1-abcdefghijklmnop")).toContain(
+			"[api-key]",
+		);
+		expect(redactDiagnostic("gsk_abcdefghijklmnop")).toContain("[api-key]");
+		expect(redactDiagnostic("AIzaSyAbcdefghijklmnop")).toContain("[api-key]");
 		expect(redactDiagnostic("Bearer abcdefghijklmnopqrstuvwxyz")).toContain(
 			"Bearer [token]",
 		);

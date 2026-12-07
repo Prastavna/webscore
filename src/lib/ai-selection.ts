@@ -26,6 +26,7 @@ import {
 	staffVoice,
 	sliceMeasures,
 } from "@/core/model";
+import type { AiProviderConfig } from "@/lib/ai-provider";
 import { NOTATION_GUIDE, requestJson } from "@/lib/ai-score";
 
 export interface SelectionEditRequest {
@@ -37,8 +38,8 @@ export interface SelectionEditRequest {
 	end: number;
 	task: SelectionTask;
 	instruction: string;
-	apiKey: string;
-	baseUrl: string;
+	/** Provider, model, endpoint and key selected in the AI settings. */
+	config: AiProviderConfig;
 	signal?: AbortSignal;
 }
 
@@ -298,14 +299,13 @@ export async function editSelection(
 		system,
 		user,
 		schema,
-		apiKey: request.apiKey,
-		baseUrl: request.baseUrl,
+		config: request.config,
 		maxTokens: 4000,
 		signal: request.signal,
 	});
 
 	if (!raw || typeof raw !== "object") {
-		throw new Error("Claude's response was not in the expected shape.");
+		throw new Error("The model's response was not in the expected shape.");
 	}
 	const value = raw as Record<string, unknown>;
 	const explanation = asText(value.notes);
@@ -314,7 +314,7 @@ export async function editSelection(
 	if (request.task.output === "chords") {
 		const chords = asStringArray(value.chords);
 		if (chords.length === 0) {
-			throw new Error("Claude did not return any chord symbols. Try again.");
+			throw new Error("The model did not return any chord symbols. Try again.");
 		}
 		if (chords.length !== barCount) {
 			warnings.push(
@@ -341,7 +341,7 @@ export async function editSelection(
 	if (request.task.output === "text") {
 		const suggestions = asStringArray(value.suggestions);
 		if (suggestions.length === 0) {
-			throw new Error("Claude did not return any suggestions. Try again.");
+			throw new Error("The model did not return any suggestions. Try again.");
 		}
 		return {
 			task: request.task.id,
@@ -360,7 +360,7 @@ export async function editSelection(
 	const notation =
 		typeof value.notation === "string" ? value.notation.trim() : "";
 	if (!notation) {
-		throw new Error("Claude did not return any music. Try again.");
+		throw new Error("The model did not return any music. Try again.");
 	}
 	const parsed: ParsedSelectionEdit = parseSelectionNotation(
 		notation,
@@ -370,7 +370,7 @@ export async function editSelection(
 	);
 	if (parsed.noteCount === 0) {
 		throw new Error(
-			"Claude's notation could not be read as music. Try again, or describe the edit differently.",
+			"The model's notation could not be read as music. Try again, or describe the edit differently.",
 		);
 	}
 	const fitted = fitToBars(

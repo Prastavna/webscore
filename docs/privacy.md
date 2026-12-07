@@ -36,13 +36,13 @@ that it could not autosave.
 Nothing about your score or audio leaves by default. These are the paths that
 do:
 
-- **AI, when you use it.** The request goes from the page directly to Anthropic
-  (or the base URL you entered) with your key. It contains your prompt for
-  composition, or the detector's description/notes and the file name for
-  transcription and arrangement. It never contains the audio recording: the
-  Messages API has no audio input, and WebScore does not upload the file. The
-  key is sent on that request; it does not pass through a WebScore server
-  because there is none.
+- **AI, when you use it.** The request goes from the page directly to the
+  provider you selected (or the base URL you entered) with your key. It contains
+  your prompt for composition, or the detector's description/notes and the file
+  name for transcription and arrangement. It never contains the audio
+  recording: WebScore sends the detector's text output, not the file. The key is
+  sent on that request; it does not pass through a WebScore server because there
+  is none.
 - **Optional cloud, when you use it.** If Supabase is configured and you are
   signed in, **Save to your account** or the Settings per-score control uploads
   the current score to Supabase, where it is stored as a row in your account.

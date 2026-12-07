@@ -17,9 +17,9 @@ the map for changing it.
 | Sound | Web Audio + `smplr` | Built-in synth and sampled kits |
 | MIDI | Web MIDI API | Chromium-only in practice |
 | Audio transcription | Basic Pitch + TensorFlow.js | Loaded lazily, runs locally |
-| AI | Anthropic SDK | Called directly from the page with a user key |
+| AI | AI SDK (OpenAI, Anthropic, Google, OpenAI-compatible) | Called directly from the page with a user key and the selected provider |
 | Optional cloud | Supabase | Auth, Postgres row per score, RLS |
-| Tests | Vitest (via Vite+) and Playwright | 241 unit tests in 29 files; nineteen Playwright paths |
+| Tests | Vitest (via Vite+) and Playwright | 262 unit tests in 32 files; twenty Playwright paths |
 | Offline shell | Web app manifest + service worker | Production only; caches chunks and fonts |
 
 ## Commands
@@ -104,7 +104,8 @@ src/
     scores.ts             Cloud score CRUD, versions and account export/delete
     fatal.ts              Fatal-error store and local error capture
     diagnostics.ts        Opt-in event log, redaction and export
-    ai-score.ts           Shared AI request/schema/response handling
+    ai-provider.ts        Provider presets, protocols, model resolution and errors
+    ai-score.ts           Shared AI request/JSON handling
     ai-compose.ts         Prompt-to-score path
     ai-selection.ts       Selection prompt, validation and bar fitting
     ai-arrange.ts         Transcription arrangement-plan path
@@ -117,7 +118,7 @@ src/
     ui.ts                 Overlay, keyboard map, announcements, focus requests
     midi.ts               MIDI devices, takes, routing, monitoring
     auth.ts               Optional Supabase session
-    ai-key.ts             BYOK key and endpoint storage
+    ai-key.ts             BYOK provider, model, endpoint and key storage
     app-config.ts         An unused placeholder for theme/language
   styles/global.css       Theme tokens, print rules and cursor/selection styling
 public/
@@ -651,9 +652,14 @@ and the extra voices arrive through the drum keys, the rail and imported files.
 
 ## The AI notation boundary
 
-Every AI path is **bring your own key**, sent directly from the page to
-Anthropic or to a configured base URL. There is no WebScore server component,
-no hosted key and no proxy in this repository.
+Every AI path is **bring your own key**, sent directly from the page to the
+provider selected in settings. There is no WebScore server component, no hosted
+key and no proxy in this repository.
+
+The vendor boundary is `lib/ai-provider.ts`: it lists the presets, maps each to
+one of four protocols (OpenAI, Anthropic, Google and OpenAI-compatible),
+resolves the selected model through the AI SDK, and explains provider failures.
+Feature code never imports a vendor SDK.
 
 The safety property is simple: **the model never owns tick math**. It returns
 metadata and compact notation strings; deterministic parsers turn those into
@@ -671,10 +677,10 @@ selection      selected bars + task -> editSelection() -> notation or chords
                 bars, durations, chords, range folds, frets
 ```
 
-- `lib/ai-score.ts` holds the shared schema, notation guide, lazy SDK load,
-  streaming request, structured-output request, JSON extraction fallback and
-  response validation. `requestJson()` is the same browser-safe call for tasks
-  that are not a whole score. The model is named in one place.
+- `lib/ai-score.ts` holds the notation guide, lazy AI SDK load, streaming
+  request, prompt-declared JSON contract, tolerant JSON extraction and response
+  validation. `requestJson()` is the same browser-safe call for tasks that are
+  not a whole score. The model is chosen in settings, not named here.
 - `lib/ai-compose.ts` frames a text request. `lib/ai-selection.ts` frames one
   selected passage, with one bar of context either side, and fits the reply back
   to the selection's bar count. `lib/ai-transcribe.ts` frames detected notes
@@ -690,13 +696,12 @@ selection      selected bars + task -> editSelection() -> notation or chords
   tokens, truncates an overflowing bar, pads a short bar with rests and returns
   warnings. A weak response can be dull or corrected; it cannot make the score
   unrenderable.
-- The transcription path never sends the recording: the Messages API has no
-  audio content block. The model sees the detector's description/notes, not the
-  audio.
-- Requests set `dangerouslyAllowBrowser` and the direct-browser-access header,
+- The transcription path never sends the recording. The request carries the
+  detector's description/notes as text, not the audio file.
+- `lib/ai-provider.ts` adds the direct-browser-access header for Anthropic,
   because this is a browser app making a user-authorised call. `maxRetries` is
-  deliberately small. The key lives in `stores/ai-key.ts`: `localStorage` by
-  default, or `sessionStorage` when the user opts in.
+  deliberately small. The provider settings and key live in `stores/ai-key.ts`:
+  `localStorage` by default, or `sessionStorage` when the user opts in.
 
 Adding an AI feature means adding framing and, if needed, a schema — not a new
 notation parser and not a server endpoint.
@@ -868,7 +873,7 @@ The score belongs on the device first. `lib/local-store.ts` owns IndexedDB;
 | `webscore.instrumentChosen` | First-run question answered |
 | `webscore.railWidth` | Rail width in pixels |
 | `webscore.kitByInstrument` | Last kit chosen per instrument |
-| `webscore.ai.apiKey` / `baseUrl` | BYOK settings (or in `sessionStorage`) |
+| `webscore.ai.presetId` / `.model` / `.apiKey` / `.baseUrl` | BYOK provider settings (or in `sessionStorage`) |
 | `webscore.ai.sessionOnly` | Session-storage flag |
 | `webscore.practice` | Speed, click, count-in and loop range |
 | `webscore.tourSeen` / `webscore.dismissedTips` | Onboarding state |
@@ -938,10 +943,10 @@ a new deploy is picked up when online. Hashed assets and fonts are cache-first.
 The shell cache name carries the build id (`scripts/stamp-sw.mjs` substitutes
 `__BUILD_ID__` after `vp build`), so activate drops the previous release's
 cache instead of serving chunks that no longer exist.
-The worker deliberately ignores Supabase, Anthropic and anything outside the
-app origin: a stale remote reply is worse than an offline failure. Scores and
-samples were already local in IndexedDB and CacheStorage; the service worker is
-only the application shell.
+The worker deliberately ignores Supabase, AI provider requests and anything
+outside the app origin: a stale remote reply is worse than an offline failure.
+Scores and samples were already local in IndexedDB and CacheStorage; the service
+worker is only the application shell.
 
 A cloud save that fails while the browser reports no connection sets the
 runtime `cloudDirty` flag. `App.vue` listens for `online` and calls
@@ -1130,7 +1135,8 @@ programming errors.
   blocked AudioContext or an absent MIDI device must degrade to a usable local
   editor, not a crash.
 - **No hosted AI key or proxy.** Every AI path is BYOK and direct from the
-  browser. Never commit `.env`, a Google client secret, or a service-role key.
-  The anon key is the only Supabase key that may reach the client.
+  browser to the provider the user configured. Never commit `.env`, a Google
+  client secret, or a service-role key. The anon key is the only Supabase key
+  that may reach the client.
 - **Test the behaviour you touch** and update this document and the user guide
   when a command, shortcut, file format or invariant changes.

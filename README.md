@@ -12,7 +12,7 @@ guitar and bass with linked tab, piano and organ grand staves, a percussion
 staff with a full kit, voice parts with lyrics, strings, winds and brass written
 the way their players read them. Write a riff, a groove, a two-hand sketch, a
 short quartet or a march, hear it played back, loop the hard bar at half speed,
-mix the parts, select a phrase and copy it to another part, ask Claude to
+mix the parts, select a phrase and copy it to another part, ask an AI model to
 reharmonize or simplify just that selection, play it in from a MIDI keyboard, or
 hand it to another program as MusicXML. Export a WAV, print pages a bandmate can
 read, or install the app and keep working offline. The editor is deliberately

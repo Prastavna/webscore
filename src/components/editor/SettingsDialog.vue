@@ -24,7 +24,7 @@ import { useUiStore } from "@/stores/ui";
 
 import GoogleSignIn from "../auth/GoogleSignIn.vue";
 import DialogShell from "../ui/DialogShell.vue";
-import AiKeyPanel from "./AiKeyPanel.vue";
+import AiProviderPanel from "./AiProviderPanel.vue";
 
 const emit = defineEmits<{ close: [] }>();
 
@@ -280,7 +280,7 @@ async function deleteAccount() {
 
 			<section>
 				<h3 class="stamp mb-1.5">AI</h3>
-				<AiKeyPanel />
+				<AiProviderPanel />
 			</section>
 
 			<section>

@@ -107,7 +107,13 @@ test("the AI selection dialog names the passage and asks for a key", async ({
 		dialog.getByRole("heading", { name: "Edit the selection with AI" }),
 	).toBeVisible();
 	await expect(dialog).toContainText("2 events selected");
-	await expect(dialog).toContainText("Add your API key");
+	await expect(dialog).toContainText("Add an AI provider");
+	await expect(dialog.getByLabel("Provider")).toHaveValue("anthropic");
+	await dialog.getByLabel("Provider").selectOption("openai");
+	await expect(
+		dialog.getByRole("textbox", { name: "Model", exact: true }),
+	).toHaveAttribute("placeholder", "gpt-4o");
+	await expect(dialog.getByLabel("API key")).toHaveValue("");
 	await expect(dialog).toContainText("input tokens");
 	await expect(
 		dialog.getByRole("button", { name: "Edit the selection" }),

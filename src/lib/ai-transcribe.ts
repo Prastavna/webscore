@@ -1,6 +1,6 @@
 // Detected audio -> `Score`, using the user's own API key.
 //
-// Claude never hears the audio: the Messages API has no audio content block.
+// The model never hears the audio: WebScore sends detector output as text.
 // What it receives is the *output* of the browser-side detectors — Basic Pitch
 // notes and drum onsets, quantized onto a beat grid — and its job is to turn
 // that noisy material into clean notation.
@@ -34,6 +34,7 @@ import {
 } from "@/core/model";
 import { midiToName } from "@/core/pitch";
 import type { RawNote } from "@/core/transcribe";
+import type { AiProviderConfig } from "@/lib/ai-provider";
 import { NOTATION_GUIDE, type ScoreResult, requestScore } from "@/lib/ai-score";
 
 export type Fidelity = "faithful" | "cleaned" | "arranged";
@@ -53,8 +54,8 @@ export interface AiTranscribeRequest {
 	maxBars: number;
 	fidelity: Fidelity;
 	filename?: string;
-	apiKey: string;
-	baseUrl: string;
+	/** Provider, model, endpoint and key selected in the AI settings. */
+	config: AiProviderConfig;
 	/** Fires as segments complete, for a progress bar: (done, total). */
 	onProgress?: (done: number, total: number) => void;
 	signal?: AbortSignal;
@@ -580,8 +581,7 @@ export async function aiTranscribe(
 				const result = await requestScore({
 					system: SYSTEM_PROMPT,
 					user: buildUserPrompt(request, segment, keyFifths),
-					apiKey: request.apiKey,
-					baseUrl: request.baseUrl,
+					config: request.config,
 					instrumentIds: request.instrumentIds,
 					// Room for the notation itself on top of thinking.
 					maxTokens: Math.min(64000, 16000 + segment.bars * 500),
@@ -624,7 +624,7 @@ export async function aiTranscribe(
 
 		if (written > 0 && written < expected * 0.9) {
 			result.warnings.unshift(
-				`Claude wrote ${written} bar${written === 1 ? "" : "s"} where the recording needed about ${expected}. The score covers only the opening — try a shorter length, or a coarser grid.`,
+				`The model wrote ${written} bar${written === 1 ? "" : "s"} where the recording needed about ${expected}. The score covers only the opening — try a shorter length, or a coarser grid.`,
 			);
 		}
 
