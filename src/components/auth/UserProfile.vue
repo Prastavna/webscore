@@ -27,7 +27,9 @@ const handleSignOut = async () => {
 			alt=""
 			class="h-6 w-6 rounded-full"
 		/>
-		<span class="hidden max-w-[10rem] truncate text-[12px] lg:block">
+		<span
+			class="hidden max-w-[10rem] truncate text-[12px] text-shell-ink lg:block"
+		>
 			{{ name }}
 		</span>
 		<button
