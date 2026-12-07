@@ -21,6 +21,8 @@ const SHELL = [
 	`${BASE}icon-192.png`,
 	`${BASE}icon-512.png`,
 	`${BASE}fonts/fonts.css`,
+	`${BASE}fonts/bravura.woff2`,
+	`${BASE}fonts/bravuratext.woff2`,
 ];
 
 self.addEventListener("install", (event) => {
