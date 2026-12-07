@@ -346,6 +346,40 @@ async function deleteAccount() {
 					</button>
 				</div>
 			</section>
+
+			<section>
+				<h3 class="stamp mb-1.5">About</h3>
+				<p class="text-[11.5px] leading-snug text-ink-2">
+					WebScore is free software under the GNU Affero General Public License,
+					version 3. The source is public; bug reports are welcome.
+				</p>
+				<div class="mt-2 flex flex-wrap gap-3 text-[11px] text-ink-3">
+					<a
+						href="https://github.com/Prastavna/webscore"
+						target="_blank"
+						rel="noreferrer"
+						class="underline decoration-rule-2 underline-offset-2 hover:text-ink"
+					>
+						Source code
+					</a>
+					<a
+						href="https://github.com/Prastavna/webscore/blob/main/LICENSE"
+						target="_blank"
+						rel="noreferrer"
+						class="underline decoration-rule-2 underline-offset-2 hover:text-ink"
+					>
+						License
+					</a>
+					<a
+						href="https://github.com/Prastavna/webscore/issues/new?template=bug_report.yml"
+						target="_blank"
+						rel="noreferrer"
+						class="underline decoration-rule-2 underline-offset-2 hover:text-ink"
+					>
+						Report an issue
+					</a>
+				</div>
+			</section>
 		</div>
 
 		<template #footer>
