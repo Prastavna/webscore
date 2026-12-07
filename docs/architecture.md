@@ -935,6 +935,9 @@ network is gone.
 
 A navigation request is network-first with the cached index as the fallback, so
 a new deploy is picked up when online. Hashed assets and fonts are cache-first.
+The shell cache name carries the build id (`scripts/stamp-sw.mjs` substitutes
+`__BUILD_ID__` after `vp build`), so activate drops the previous release's
+cache instead of serving chunks that no longer exist.
 The worker deliberately ignores Supabase, Anthropic and anything outside the
 app origin: a stale remote reply is worse than an offline failure. Scores and
 samples were already local in IndexedDB and CacheStorage; the service worker is

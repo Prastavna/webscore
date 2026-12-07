@@ -6,7 +6,7 @@
 	"type": "module",
 	"scripts": {
 		"dev": "vp dev",
-		"build": "vue-tsc -b && vp build",
+		"build": "vue-tsc -b && vp build && node scripts/stamp-sw.mjs",
 		"preview": "vp preview",
 		"check": "vp check",
 		"check:fix": "vp check --fix",

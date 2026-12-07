@@ -9,7 +9,9 @@
 // app origin. Those are requests the person made on purpose, and a stale score
 // row or API reply is worse than an offline failure.
 
-const SHELL_CACHE = "webscore-shell-v1";
+// Stamped with the build id by scripts/stamp-sw.mjs; a stale shell must never
+// outlive the deploy that replaced its hashed chunks.
+const SHELL_CACHE = "webscore-shell-__BUILD_ID__";
 
 const BASE = new URL("./", self.location).pathname;
 const FONT_CSS = `${BASE}fonts/fonts.css`;
