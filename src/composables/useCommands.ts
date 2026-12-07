@@ -22,12 +22,14 @@ import {
 import { KEY_SIGNATURES, midiFromName, midiToName } from "@/core/pitch";
 import { formatSpeed, loopLabel } from "@/core/practice";
 import { DYNAMICS } from "@/core/sequence";
+import { themeLabel } from "@/core/theme";
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
 import { usePracticeStore } from "@/stores/practice";
 import { useScoreStore, type MeasureFlag } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
+import { useThemeStore } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
 
 import { useScoreActions } from "./useScoreActions";
@@ -107,6 +109,7 @@ export function useCommands(): ComputedRef<Command[]> {
 	const auth = useAuthStore();
 	const settings = useSettingsStore();
 	const practice = usePracticeStore();
+	const theme = useThemeStore();
 	const actions = useScoreActions();
 
 	/** Index of the first event in the bar the cursor is sitting in. */
@@ -444,6 +447,22 @@ export function useCommands(): ComputedRef<Command[]> {
 				});
 			}
 		}
+
+		// The touch surface is an input device too, and the palette is where a
+		// phone finds it when the rail or masthead button is out of reach.
+		list.push({
+			id: "touch-entry",
+			title: settings.showTouchEntry
+				? "Hide the touch entry"
+				: "Show the touch entry",
+			hint: settings.showTouchEntry
+				? "The on-screen keys are taking input"
+				: "On-screen keys, fretboard or drum pads for touch screens",
+			section: "Input",
+			keywords:
+				"touch screen mobile phone tablet on-screen keyboard keybed piano fretboard pads tap",
+			run: () => settings.toggleTouchEntry(),
+		});
 
 		// ---- Write ----
 		for (const d of DURATION_NAMES) {
@@ -1676,6 +1695,15 @@ export function useCommands(): ComputedRef<Command[]> {
 			section: "Settings",
 			keywords: "privacy telemetry analytics errors log diagnostics opt in",
 			run: () => ui.openOverlay("diagnostics"),
+		});
+		list.push({
+			id: "theme",
+			title: "Switch theme",
+			hint: `Currently ${themeLabel(theme.preference)} — follows this device, or Light or Dark`,
+			section: "Settings",
+			primary: true,
+			keywords: "theme dark light appearance contrast system night mode",
+			run: () => theme.cyclePreference(),
 		});
 
 		// ---- Help ----

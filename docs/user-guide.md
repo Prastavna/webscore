@@ -74,18 +74,39 @@ command palette.
   **Mixer**, the score settings, the **Form** controls for the bar under the
   cursor, the **Page** setup for print and WAV, the next note's length,
   **Expression** and **Charts** for the selected note, voices, and MIDI input.
-  On a narrow screen it sits across the top.
+  On a narrow screen it sits across the top and can be folded away with
+  **Hide editing panels**.
 - The **score** is the staves and, for fretted instruments, the linked tab
   stave. Piano and organ draw two staves joined by a brace. Lyrics, when a part
   has them, sit under its staff, and dynamics below it. Clicking a note selects
   it; clicking a staff also chooses that hand; clicking past the last note, or
   in an empty bar, puts the cursor at the append position.
+- The **touch entry** sits above the status bar when it is on. It shows a piano
+  keybed, a fretboard or drum pads for the part being written.
 - The **status bar** says which part, bar/beat and voice you are on, whether the
   page is showing written or concert pitch, what is selected, and what length
   the next note will be.
 - The **splitter** between rail and score can be dragged, or focused and moved
   with the arrow keys. `Home` and `End` go to the narrowest and widest, `Enter`
   or `Space` resets it, and double-clicking resets it too.
+
+## Touch screens
+
+The editor still works with a keyboard and mouse. On a phone or tablet, the
+on-screen instrument gives a direct path:
+
+- **Tap a key, fret or pad** to write that note or drum at the cursor and hear
+  it. The keybed shifts by octave; the fretboard uses the part's current tuning
+  and capo.
+- **Tap a staff** to move the cursor. **Double-tap a staff position** to write
+  the pitch at that height. The tap uses the clef and key signature; a tap on
+  the tab lines or far off the staff is refused.
+- **Long-press a note** to start a range selection, then drag sideways to
+  extend it. A short drag scrolls the page instead.
+- **Tap the piano button** in the masthead, or use
+  `Ctrl/Cmd+K → "Show the touch entry"`, to show or hide the instrument.
+- **Hide editing panels** folds the rail on a narrow screen, so the score gets
+  the height.
 
 ## Writing notes
 

@@ -7,6 +7,29 @@
 		<link rel="apple-touch-icon" href="./icon-192.png" />
 		<meta name="viewport" content="width=device-width, initial-scale=1.0" />
 		<meta name="theme-color" content="#1b1f26" />
+		<script>
+			// Paint the saved palette before the first frame. The store applies the
+			// same rule once Vue is up; doing it here only prevents a flash of the
+			// light theme for someone who works in the dark.
+			(() => {
+				try {
+					const saved = localStorage.getItem("webscore.theme");
+					const system = window.matchMedia(
+						"(prefers-color-scheme: dark)",
+					).matches;
+					const dark = saved === "dark" || (saved !== "light" && system);
+					document.documentElement.classList.toggle("dark", dark);
+					document.documentElement.style.colorScheme = dark ? "dark" : "light";
+					if (dark) {
+						document
+							.querySelector('meta[name="theme-color"]')
+							?.setAttribute("content", "#12151a");
+					}
+				} catch {
+					// Storage refused: the system default still applies.
+				}
+			})();
+		</script>
 		<meta
 			name="description"
 			content="A local-first notation, tab and practice workspace for any musician. No account, no upload, and it opens offline."

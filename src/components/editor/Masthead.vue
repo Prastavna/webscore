@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { Github, Keyboard, Search, Settings } from "lucide-vue-next";
+import { Github, Keyboard, Piano, Search, Settings } from "lucide-vue-next";
 import { computed } from "vue";
 
 import { MOD } from "@/composables/useCommands";
 import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 import UserProfile from "../auth/UserProfile.vue";
@@ -11,6 +12,7 @@ import SegnoMark from "../ui/SegnoMark.vue";
 
 const store = useScoreStore();
 const ui = useUiStore();
+const settings = useSettingsStore();
 
 /** Colour carries status here: ink when safe, saffron mid-write, rubric late. */
 const saveDot = computed(() => {
@@ -30,10 +32,13 @@ const saveHint = computed(() => {
 	<header
 		class="on-shell flex h-12 shrink-0 items-center gap-3 border-b border-shell-2 bg-shell px-3 print:hidden"
 	>
-		<!-- The mark and the wordmark read as one lockup. -->
+		<!-- The mark and the wordmark read as one lockup. A phone keeps the mark
+		     and gives the title the room. -->
 		<span class="flex shrink-0 items-center gap-2 text-paper">
 			<SegnoMark class="h-[22px] w-4" />
-			<span class="wordmark text-[19px] leading-none">WebScore</span>
+			<span class="wordmark hidden text-[19px] leading-none sm:inline">
+				WebScore
+			</span>
 		</span>
 		<span class="hidden h-5 w-px shrink-0 bg-shell-3 sm:block" />
 
@@ -78,23 +83,42 @@ const saveHint = computed(() => {
 		>
 			<Search class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">Commands</span>
-			<kbd class="keycap">{{ MOD }}</kbd
-			><kbd class="keycap">K</kbd>
+			<span class="hidden items-center gap-1 sm:flex">
+				<kbd class="keycap">{{ MOD }}</kbd
+				><kbd class="keycap">K</kbd>
+			</span>
 		</button>
 
 		<button
-			class="btn btn-quiet h-7 gap-2 px-2"
+			class="btn btn-quiet hidden h-7 gap-2 px-2 sm:inline-flex"
 			aria-label="Show the keyboard map"
 			:aria-pressed="ui.keyMapOpen"
 			@click="ui.toggleKeyMap()"
 		>
 			<Keyboard class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">Keys</span>
-			<kbd class="keycap">?</kbd>
+			<kbd class="keycap hidden sm:inline-flex">?</kbd>
+		</button>
+
+		<!-- The on-screen instrument lives on the phone; the palette is the other
+		     way to reach it, and works everywhere. -->
+		<button
+			class="btn btn-quiet btn-icon h-7 w-7 lg:hidden"
+			:class="settings.showTouchEntry ? 'bg-shell-2 text-paper' : ''"
+			aria-label="Touch entry"
+			:aria-pressed="settings.showTouchEntry"
+			:title="
+				settings.showTouchEntry
+					? 'Hide the on-screen keys'
+					: 'Show the on-screen keys'
+			"
+			@click="settings.toggleTouchEntry()"
+		>
+			<Piano class="h-3.5 w-3.5" />
 		</button>
 
 		<a
-			class="btn btn-quiet btn-icon h-7 w-7"
+			class="btn btn-quiet btn-icon hidden h-7 w-7 sm:inline-flex"
 			href="https://github.com/Prastavna/webscore/issues/new?template=bug_report.yml"
 			target="_blank"
 			rel="noreferrer"

@@ -10,6 +10,7 @@ import { toast } from "vue-sonner";
 
 import { useScoreActions } from "@/composables/useScoreActions";
 import { INSTRUMENTS } from "@/core/instruments";
+import { THEME_PREFERENCES, themeLabel } from "@/core/theme";
 import { deleteMyAccount, exportAccountScores } from "@/lib/scores";
 import { useAuthStore } from "@/stores/auth";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
@@ -20,6 +21,7 @@ import {
 	RAIL_MIN,
 	useSettingsStore,
 } from "@/stores/settings";
+import { useThemeStore } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
 
 import GoogleSignIn from "../auth/GoogleSignIn.vue";
@@ -29,6 +31,7 @@ import AiProviderPanel from "./AiProviderPanel.vue";
 const emit = defineEmits<{ close: [] }>();
 
 const settings = useSettingsStore();
+const theme = useThemeStore();
 const authStore = useAuthStore();
 const diagnostics = useDiagnosticsStore();
 const scoreStore = useScoreStore();
@@ -174,6 +177,31 @@ async function deleteAccount() {
 					You can also drag the line between the rail and the score, or focus it
 					and use the arrow keys. On a narrow screen the rail sits across the
 					top instead and takes the full width.
+				</p>
+			</section>
+
+			<section>
+				<h3 class="stamp mb-1.5">Appearance</h3>
+				<div role="group" aria-label="Theme" class="flex flex-wrap gap-1.5">
+					<button
+						v-for="preference in THEME_PREFERENCES"
+						:key="preference"
+						class="chip"
+						:class="{ 'chip-on': theme.preference === preference }"
+						:aria-pressed="theme.preference === preference"
+						@click="theme.setPreference(preference)"
+					>
+						{{ themeLabel(preference) }}
+					</button>
+				</div>
+				<p class="mt-1.5 text-[11.5px] leading-snug text-ink-3">
+					{{
+						theme.preference === "system"
+							? `Following this device, which is currently ${theme.resolved}.`
+							: `Fixed to ${themeLabel(theme.preference).toLowerCase()}.`
+					}}
+					The score sheet stays white so notation and printing do not change
+					with the room.
 				</p>
 			</section>
 

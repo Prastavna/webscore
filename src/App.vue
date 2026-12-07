@@ -18,6 +18,7 @@ import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
+import { useThemeStore } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
 
 import AiComposeDialog from "./components/editor/AiComposeDialog.vue";
@@ -34,6 +35,7 @@ import HelpDialog from "./components/editor/HelpDialog.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
 import Masthead from "./components/editor/Masthead.vue";
 import RailHandle from "./components/editor/RailHandle.vue";
+import RailToggle from "./components/editor/RailToggle.vue";
 import RecoveryBanner from "./components/editor/RecoveryBanner.vue";
 import ScoreCanvas from "./components/editor/ScoreCanvas.vue";
 import ScoreLibrary from "./components/editor/ScoreLibrary.vue";
@@ -42,6 +44,7 @@ import SettingsDialog from "./components/editor/SettingsDialog.vue";
 import SideRail from "./components/editor/SideRail.vue";
 import StatusBar from "./components/editor/StatusBar.vue";
 import TemplateGallery from "./components/editor/TemplateGallery.vue";
+import TouchEntry from "./components/editor/TouchEntry.vue";
 import TourDialog from "./components/editor/TourDialog.vue";
 import WavExportDialog from "./components/editor/WavExportDialog.vue";
 
@@ -51,6 +54,10 @@ const midiStore = useMidiStore();
 const settings = useSettingsStore();
 const diagnostics = useDiagnosticsStore();
 const ui = useUiStore();
+const theme = useThemeStore();
+
+// Paint the saved palette and start following the system when it is set to.
+theme.initTheme();
 
 useEditorKeys();
 const autosave = useAutosave();
@@ -141,7 +148,11 @@ onBeforeUnmount(() => {
 		/>
 
 		<div class="flex min-h-0 flex-1 flex-col lg:flex-row">
-			<SideRail />
+			<RailToggle />
+			<SideRail
+				id="rail-panels"
+				:class="settings.railCollapsed ? 'hidden lg:flex' : ''"
+			/>
 			<RailHandle />
 
 			<main class="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
@@ -156,6 +167,8 @@ onBeforeUnmount(() => {
 				</div>
 			</main>
 		</div>
+
+		<TouchEntry v-if="settings.showTouchEntry" />
 
 		<KeyboardMap v-if="ui.keyMapOpen" />
 		<StatusBar />

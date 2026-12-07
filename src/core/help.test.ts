@@ -25,6 +25,8 @@ describe("in-app help", () => {
 				"ai",
 				"cloud",
 				"keyboard",
+				"touch",
+				"theme",
 				"privacy",
 			]),
 		);

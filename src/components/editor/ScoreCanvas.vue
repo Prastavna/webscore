@@ -46,8 +46,10 @@ import { barCount } from "@/core/bars";
 import { chordForDisplay } from "@/core/chord-symbol";
 import { performanceMeasures } from "@/core/form";
 import { getDrum, getInstrument, tuningFor } from "@/core/instruments";
+import { voiceFor } from "@/core/kits";
 import {
 	PPQ,
+	type Clef,
 	type MeasureMark,
 	type Score,
 	type ScoreEvent,
@@ -57,6 +59,14 @@ import {
 	staffVoices,
 } from "@/core/model";
 import { midiToVexKey, vexKeySignature, writtenKeyFifths } from "@/core/pitch";
+import { player } from "@/core/playback";
+import {
+	DOUBLE_TAP_MS,
+	DOUBLE_TAP_SLOP_PX,
+	LONG_PRESS_MS,
+	TAP_SLOP_PX,
+	pitchFromStaffTap,
+} from "@/core/touch";
 import { registerFullRenderer } from "@/lib/render-bus";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
@@ -112,6 +122,12 @@ interface MeasureBox {
 	x1: number;
 	y0: number;
 	y1: number;
+	/** Clef this staff is drawn in, for mapping a tap to a pitch. */
+	clef: Clef;
+	/** The stave's top line, from `Stave.getYForLine(0)`. */
+	lineY: number;
+	/** The distance between two staff lines. */
+	lineSpacing: number;
 	/** Cursor position for empty-space clicks, one per declared voice. */
 	appendIndex: number[];
 }
@@ -1012,6 +1028,9 @@ function render() {
 						x1: x + measureW,
 						y0: staffTop,
 						y1: staffTop + staffHeight,
+						clef,
+						lineY: stave.getYForLine(0),
+						lineSpacing: stave.getSpacingBetweenLines(),
 						appendIndex: slices.map((slice, voiceIndex) =>
 							slice.length > 0
 								? slice[slice.length - 1].index + 1
@@ -1393,16 +1412,18 @@ function commitPoint(
 	store.clearSelection();
 }
 
-function onClick(e: MouseEvent) {
-	const el = container.value;
-	if (!el) return;
-	const rect = el.getBoundingClientRect();
-	const x = e.clientX - rect.left;
-	const y = e.clientY - rect.top + el.scrollTop;
-
-	const measure = measureBoxes.find(
-		(b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1,
+/** The measure under a point in the score's own coordinates. */
+function measureAt(x: number, y: number): MeasureBox | null {
+	return (
+		measureBoxes.find(
+			(b) => x >= b.x0 && x <= b.x1 && y >= b.y0 && y <= b.y1,
+		) ?? null
 	);
+}
+
+/** Click or tap at one point in a staff. */
+function commitAt(x: number, y: number, extend: boolean) {
+	const measure = measureAt(x, y);
 	if (!measure) return;
 
 	const candidates = eventBoxes.filter(
@@ -1427,7 +1448,7 @@ function onClick(e: MouseEvent) {
 				voiceIndex: voice,
 				eventIndex: append,
 			},
-			e.shiftKey,
+			extend,
 		);
 		return;
 	}
@@ -1445,7 +1466,7 @@ function onClick(e: MouseEvent) {
 				voiceIndex: best.voiceIndex,
 				eventIndex: append,
 			},
-			e.shiftKey,
+			extend,
 		);
 	} else {
 		commitPoint(
@@ -1455,8 +1476,269 @@ function onClick(e: MouseEvent) {
 				voiceIndex: best.voiceIndex,
 				eventIndex: best.eventIndex,
 			},
-			e.shiftKey,
+			extend,
 		);
+	}
+}
+
+/** A pointer's position in the score's own coordinates. */
+function localPoint(e: PointerEvent): { x: number; y: number } | null {
+	const el = container.value;
+	if (!el) return null;
+	const rect = el.getBoundingClientRect();
+	return {
+		x: e.clientX - rect.left,
+		y: e.clientY - rect.top + el.scrollTop,
+	};
+}
+
+/**
+ * Clicks made by a finger are handled from `pointerup` instead, so the same tap
+ * cannot move the caret twice. This window also stops the browser's synthetic
+ * click from undoing a touch selection.
+ */
+let ignoreClickUntil = 0;
+
+function onClick(e: MouseEvent) {
+	if (performance.now() < ignoreClickUntil) return;
+	const el = container.value;
+	if (!el) return;
+	const rect = el.getBoundingClientRect();
+	commitAt(
+		e.clientX - rect.left,
+		e.clientY - rect.top + el.scrollTop,
+		e.shiftKey,
+	);
+}
+
+/** The note a long press landed on, or null when it missed one. */
+function noteNear(x: number, y: number): EventBox | null {
+	const measure = measureAt(x, y);
+	if (!measure) return null;
+	let best: EventBox | null = null;
+	for (const box of eventBoxes) {
+		if (
+			box.partIndex !== measure.partIndex ||
+			box.staffIndex !== measure.staffIndex ||
+			y < box.y0 ||
+			y > box.y1
+		) {
+			continue;
+		}
+		const distance = Math.abs(box.x - x);
+		if (distance > 32) continue;
+		if (!best || distance < Math.abs(best.x - x)) best = box;
+	}
+	return best;
+}
+
+/** Extend a touch selection to the note nearest the finger's x. */
+function extendTouchSelection(x: number) {
+	const anchor = store.selectionAnchor;
+	if (!anchor) return;
+	let best: EventBox | null = null;
+	for (const box of eventBoxes) {
+		if (
+			box.partIndex !== anchor.partIndex ||
+			box.staffIndex !== anchor.staffIndex ||
+			box.voiceIndex !== anchor.voiceIndex
+		) {
+			continue;
+		}
+		if (!best || Math.abs(box.x - x) < Math.abs(best.x - x)) best = box;
+	}
+	if (!best) return;
+	store.selectPoint(pointOf(best), true);
+}
+
+/**
+ * Place a note at the pitch the tapped staff position denotes.
+ *
+ * The first tap of a double-tap has already moved the caret, so a note lands
+ * at that insertion point. If the tap is on a different part or hand than the
+ * caret, the caret moves there first rather than writing into the wrong staff.
+ */
+function insertAtTap(x: number, y: number) {
+	const measure = measureAt(x, y);
+	if (!measure) return;
+	const tappedPart = store.score.parts[measure.partIndex];
+	if (!tappedPart) return;
+	const instrument = getInstrument(tappedPart.instrumentId);
+	if (instrument.playback === "drums") return;
+
+	if (
+		store.cursor.partIndex !== measure.partIndex ||
+		store.cursor.staffIndex !== measure.staffIndex
+	) {
+		const voice = Math.min(
+			store.cursor.voiceIndex,
+			Math.max(0, measure.appendIndex.length - 1),
+		);
+		const append = measure.appendIndex[voice] ?? measure.appendIndex[0] ?? 0;
+		store.setCursor(measure.partIndex, append, measure.staffIndex, voice);
+	}
+
+	const writtenOffset = store.displayOffsetFor(tappedPart);
+	// The tap must land on the notation staff, not the tab lines below it or
+	// the annotation space above: two ledger lines either side is as far as a
+	// position still visibly belongs to this staff.
+	if (
+		y < measure.lineY - measure.lineSpacing * 2 ||
+		y > measure.lineY + measure.lineSpacing * 6
+	) {
+		return;
+	}
+	const pitch = pitchFromStaffTap({
+		y,
+		topLineY: measure.lineY,
+		lineSpacing: measure.lineSpacing,
+		clef: measure.clef,
+		keyFifths: writtenKeyFifths(store.score.keyFifths, writtenOffset),
+		writtenOffset,
+	});
+	if (!pitch) return;
+	player.preview(
+		voiceFor(tappedPart.instrumentId, tappedPart.kitId),
+		pitch.soundingMidi,
+		100,
+	);
+	store.inputMidiNote(pitch.soundingMidi);
+}
+
+interface TouchPress {
+	pointerId: number;
+	startX: number;
+	startY: number;
+	startedAt: number;
+	moved: boolean;
+	selecting: boolean;
+	timer: number | null;
+	capture: HTMLElement;
+}
+
+let touchPress: TouchPress | null = null;
+let lastTap: { x: number; y: number; at: number } | null = null;
+
+function clearPressTimer() {
+	const press = touchPress;
+	if (!press || press.timer === null) return;
+	window.clearTimeout(press.timer);
+	press.timer = null;
+}
+
+function finishTouchPress() {
+	clearPressTimer();
+	touchPress = null;
+}
+
+function onTouchPointerDown(e: PointerEvent) {
+	// Mouse and trackpad keep the click path untouched. Multi-touch is left to
+	// the browser, which is what pinch-zoom needs.
+	if (e.pointerType !== "touch" || !e.isPrimary || e.button !== 0) return;
+	const point = localPoint(e);
+	if (!point) return;
+	finishTouchPress();
+	const press: TouchPress = {
+		pointerId: e.pointerId,
+		startX: point.x,
+		startY: point.y,
+		startedAt: performance.now(),
+		moved: false,
+		selecting: false,
+		timer: null,
+		capture: e.currentTarget as HTMLElement,
+	};
+	touchPress = press;
+	press.timer = window.setTimeout(() => {
+		if (!touchPress || touchPress !== press || press.moved) return;
+		const hit = noteNear(press.startX, press.startY);
+		if (!hit) return;
+		press.selecting = true;
+		// A long press is a selection, not a request for the browser's
+		// context menu.
+		ignoreClickUntil = performance.now() + 1500;
+		store.selectPoint(pointOf(hit), false);
+		sheet.value?.focus();
+		try {
+			press.capture.setPointerCapture(press.pointerId);
+		} catch {
+			// Pointer capture is a convenience; the release still ends the range.
+		}
+	}, LONG_PRESS_MS);
+}
+
+function onTouchPointerMove(e: PointerEvent) {
+	if (e.pointerType !== "touch" || !touchPress) return;
+	if (e.pointerId !== touchPress.pointerId) return;
+	const point = localPoint(e);
+	if (!point) return;
+	if (touchPress.selecting) {
+		if (e.cancelable) e.preventDefault();
+		extendTouchSelection(point.x);
+		return;
+	}
+	const dx = point.x - touchPress.startX;
+	const dy = point.y - touchPress.startY;
+	if (Math.hypot(dx, dy) > TAP_SLOP_PX) {
+		touchPress.moved = true;
+		clearPressTimer();
+	}
+}
+
+function onTouchPointerUp(e: PointerEvent) {
+	if (e.pointerType !== "touch" || !touchPress) return;
+	if (e.pointerId !== touchPress.pointerId) return;
+	const press = touchPress;
+	const point = localPoint(e);
+	clearPressTimer();
+	ignoreClickUntil = performance.now() + 500;
+
+	if (press.selecting) {
+		try {
+			press.capture.releasePointerCapture(press.pointerId);
+		} catch {
+			// Nothing to release if the browser already took the pointer away.
+		}
+		touchPress = null;
+		return;
+	}
+
+	const elapsed = performance.now() - press.startedAt;
+	const moved =
+		press.moved ||
+		!point ||
+		Math.hypot(point.x - press.startX, point.y - press.startY) > TAP_SLOP_PX;
+	touchPress = null;
+	if (!point || moved || elapsed > LONG_PRESS_MS - 50) {
+		lastTap = null;
+		return;
+	}
+
+	const now = performance.now();
+	if (
+		lastTap &&
+		now - lastTap.at <= DOUBLE_TAP_MS &&
+		Math.hypot(point.x - lastTap.x, point.y - lastTap.y) <= DOUBLE_TAP_SLOP_PX
+	) {
+		lastTap = null;
+		insertAtTap(point.x, point.y);
+		return;
+	}
+	lastTap = { x: point.x, y: point.y, at: now };
+	commitAt(point.x, point.y, false);
+	sheet.value?.focus();
+}
+
+function onTouchPointerCancel(e: PointerEvent) {
+	if (e.pointerType !== "touch") return;
+	ignoreClickUntil = performance.now() + 500;
+	finishTouchPress();
+}
+
+/** A long press is a selection, not a request for the browser's menu. */
+function onTouchContextMenu(e: MouseEvent) {
+	if (touchPress?.selecting || performance.now() < ignoreClickUntil) {
+		e.preventDefault();
 	}
 }
 
@@ -1556,7 +1838,13 @@ watch(
 			:aria-label="scoreAriaLabel"
 			aria-keyshortcuts="A B C D E F G"
 			class="sheet score-canvas relative flex-1 rounded-[3px] pb-6"
+			style="touch-action: pan-y pinch-zoom"
 			@click="onClick"
+			@pointerdown="onTouchPointerDown"
+			@pointermove="onTouchPointerMove"
+			@pointerup="onTouchPointerUp"
+			@pointercancel="onTouchPointerCancel"
+			@contextmenu="onTouchContextMenu"
 		>
 			<div
 				ref="container"

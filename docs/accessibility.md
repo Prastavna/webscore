@@ -35,8 +35,9 @@ third-party WCAG certification.
   for that use, but reading order and verbosity need a human pass.
 - Zoom to 200%/400%, Windows High Contrast and forced-colors mode have not been
   separately checked.
-- Touch entry is not a product feature yet; the coarse-pointer target sizes are
-  the only mobile-specific accommodation.
+- Touch entry is built but has only been checked with browser emulation. Real
+  iOS Safari and Android Chrome have not been used, so scroll-versus-long-press,
+  double-tap timing and audible audition still need a device pass.
 - The SVG notation is intentionally not exposed as a navigable graphic. A
   reader uses the text view rather than exploring the engraving.
 

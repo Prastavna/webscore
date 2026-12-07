@@ -29,6 +29,20 @@ Operational follow-ups that are not product roadmap work.
   history restore and account export/delete, none of which has been exercised
   against a live project yet.
 
+## L8–L10 follow-ups
+
+- [ ] **Run the touch entry on real phones and tablets.** Emulation covers the
+  piano keybed, fretboard, drum pads, tap-to-place, long-press selection and the
+  collapsible rail. Check iOS Safari and Android Chrome for vertical scroll over
+  the score, double-tap timing, audible audition and PWA install.
+- [ ] **Record the first real MIDI device results.** Use the in-app MIDI hardware
+  check on at least one keyboard and one kit, then copy the findings into
+  `docs/midi-compatibility.md`. The matrix ships empty and must not look tested
+  until this is done.
+- [ ] **Check the dark palette on a real display.** Contrast is unit-tested, but
+  the score sheet, dialogs, charts and native controls have not been reviewed on
+  a low-brightness phone or an external monitor.
+
 ## M5 follow-ups
 
 - [ ] **Verify cloud sync v2 against a real Supabase project.** Apply the

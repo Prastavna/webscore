@@ -9,6 +9,7 @@ import { defineStore } from "pinia";
 
 import { INSTRUMENTS, getInstrument } from "@/core/instruments";
 import { BUILTIN_KIT_ID, kitFits } from "@/core/kits";
+import { defaultTouchEntry } from "@/core/touch";
 import { LAST_SCORE_KEY } from "@/lib/local-store";
 
 import { useUiStore } from "./ui";
@@ -16,8 +17,10 @@ import { useUiStore } from "./ui";
 const INSTRUMENT_STORAGE = "webscore.defaultInstrument";
 const INSTRUMENT_CHOSEN_STORAGE = "webscore.instrumentChosen";
 const RAIL_STORAGE = "webscore.railWidth";
+const RAIL_COLLAPSED_STORAGE = "webscore.railCollapsed";
 const KITS_STORAGE = "webscore.kitByInstrument";
 const CONCERT_PITCH_STORAGE = "webscore.concertPitch";
+const TOUCH_ENTRY_STORAGE = "webscore.touchEntry";
 const TOUR_STORAGE = "webscore.tourSeen";
 const TIPS_STORAGE = "webscore.dismissedTips";
 
@@ -121,6 +124,38 @@ function readRailWidth(): number {
 	return Number.isFinite(saved) && saved > 0 ? clampRail(saved) : RAIL_DEFAULT;
 }
 
+/** Whether this browser is driven by a finger rather than a mouse. */
+function readCoarsePointer(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		typeof window.matchMedia === "function" &&
+		window.matchMedia("(pointer: coarse)").matches
+	);
+}
+
+/** Whether the narrow-screen rail is folded down to its heading. */
+function readRailCollapsed(): boolean {
+	const saved = localStorage.getItem(RAIL_COLLAPSED_STORAGE);
+	if (saved === "1") return true;
+	if (saved === "0") return false;
+	// A phone opens with the score first; the panels are one tap away. On a
+	// desktop-width window there is no reason to hide a column that fits.
+	return readCoarsePointer();
+}
+
+/**
+ * Whether to open with the on-screen entry surface showing.
+ *
+ * A saved answer wins. Before one exists, a coarse pointer — a finger rather
+ * than a mouse — is the only evidence that the keybed is wanted at all.
+ */
+function readTouchEntry(): boolean {
+	const saved = localStorage.getItem(TOUCH_ENTRY_STORAGE);
+	if (saved === "1") return true;
+	if (saved === "0") return false;
+	return defaultTouchEntry(readCoarsePointer());
+}
+
 /**
  * Whether the person asked to read every part at concert pitch.
  *
@@ -155,10 +190,14 @@ interface SettingsState {
 	hasChosenInstrument: boolean;
 	/** Rail width in pixels, on screens wide enough for the rail to be a column. */
 	railWidth: number;
+	/** Whether the narrow-screen rail is folded away to give the score room. */
+	railCollapsed: boolean;
 	/** The kit a newly added part of each instrument starts on. */
 	kitByInstrument: Record<string, string>;
 	/** Draw sounding pitch everywhere instead of each part's written pitch. */
 	concertPitch: boolean;
+	/** Whether the on-screen touch entry surface is showing. */
+	touchEntry: boolean;
 	/** Whether the 60-second tour has been completed or skipped. */
 	hasSeenTour: boolean;
 	/** Contextual tips this person has closed for good. */
@@ -170,8 +209,10 @@ export const useSettingsStore = defineStore("settings", {
 		defaultInstrumentId: readDefaultInstrumentId(),
 		hasChosenInstrument: readHasChosenInstrument(),
 		railWidth: readRailWidth(),
+		railCollapsed: readRailCollapsed(),
 		kitByInstrument: readKitByInstrument(),
 		concertPitch: readConcertPitch(),
+		touchEntry: readTouchEntry(),
 		hasSeenTour: readTourSeen(),
 		dismissedTips: readDismissedTips(),
 	}),
@@ -186,6 +227,8 @@ export const useSettingsStore = defineStore("settings", {
 		/** The kit a new part of this instrument should start on. */
 		kitFor: (state) => (instrumentId: string) =>
 			state.kitByInstrument[instrumentId] ?? BUILTIN_KIT_ID,
+		/** Whether the touch entry surface is showing. */
+		showTouchEntry: (state) => state.touchEntry,
 	},
 
 	actions: {
@@ -240,6 +283,41 @@ export const useSettingsStore = defineStore("settings", {
 		resetRailWidth() {
 			this.railWidth = RAIL_DEFAULT;
 			this.saveRailWidth();
+		},
+
+		/**
+		 * Fold the narrow-screen rail away, or unfold it.
+		 *
+		 * The desktop column ignores this: a rail beside a score is already out
+		 * of the way, and hiding it there would change a layout that works.
+		 */
+		setRailCollapsed(value: boolean) {
+			if (this.railCollapsed === value) return;
+			this.railCollapsed = value;
+			localStorage.setItem(RAIL_COLLAPSED_STORAGE, value ? "1" : "0");
+		},
+
+		toggleRailCollapsed() {
+			this.setRailCollapsed(!this.railCollapsed);
+		},
+
+		/**
+		 * Show or hide the on-screen keybed.
+		 *
+		 * The choice belongs to this browser: a phone keeps it, and a laptop
+		 * that borrowed the same account does not have to.
+		 */
+		setTouchEntry(value: boolean) {
+			if (this.touchEntry === value) return;
+			this.touchEntry = value;
+			localStorage.setItem(TOUCH_ENTRY_STORAGE, value ? "1" : "0");
+			useUiStore().announce(
+				value ? "Touch entry shown." : "Touch entry hidden.",
+			);
+		},
+
+		toggleTouchEntry() {
+			this.setTouchEntry(!this.touchEntry);
 		},
 
 		/**

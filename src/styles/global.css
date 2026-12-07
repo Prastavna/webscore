@@ -59,6 +59,68 @@
 }
 
 /*
+ * Dark palette.
+ *
+ * The metaphors survive the lights going down: the plate stays darker than the
+ * paper, ink turns pale, and the two accents keep their single meanings. The
+ * score sheet is the deliberate exception — it is white in both themes, because
+ * a printed score is black on paper and a dark page would change the music
+ * rather than the room. Everything that is interface, not music, follows.
+ *
+ * Values are checked by `core/contrast.test.ts` at the same AA bar as light.
+ */
+:root.dark {
+	color-scheme: dark;
+
+	--color-ink: #e6e9ed;
+	--color-ink-2: #c3c9d1;
+	--color-ink-3: #a2aab5;
+
+	--color-plate: #1a1e25;
+	--color-plate-2: #12151a;
+	--color-rule: #343b45;
+	--color-rule-2: #4b5460;
+
+	/* Interface surfaces. The score sheet sets its own fixed white below. */
+	--color-paper: #232830;
+
+	--color-shell: #0d1015;
+	--color-shell-2: #1d222a;
+	--color-shell-3: #333b46;
+	--color-shell-ink: #c8cdd4;
+
+	--color-rubric: #e86f74;
+	--color-rubric-2: #f08a8f;
+	--color-rubric-soft: #3a2024;
+	--color-rubric-ring: #7a3438;
+
+	--color-saffron: #e0b04a;
+	--color-saffron-2: #e8c477;
+	--color-saffron-soft: #332a12;
+
+	/* The values the borrowed shadcn/reka components read. */
+	--background: var(--color-plate-2);
+	--foreground: var(--color-ink);
+	--card: var(--color-paper);
+	--card-foreground: var(--color-ink);
+	--popover: var(--color-paper);
+	--popover-foreground: var(--color-ink);
+	--primary: var(--color-ink);
+	--primary-foreground: var(--color-paper);
+	--secondary: var(--color-plate);
+	--secondary-foreground: var(--color-ink);
+	--muted: var(--color-plate);
+	--muted-foreground: var(--color-ink-3);
+	--accent: var(--color-rubric-soft);
+	--accent-foreground: var(--color-rubric-2);
+	--destructive: var(--color-rubric);
+	--destructive-foreground: var(--color-paper);
+	--border: var(--color-rule);
+	--input: var(--color-rule);
+	--ring: var(--color-rubric);
+}
+
+/*
  * shadcn/reka compatibility. These names are baked into the component library
  * and vue-sonner; re-pointing them keeps borrowed components on-palette.
  */
@@ -364,13 +426,34 @@
 		}
 	}
 
-	/* The score sheet — the one place with a lift, so it reads as paper. */
+	/*
+	 * The score sheet — the one place with a lift, so it reads as paper. It is
+	 * white in both themes: notation is printed ink, and an exported or printed
+	 * score must not depend on the room's lighting.
+	 */
 	.sheet {
-		background: var(--color-paper);
+		background: #ffffff;
 		border: 1px solid var(--color-rule-2);
 		box-shadow:
 			0 1px 2px rgb(22 24 29 / 0.06),
 			0 8px 24px -12px rgb(22 24 29 / 0.18);
+		/* Paper is paper: the light palette is scoped back inside it so a hint
+		   or a keycap drawn on the page stays readable in dark mode. */
+		--color-ink: #16181d;
+		--color-ink-2: #474d57;
+		--color-ink-3: #5f6672;
+		--color-paper: #ffffff;
+		--color-plate: #eaecee;
+		--color-rule: #d3d7db;
+		--color-rule-2: #b4bac1;
+		--color-rubric: #c1272d;
+		--color-rubric-2: #9c1f24;
+		--color-rubric-soft: #fbecec;
+		--color-rubric-ring: #f0a8a5;
+		--color-saffron: #c08d12;
+		--color-saffron-2: #8a6410;
+		--color-saffron-soft: #fcf3df;
+		color: var(--color-ink);
 	}
 
 	.note-hint {
@@ -451,6 +534,17 @@
 }
 
 /*
+ * On the shell, "paper" means the light text that sits on the dark bars, not
+ * the paper surface token — which goes dark with the rest of the interface.
+ * This is deliberately unlayered: the Tailwind utility is in the later
+ * utilities layer, and a component-layer rule would lose to it regardless of
+ * specificity. Without this the wordmark is dark ink on a dark bar.
+ */
+.on-shell .text-paper {
+	color: #ffffff;
+}
+
+/*
  * Touch targets. WCAG 2.2 AA asks for 24 px; a finger on a phone deserves more.
  * Only coarse pointers get the larger controls, so the laptop layout stays
  * compact.
@@ -485,6 +579,8 @@
 		position: absolute;
 		inset: 0;
 		width: 100%;
+		/* A dark interface still prints black on white. */
+		color: #16181d;
 	}
 
 	.score-canvas,

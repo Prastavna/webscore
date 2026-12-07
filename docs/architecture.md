@@ -78,6 +78,9 @@ src/
     help.ts               Searchable help topics and tour steps
     score-text.ts         Plain-text reading of the score
     contrast.ts           WCAG contrast maths for the palette
+    theme.ts              Theme preference rules shared by boot and the store
+    touch.ts              Touch keybed/fretboard layout and tap-to-pitch maths
+    midi-diagnostics.ts   MIDI message parsing, hardware checks and reports
     layout.ts             Page geometry and the system-per-page planner
     templates.ts          Starter scores built as ordinary Score objects
     musicxml.ts           MusicXML export/import, staves, voices, transposition
@@ -114,12 +117,12 @@ src/
     score.ts              Score, cursor, selection, history, local/cloud identity, playback
     practice.ts           Speed, click, count-in and loop, persisted per browser
     settings.ts           Default instrument, rail width, kit, tips and tour
+    theme.ts              Theme preference, system following and the dark class
     diagnostics.ts        Reactive view of the local diagnostics log
     ui.ts                 Overlay, keyboard map, announcements, focus requests
     midi.ts               MIDI devices, takes, routing, monitoring
     auth.ts               Optional Supabase session
     ai-key.ts             BYOK provider, model, endpoint and key storage
-    app-config.ts         An unused placeholder for theme/language
   styles/global.css       Theme tokens, print rules and cursor/selection styling
 public/
   sw.js                   Production service worker: shell, chunks, fonts

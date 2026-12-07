@@ -51,6 +51,11 @@ per part. In a production build the app installs as a PWA and opens without a
 network. A tour, a sample band score, searchable help and opt-in local
 diagnostics make the first ten minutes easier.
 
+On a phone or tablet, an on-screen piano, fretboard or drum pad writes notes
+directly, a double-tap on a staff writes the pitch at that height, and a long
+press selects a range. Light, Dark and System themes follow the device; the
+score sheet stays white so the notation and print do not change.
+
 ## It keeps your work
 
 The score is saved on this device, not in a tab that a crash can erase. Edits
@@ -106,6 +111,8 @@ PDF. There is no MP3 and no share link — the file is the distribution path. Th
   limits.
 - [Sound kits](docs/sound.md) — sampled kits, the synth fallback and their hosts.
 - [MIDI](docs/midi.md) — playing in, recording, routing and `.mid` files.
+- [MIDI compatibility](docs/midi-compatibility.md) — the hardware test matrix,
+  empty until someone runs it.
 - [Settings](docs/settings.md) — the preferences stored in this browser.
 - [AI, with your own key](docs/ai.md) — composition, selection editing and the
   notation contract.

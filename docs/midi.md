@@ -55,6 +55,11 @@ than the sixteen voices the staff has, so `DEVICE_NOTE_ALIASES` in
 the 40/43/44 entries are measured off an Alesis Nitro Max, the rest are the
 standard GM names and are untested against hardware.
 
+Real devices can be checked without leaving the app: the
+[MIDI hardware check](midi-compatibility.md) records ports, notes, pedal, pitch
+bend, program change, hot-plug and observed jitter, then downloads a Markdown
+report to paste into the compatibility matrix.
+
 ## Recording a take
 
 With the click on, **the click defines the grid**: the take is anchored to the
@@ -170,9 +175,11 @@ header, no timebase, and no notes.
 
 ## What this does not do
 
-- **None of it is verified against real hardware.** Everything was driven through
-  simulated ports; the drum aliases, the pedal, and the latency figures in
-  particular want a pass with a keyboard and a kit actually plugged in.
+- **No hardware result has been recorded yet.** The in-app
+  [MIDI hardware check](midi-compatibility.md) and its compatibility matrix now
+  exist, but the matrix ships empty; everything above was driven through
+  simulated ports. The drum aliases, pedal and latency figures in particular
+  still want a pass with a keyboard and a kit actually plugged in.
 - No dynamics are captured from playing. A take's velocity is heard while
   monitoring and used to weigh onsets, but the written score keeps no dynamic
   from it; the notes play at the default level until you add one. Written

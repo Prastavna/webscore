@@ -101,6 +101,23 @@ Saving checks the version it last saw. If the cloud copy changed elsewhere, WebS
 The status bar announces the part, bar, beat and selected note to a screen reader. Help → Read the score as text opens a plain list of parts and bars for non-visual review.`,
 	},
 	{
+		id: "touch",
+		title: "Write on a touch screen",
+		keywords:
+			"touch mobile phone tablet on-screen keybed piano fretboard drums tap double tap long press",
+		body: `The on-screen instrument shows a piano keybed for pitched parts, a fretboard for guitar and bass, and drum pads for a kit. Tap a key to write it at the cursor and hear it. The piano button in the masthead, or Ctrl/Cmd+K → Show the touch entry, hides or shows it.
+
+Tap a staff to move the cursor. Double-tap a staff position to write the pitch at that height. Long-press a note and drag to select a range; a short drag scrolls instead. On a narrow screen, Hide editing panels folds the rail away.`,
+	},
+	{
+		id: "theme",
+		title: "Change the theme",
+		keywords: "theme dark light appearance system night contrast colour",
+		body: `Ctrl/Cmd+K → Switch theme moves through System, Light and Dark. The same choice is under Settings → Appearance. System follows the device and changes with it while the app is open.
+
+The score sheet stays white in every theme, because notation and print are black on paper. The rail, dialogs and charts follow the theme.`,
+	},
+	{
 		id: "privacy",
 		title: "What leaves this device",
 		keywords: "privacy telemetry analytics errors diagnostics network",

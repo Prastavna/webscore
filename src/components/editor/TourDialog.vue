@@ -121,7 +121,7 @@ onBeforeUnmount(() => {
 				boxShadow: '0 0 0 9999px rgb(22 24 29 / 0.55)',
 			}"
 		/>
-		<div v-else class="pointer-events-none absolute inset-0 bg-ink/55" />
+		<div v-else class="pointer-events-none absolute inset-0 bg-black/55" />
 
 		<section
 			ref="card"

@@ -5,9 +5,11 @@
 
 > **Delivery status:** M1 (local-first foundation), M2 (instrument core), M3
 > (credible notation), M4 (practice and output) and M5 (selection, AI on a
-> selection, reach) are implemented and committed locally. The capability map
-> is current; the diagnosis below records the starting point this plan was
-> written from. L8–L10 remain in the longer-horizon list.
+> selection, reach) are implemented and committed locally. L8 (mobile/touch
+> entry), L9 (dark mode) and L10 (MIDI hardware validation) are implemented.
+> L10 ships the in-app check and an empty compatibility matrix: no physical
+> device result is recorded yet. The capability map is current; the diagnosis
+> below records the starting point this plan was written from.
 
 > **Product decisions locked in**
 > - **Any musician** is the target: guitarist, bassist, drummer, pianist, wind
@@ -77,7 +79,7 @@ plus optional AI is what makes it more than a generic staff editor.
 | Notation depth | Up to four voices per staff; ties/slurs; dynamics/articulations; repeats/endings; pickup; bar insert/delete/split/join; chord symbols | Everyday notation and charts are covered; no nested repeats or tuplets beyond triplets |
 | Sound | 36 kits for the original instruments, per-part kit choice, synth fallback, written dynamics, per-part mixer | Strong; new instruments use the built-in synth until a kit exists |
 | Playback | JIT scheduling, playhead, transcription play-along, repeats/jumps, ties, dynamics, loop over a bar or selection, count-in, click, 50–120% speed | Solid practice transport; no live mixer updates or practice history |
-| MIDI | Web MIDI in/out, monitoring, step entry, take recording, quantize, latency, pedal/CC bindings, `.mid` I/O | Deep and unusual; hardware still unverified |
+| MIDI | Web MIDI in/out, monitoring, step entry, take recording, quantize, latency, pedal/CC bindings, `.mid` I/O, an in-app hardware check with a report | Deep and unusual; the check and matrix exist, but no hardware result is recorded yet |
 | Audio import | In-browser Basic Pitch + drum onset detection, optional AI arrangement/notation | Genuinely differentiated; drum detector still reads nine voices |
 | AI | BYO-key composition; selection-scoped reharmonize, simplify, continue, fix, countermelody, chord/voicing suggestions, drum variations and lyric stress; preview and cost estimate | Differentiated; still no whole-score expression marks or automatic regeneration |
 | Files | Native `.webscore` v4, MusicXML, MIDI, WAV, SVG, PNG, real print pages, chart view | Strong local interchange; no MP3 or downloadable PDF |
@@ -85,8 +87,10 @@ plus optional AI is what makes it more than a generic staff editor.
 | Offline | Installable PWA, cached shell/chunks/fonts, offline editing | Works from a production build; Chromium validated |
 | Cloud | Optional Supabase save (Google sign-in), per-score opt-in, version conflicts, history restore, account export/delete | Safe and optional; remote path needs a project to verify |
 | Editing | Cursor entry, range selection, shift-click, copy/cut/paste/duplicate across parts, undo/redo with a byte cap, voices, bar operations | Everyday editing is covered; no multi-lane selection |
+| Touch and mobile | Collapsible narrow-screen rail, on-screen piano/fretboard/drum pads, tap-to-place, long-press range selection, 44 px targets | Built and tested with emulation; real phone and tablet hardware still to check |
+| Appearance | System, Light and Dark themes; the theme follows the device; the score sheet stays paper-white | Complete; no interface language work is planned |
 | Accessibility | Skip link, live cursor announcements, text score view, AA contrast test, coarse-pointer targets, focus-trapped dialogs | Audited against the M5 bar; not a formal third-party audit |
-| Quality | 241 unit tests in 29 files, nineteen Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
+| Quality | 306 unit tests in 35 files, 26 Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
 
 ### 1.3 What is working well
 
@@ -337,9 +341,9 @@ winds, strings, and transposition — plus the notation every musician expects.
 | L5 | **Onboarding & in-app help** | 60-second tour, sample project, contextual tips, searchable help; measure activation. | M |
 | L6 | **Opt-in analytics + error reporting** | Privacy-respecting funnel events; error capture; dashboards for activation/retention/export. | M |
 | L7 | **Accessibility audit** | WCAG 2.2 AA: keyboard paths, focus order, contrast, touch targets, screen-reader score navigation. | M |
-| L8 | **Mobile/touch entry** | Responsive layout; on-screen piano/fretboard; tap-to-place; gesture selection. | L |
-| L9 | **Dark mode / i18n** | Finish or remove `app-config.ts`; theme follows system; extract strings if i18n is real. | S/M |
-| L10 | **MIDI hardware validation** | Test matrix for keyboards/kits; verify aliases, pedal, latency, hot-plug; publish compatibility notes. | M |
+| L8 | **Mobile/touch entry** | **Delivered:** collapsible narrow-screen rail; on-screen piano, fretboard and drum pads; tap-to-place; long-press range selection; 44 px targets. | L |
+| L9 | **Dark mode / i18n** | **Delivered:** System, Light and Dark themes that follow the device; the dead language placeholder is removed. No interface translation is planned. | S/M |
+| L10 | **MIDI hardware validation** | **Delivered:** in-app check for ports, notes, pedal, pitch bend, hot-plug and timing; downloadable report; published test matrix. The matrix has no real result yet. | M |
 | L11 | **Performance budget** | 96-bar × 6-part score renders < 100ms; incremental rendering or virtualization; undo memory cap. | M |
 
 ### 4.4 Not now (parking lot)
@@ -364,6 +368,10 @@ winds, strings, and transposition — plus the notation every musician expects.
 | **M3 — Credible notation** | X6–X12, X17, X20 | Week 18 | Ties, dynamics, voices, bar ops, repeats; winds/strings and transposition; print layout; templates |
 | **M4 — Practice & output** | X13–X16, X18–X19 | Week 23 | **Delivered:** bar loop, 50–120% speed, count-in and click; per-part/master mixer; chord symbols and lead-sheet/chord-chart view; offline WAV mix or stems; installable PWA with offline shell; searchable, sortable local library with tags, folders and metadata |
 | **M5 — Friction & reach** | L1–L4, L5–L7, L11 | Week 30 | **Delivered:** range selection and clipboard across parts; AI on a selection with preview/diff and cost; assistive chord/voicing/doubling/groove/lyric tasks; per-score opt-in cloud with conflicts and versions; tour, sample and searchable help; opt-in local diagnostics; accessibility pass; windowed rendering and an undo byte cap |
+
+**Post-M5:** L8 (touch and mobile entry), L9 (themes) and L10 (MIDI validation)
+are delivered. L10 still needs real hardware results before its matrix can be
+called tested.
 
 Do not start M2 until M1 exit criteria are met. Instrument breadth on an editor
 that can lose work would amplify the damage.
@@ -498,8 +506,9 @@ Instrumentation must be **opt-in**, minimal, and documented.
 1. **Remote analytics:** local opt-in diagnostics are implemented, but there is
    no hosted dashboard. Is a maintained, privacy-respecting endpoint wanted, or
    should exported bundles remain the only path?
-2. **Mobile:** is touch note entry a must-have this year, or is "works on a
-   laptop" enough for now?
+2. **Real-device pass:** L8 and L10 are built and tested with emulation, but no
+   real phone, tablet, keyboard or kit result exists yet. Run the touch paths on
+   iOS and Android, then record the first MIDI rows in the compatibility matrix.
 
 ---
 
@@ -517,7 +526,8 @@ Instrumentation must be **opt-in**, minimal, and documented.
 - Add a global error handler + recovery toast.
 - Delete `arrange-score` and its deploy docs; move arrangement planning to BYOK.
 - Add session-only AI key option.
-- Remove or wire up `app-config.ts` (dark mode/language).
+- ~~Remove or wire up `app-config.ts` (dark mode/language).~~ Done: themes
+  are wired, and the unused language placeholder is removed.
 - Add `.webscore` JSON export (start with export only).
 - Split README into essay + user guide + architecture.
 

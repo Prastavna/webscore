@@ -64,6 +64,11 @@ do:
   page URL and user agent in this browser. Emails, API-key-like strings and
   bearer tokens are redacted before storage. They leave only through your own
   **Export** or **Send now** action.
+- **MIDI hardware check, only when you start it.** The check reads the MIDI
+  ports and messages that the browser exposes while it runs. It keeps port
+  names, device names, raw MIDI bytes and timestamps, and it writes them only
+  to the report that you download. The check stops when you stop it or close
+  the dialog, and it does not upload the report.
 - **Third-party assets.** The app loads sampled instrument kits from the
   soundfont/drum-machine hosts named in `docs/sound.md`. Those hosts see a
   normal asset request. The typefaces (Bodoni Moda, IBM Plex Mono, IBM Plex

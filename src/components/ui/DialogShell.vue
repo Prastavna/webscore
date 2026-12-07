@@ -73,7 +73,7 @@ onBeforeUnmount(() => restoreTo?.focus?.());
 
 <template>
 	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-ink/35 p-4 pt-[9vh] backdrop-blur-[1px] print:hidden"
+		class="fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-4 pt-[9vh] backdrop-blur-[1px] print:hidden"
 		@mousedown.self="emit('close')"
 	>
 		<div

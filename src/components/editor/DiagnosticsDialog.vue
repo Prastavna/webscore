@@ -9,6 +9,7 @@ import { toast } from "vue-sonner";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
 
 import DialogShell from "../ui/DialogShell.vue";
+import MidiHardwareCheck from "./MidiHardwareCheck.vue";
 
 const emit = defineEmits<{ close: [] }>();
 const diagnostics = useDiagnosticsStore();
@@ -162,6 +163,8 @@ onMounted(() => diagnostics.refresh());
 					sharing is on and the build names an endpoint.
 				</p>
 			</section>
+
+			<MidiHardwareCheck />
 
 			<section>
 				<h3 class="stamp mb-1">Local usage summary</h3>
