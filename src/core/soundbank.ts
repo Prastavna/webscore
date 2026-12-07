@@ -13,13 +13,13 @@
 // fetching them from a browser possible at all.
 
 import {
-	CacheStorage,
 	DrumAbuse,
 	DrumMachine,
 	SampleLoader,
 	Scheduler,
 	type Smplr,
 	Soundfont,
+	type Storage,
 } from "smplr";
 
 import { drumByMidi } from "./instruments";
@@ -36,6 +36,50 @@ export interface KitStatus {
 }
 
 const IDLE: KitStatus = { state: "idle", progress: 0 };
+
+const SAMPLE_CACHE = "webscore-samples-v2";
+
+/**
+ * smplr's CacheStorage caches whatever `fetch` returned, including a transient
+ * 404 or a captive-portal page, and then serves it forever. This adapter keeps
+ * the same cache-first behaviour but stores only successful responses; the
+ * previous cache name is dropped once so a poisoned entry from an older build
+ * cannot pin a kit to the synth fallback.
+ */
+class ValidatedSampleStorage implements Storage {
+	private cache: Promise<Cache>;
+
+	constructor(name: string) {
+		this.cache =
+			typeof caches === "undefined"
+				? Promise.reject(new Error("CacheStorage is not available."))
+				: caches.open(name);
+		this.cache.catch(() => undefined);
+	}
+
+	async fetch(url: string): Promise<Response> {
+		const request = new Request(url);
+		try {
+			const hit = await (await this.cache).match(request);
+			if (hit) return hit;
+		} catch {
+			// A missing or blocked cache is not a reason to refuse the sample.
+		}
+		const response = await fetch(request);
+		if (response.ok) {
+			try {
+				await (await this.cache).put(request, response.clone());
+			} catch {
+				// Quota or private mode: the sample still plays this time.
+			}
+		}
+		return response;
+	}
+}
+
+if (typeof caches !== "undefined") {
+	void caches.delete("webscore-samples");
+}
 
 /**
  * How long `warm` waits before starting anyway.
@@ -73,7 +117,7 @@ class SoundBank {
 	private destination: AudioNode | null = null;
 	private loader: SampleLoader | null = null;
 	private scheduler: Scheduler | null = null;
-	private storage = CacheStorage("webscore-samples");
+	private storage = new ValidatedSampleStorage(SAMPLE_CACHE);
 	private entries = new Map<string, Entry>();
 	private listeners = new Set<() => void>();
 	/**
