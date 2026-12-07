@@ -75,3 +75,16 @@ describe("MIDI form export", () => {
 		expect(countTempoEvents(exportMidi(value))).toBe(3);
 	});
 });
+
+describe("MIDI import bounds", () => {
+	it("rejects a file whose tick range is far beyond a real performance", () => {
+		// A legal 28-bit delta-time (0x0FFFFFFF) on the first event is already
+		// longer than any score the importer will expand into rests.
+		const bytes = new Uint8Array([
+			0x4d, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 0, 0, 1, 0x01, 0xe0,
+			0x4d, 0x54, 0x72, 0x6b, 0, 0, 0, 8, 0xff, 0xff, 0xff, 0x7f, 0x90,
+			0x3c, 0x40, 0x00,
+		]);
+		expect(() => importMidi(bytes)).toThrow(/longer than WebScore can open/);
+	});
+});

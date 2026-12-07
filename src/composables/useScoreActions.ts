@@ -18,6 +18,9 @@ import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
+/** A real score is far smaller; the cap keeps the parser's work bounded. */
+const MAX_MIDI_BYTES = 4 * 1024 * 1024;
+
 function download(filename: string, content: BlobPart, type: string) {
 	const blob = new Blob([content], { type });
 	const url = URL.createObjectURL(blob);
@@ -173,6 +176,12 @@ export function useScoreActions() {
 			const file = input.files?.[0];
 			if (!file) return;
 			try {
+				if (file.size > MAX_MIDI_BYTES) {
+					toast.error(
+						`That MIDI file is ${(file.size / 1024 / 1024).toFixed(0)} MB — the limit is ${MAX_MIDI_BYTES / 1024 / 1024} MB.`,
+					);
+					return;
+				}
 				const bytes = new Uint8Array(await file.arrayBuffer());
 				const score = importMidi(bytes);
 				if (!confirmReplace("the imported MIDI file")) return;

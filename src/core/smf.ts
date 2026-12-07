@@ -49,6 +49,15 @@ import type { RawNote } from "./transcribe";
 /** Enough for any real score, and a guard against a malformed file. */
 const MAX_PARTS = 16;
 
+/**
+ * A tiny file can name a performance days long: SMF delta-times reach 2^28-1
+ * per event and the importer turns every rest into one event per legal
+ * duration. These bounds keep an accepted file's *work* proportional to a real
+ * piece rather than to the integer in it.
+ */
+const MAX_IMPORT_BARS = 10_000;
+const MAX_IMPORT_NOTES = 200_000;
+
 // ------------------------------------------------------------------ writing --
 
 /** MIDI's variable-length quantity: seven bits per byte, high bit means more. */
@@ -349,6 +358,9 @@ function parse(data: Uint8Array): ParsedFile {
 
 		while (reader.pos < end) {
 			tick += reader.varLen();
+			if (tick > division * 4 * MAX_IMPORT_BARS) {
+				throw new Error("This MIDI file is longer than WebScore can open.");
+			}
 			let byte = reader.u8();
 			if (byte < 0x80) {
 				// Running status: a repeated event omits its status byte.
@@ -411,6 +423,11 @@ function parse(data: Uint8Array): ParsedFile {
 					held.push(note);
 					open.set(key, held);
 					file.notes.push(note);
+					if (file.notes.length > MAX_IMPORT_NOTES) {
+						throw new Error(
+							"This MIDI file has more notes than WebScore can open.",
+						);
+					}
 				} else {
 					// First in, first out, which is what a sustained repeat means.
 					const held = open.get(key);
