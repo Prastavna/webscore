@@ -256,6 +256,7 @@ async function onOpenLocal(meta: LocalScoreMeta) {
 		store.cloudVersion = record.cloudVersion ?? null;
 		store.cloudOwnerId = record.cloudOwnerId ?? null;
 		store.cloudConflict = null;
+		store.reconcileCloudOwner(auth.user?.id ?? null);
 		// Replacing the score looks like an edit to autosave's watcher. It is
 		// not: the record already holds exactly this score, so drop the write it
 		// queued and leave the record's updated time alone.

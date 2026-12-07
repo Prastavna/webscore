@@ -28,6 +28,7 @@ import {
 	putLocalScore,
 	sessionToken,
 } from "@/lib/local-store";
+import { useAuthStore } from "@/stores/auth";
 import { useScoreStore } from "@/stores/score";
 
 type ScoreStore = ReturnType<typeof useScoreStore>;
@@ -167,6 +168,9 @@ export function useAutosave() {
 			record.cloudVersion ?? null,
 			record.cloudOwnerId ?? null,
 		);
+		// The auth session may have resolved before this record was read; make
+		// sure a link from a previous account is not adopted now.
+		store.reconcileCloudOwner(useAuthStore().user?.id ?? null);
 		// The deep watcher runs on the pre-render flush, which `nextTick`
 		// waits past. Only then is it safe to call the restore settled.
 		await nextTick();
