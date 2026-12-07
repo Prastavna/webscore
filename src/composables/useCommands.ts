@@ -1507,7 +1507,7 @@ export function useCommands(): ComputedRef<Command[]> {
 				hint: !isCloudConfigured
 					? "Cloud sync is not configured in this build"
 					: !auth.user
-						? "Sign in from Settings first"
+						? "Sign in from Scores → Account first"
 						: "Copies this score to your account; local autosave still runs",
 				section: "File",
 				disabled: !isCloudConfigured || !auth.user || store.saving,

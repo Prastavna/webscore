@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {
 	ArrowUpDown,
+	Cloud,
 	Copy,
 	Download,
 	Folder,
 	FolderOpen,
+	HardDrive,
 	History,
 	Loader2,
 	Pencil,
@@ -12,8 +14,9 @@ import {
 	Tag,
 	Trash2,
 	Upload,
+	User,
 } from "lucide-vue-next";
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { toast } from "vue-sonner";
 
 import {
@@ -26,13 +29,10 @@ import {
 	clearLastScore as clearStoredLastScore,
 	deleteLocalScore,
 	duplicateLocalScore,
-	getLocalScore,
 	lastScoreId,
 	listLocalScores,
-	markLastScore,
 	renameLocalScore,
 	setLocalScoreMeta,
-	touchLocalScore,
 	updateLocalScoreCloud,
 } from "@/lib/local-store";
 import {
@@ -44,9 +44,11 @@ import {
 import { isCloudConfigured } from "@/lib/supabase";
 import { useAuthStore } from "@/stores/auth";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
+import { useLibraryStore } from "@/stores/library";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
 
+import AccountPanel from "../auth/AccountPanel.vue";
 import GoogleSignIn from "../auth/GoogleSignIn.vue";
 import DialogShell from "../ui/DialogShell.vue";
 
@@ -55,12 +57,13 @@ const emit = defineEmits<{ close: [] }>();
 const store = useScoreStore();
 const auth = useAuthStore();
 const diagnostics = useDiagnosticsStore();
+const library = useLibraryStore();
 const ui = useUiStore();
 const actions = useScoreActions();
 
-type LibraryTab = "device" | "cloud";
+type LibrarySection = "scores" | "cloud" | "backups" | "account";
 
-const tab = ref<LibraryTab>("device");
+const section = ref<LibrarySection>("scores");
 const localScores = ref<LocalScoreMeta[]>([]);
 const localLoading = ref(true);
 const localError = ref<string | null>(null);
@@ -157,10 +160,6 @@ const cloudSignedIn = computed(() => auth.user !== null);
  * The last-score pointer lives beside the records, not inside them, so the
  * library is the one place that has to keep it in step when it removes one.
  */
-function setLastScore(id: string) {
-	markLastScore(id);
-}
-
 function readLastScore(): string | null {
 	return lastScoreId();
 }
@@ -207,6 +206,7 @@ async function refreshLocal() {
 	localError.value = null;
 	try {
 		localScores.value = await listLocalScores();
+		library.localCount = localScores.value.length;
 	} catch (err) {
 		localError.value =
 			err instanceof Error
@@ -231,50 +231,60 @@ async function refreshCloud() {
 	}
 }
 
-function selectTab(next: LibraryTab) {
-	if (tab.value === next) return;
-	tab.value = next;
+function selectSection(next: LibrarySection) {
+	if (section.value === next) return;
+	section.value = next;
 	if (next === "cloud" && cloudSignedIn.value) void refreshCloud();
+	if (next === "backups") void refreshStorage();
+}
+
+/** How much room this origin uses, including the offline cache. */
+const storage = ref<{ usage: number; quota: number } | null>(null);
+const storageError = ref<string | null>(null);
+
+function formatBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	const units = ["KB", "MB", "GB", "TB"];
+	let value = bytes / 1024;
+	let unit = 0;
+	while (value >= 1024 && unit < units.length - 1) {
+		value /= 1024;
+		unit += 1;
+	}
+	return `${value.toFixed(value >= 10 ? 0 : 1)} ${units[unit]}`;
+}
+
+async function refreshStorage() {
+	storageError.value = null;
+	try {
+		if (!navigator.storage?.estimate) {
+			storage.value = null;
+			return;
+		}
+		const estimate = await navigator.storage.estimate();
+		storage.value = {
+			usage: estimate.usage ?? 0,
+			quota: estimate.quota ?? 0,
+		};
+	} catch (err) {
+		storage.value = null;
+		storageError.value =
+			err instanceof Error ? err.message : "Could not read storage use";
+	}
+}
+
+/** Start a fresh score without leaving the library open behind it. */
+function startNew() {
+	if (!actions.newScore()) return;
+	emit("close");
 }
 
 async function onOpenLocal(meta: LocalScoreMeta) {
 	if (openingLocalId.value) return;
-	if (!confirmReplace(meta.title)) return;
 	openingLocalId.value = meta.id;
 	try {
-		const record = await getLocalScore(meta.id);
-		if (!record) {
-			toast.error("That score is no longer on this device");
-			await refreshLocal();
-			return;
-		}
-		// Point autosave at this record before the editor shows it, so the edits
-		// that follow update the record instead of starting a second copy.
-		store.loadScore(record.score);
-		store.setLocalId(record.id);
-		store.cloudId = record.cloudId ?? null;
-		store.cloudVersion = record.cloudVersion ?? null;
-		store.cloudOwnerId = record.cloudOwnerId ?? null;
-		store.cloudConflict = null;
-		store.reconcileCloudOwner(auth.user?.id ?? null);
-		// Replacing the score looks like an edit to autosave's watcher. It is
-		// not: the record already holds exactly this score, so drop the write it
-		// queued and leave the record's updated time alone.
-		await nextTick();
-		cancelPendingAutosave();
-		store.markSaved();
-		setLastScore(record.id);
-		// Opening is not an edit; it only moves the record to the top of
-		// "Recent" without pretending the notes changed.
-		void touchLocalScore(record.id);
-		ui.announce(`Opened ${record.title}.`);
-		diagnostics.record("score_opened", { source: "device" });
-		toast.success(`Opened "${record.title}"`);
-		emit("close");
-	} catch (err) {
-		toast.error(
-			err instanceof Error ? err.message : "Could not open that score",
-		);
+		if (await actions.openLocalScore(meta)) emit("close");
+		else await refreshLocal();
 	} finally {
 		openingLocalId.value = null;
 	}
@@ -475,6 +485,8 @@ onMounted(() => {
 function onRestoreBackup() {
 	actions.restoreLibrary(async () => {
 		await refreshLocal();
+		// Show what arrived, rather than leaving the person on the picker.
+		section.value = "scores";
 	});
 }
 
@@ -483,11 +495,11 @@ function onBackupLibrary() {
 }
 
 // Auth can finish after the dialog opens. Fill the cloud list as soon as both
-// the account and the Cloud tab are ready, without loading it before then.
+// the account and the Cloud section are ready, without loading it before then.
 watch(
 	() => auth.user,
 	(user) => {
-		if (user && tab.value === "cloud") void refreshCloud();
+		if (user && section.value === "cloud") void refreshCloud();
 	},
 );
 
@@ -508,380 +520,505 @@ watch(folders, (list) => {
 	<DialogShell
 		title="Your saved scores"
 		subtitle="Opening a score replaces the one in the editor. Ctrl+Z brings it back."
-		width="max-w-lg"
+		width="max-w-[1200px]"
+		full
+		:scroll="false"
 		@close="emit('close')"
 	>
-		<div
-			class="mb-3 flex items-center gap-1.5"
-			role="tablist"
-			aria-label="Where the scores are saved"
-		>
-			<button
-				id="library-device-tab"
-				role="tab"
-				class="chip"
-				:class="{ 'chip-on': tab === 'device' }"
-				:aria-selected="tab === 'device'"
-				aria-controls="library-device-panel"
-				data-autofocus
-				@click="selectTab('device')"
+		<div class="flex h-full min-h-0 flex-col gap-3 sm:flex-row sm:gap-5">
+			<nav
+				class="flex shrink-0 flex-wrap gap-1 pb-1 sm:w-44 sm:flex-col sm:flex-nowrap sm:overflow-visible sm:pb-0"
+				aria-label="Library sections"
 			>
-				This device
-			</button>
-			<button
-				v-if="cloudConfigured"
-				id="library-cloud-tab"
-				role="tab"
-				class="chip"
-				:class="{ 'chip-on': tab === 'cloud' }"
-				:aria-selected="tab === 'cloud'"
-				aria-controls="library-cloud-panel"
-				@click="selectTab('cloud')"
-			>
-				Cloud
-			</button>
-		</div>
-
-		<div
-			v-if="tab === 'device'"
-			id="library-device-panel"
-			role="tabpanel"
-			aria-labelledby="library-device-tab"
-		>
-			<div
-				v-if="localLoading"
-				class="flex items-center justify-center gap-2 py-10 text-ink-3"
-			>
-				<Loader2 class="h-4 w-4 animate-spin" /> Loading…
-			</div>
-
-			<div v-else-if="localError" class="py-8 text-center">
-				<p class="text-rubric">{{ localError }}</p>
-				<button class="btn mt-3" @click="refreshLocal()">Try again</button>
-			</div>
-
-			<div
-				v-else-if="localScores.length === 0"
-				class="py-8 text-center text-ink-3"
-			>
-				<p>Nothing saved on this device yet.</p>
-				<p class="mx-auto mt-2 max-w-sm text-[11.5px] leading-snug">
-					Autosave keeps the score you are working on here as you edit.
-					<strong class="font-medium text-ink-2">Save now</strong> writes it
-					immediately: <kbd class="keycap">Ctrl</kbd><kbd class="keycap">S</kbd>
-				</p>
-			</div>
-
-			<template v-else>
-				<div class="mb-2 flex items-center gap-1.5">
-					<label class="relative min-w-0 flex-1">
-						<Search
-							class="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3"
-						/>
-						<input
-							v-model="search"
-							type="search"
-							class="field w-full py-1 pr-2 pl-7 text-[12px]"
-							placeholder="Search titles, tags, instruments"
-							aria-label="Search saved scores"
-						/>
-					</label>
-					<label class="flex shrink-0 items-center gap-1">
-						<ArrowUpDown class="h-3.5 w-3.5 text-ink-3" />
-						<select
-							v-model="sortBy"
-							class="field py-1 text-[11px]"
-							aria-label="Sort saved scores"
-						>
-							<option value="recent">Recent</option>
-							<option value="updated">Last saved</option>
-							<option value="title">Title</option>
-							<option value="created">Created</option>
-						</select>
-					</label>
-				</div>
-
-				<div
-					v-if="folders.length > 0 || hasUnfiled"
-					class="mb-2 flex flex-wrap gap-1"
-					role="group"
-					aria-label="Folders"
+				<button
+					class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-[12px] whitespace-nowrap"
+					:class="
+						section === 'scores'
+							? 'bg-ink text-paper'
+							: 'text-ink-2 hover:bg-plate'
+					"
+					:aria-current="section === 'scores' ? 'page' : undefined"
+					data-autofocus
+					@click="selectSection('scores')"
 				>
-					<button
-						class="chip py-0.5 text-[10.5px]"
-						:class="{ 'chip-on': folderFilter === 'all' }"
-						:aria-pressed="folderFilter === 'all'"
-						@click="folderFilter = 'all'"
+					<span class="flex items-center gap-2">
+						<FolderOpen class="h-3.5 w-3.5" />
+						Scores
+					</span>
+					<span
+						v-if="library.localCount !== null"
+						class="numeral text-[10.5px] opacity-70"
 					>
-						All
-					</button>
-					<button
-						v-if="hasUnfiled"
-						class="chip py-0.5 text-[10.5px]"
-						:class="{ 'chip-on': folderFilter === '__unfiled__' }"
-						:aria-pressed="folderFilter === '__unfiled__'"
-						@click="folderFilter = '__unfiled__'"
-					>
-						Unfiled
-					</button>
-					<button
-						v-for="folder in folders"
-						:key="folder"
-						class="chip py-0.5 text-[10.5px]"
-						:class="{ 'chip-on': folderFilter === folder }"
-						:aria-pressed="folderFilter === folder"
-						@click="folderFilter = folder"
-					>
-						{{ folder }}
-					</button>
-				</div>
-
-				<div
-					v-if="filteredLocal.length === 0"
-					class="py-8 text-center text-ink-3"
+						{{ library.localCount }}
+					</span>
+				</button>
+				<button
+					v-if="cloudConfigured"
+					class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-[12px] whitespace-nowrap"
+					:class="
+						section === 'cloud'
+							? 'bg-ink text-paper'
+							: 'text-ink-2 hover:bg-plate'
+					"
+					:aria-current="section === 'cloud' ? 'page' : undefined"
+					@click="selectSection('cloud')"
 				>
-					<p>No scores match this search or folder.</p>
-					<button
-						class="btn mt-3"
-						@click="
-							search = '';
-							folderFilter = 'all';
-						"
-					>
-						Clear the filters
-					</button>
-				</div>
-
-				<ul v-else class="divide-y divide-rule">
-					<li
-						v-for="meta in filteredLocal"
-						:key="meta.id"
-						class="flex items-center gap-0.5 py-1"
-					>
-						<div class="min-w-0 flex-1 px-2 py-1.5">
-							<div class="flex min-w-0 flex-wrap items-baseline gap-1">
-								<span class="truncate font-medium">{{ meta.title }}</span>
-								<span
-									v-if="meta.id === store.localId"
-									class="text-[11px] font-normal text-rubric"
-								>
-									open now
-								</span>
-								<span
-									v-if="meta.folder"
-									class="rounded-[2px] border border-rule-2 px-1 text-[10px] text-ink-3"
-								>
-									{{ meta.folder }}
-								</span>
-							</div>
-							<div class="truncate text-[11px] text-ink-3">
-								{{ formatMeta(meta) }}
-							</div>
-							<div v-if="meta.tags?.length" class="mt-0.5 flex flex-wrap gap-1">
-								<span
-									v-for="tag in meta.tags"
-									:key="tag"
-									class="rounded-[2px] bg-plate px-1 text-[10px] text-ink-3"
-								>
-									#{{ tag }}
-								</span>
-							</div>
-							<div class="text-[10.5px] text-ink-3">
-								Updated {{ formatDate(meta.updatedAt) }}
-							</div>
-						</div>
-						<Loader2
-							v-if="openingLocalId === meta.id"
-							class="h-4 w-4 shrink-0 animate-spin text-ink-3"
-						/>
-						<button
-							class="btn btn-quiet btn-icon shrink-0"
-							:aria-label="`Open ${meta.title}`"
-							title="Open"
-							:disabled="openingLocalId !== null"
-							@click="onOpenLocal(meta)"
-						>
-							<FolderOpen class="h-3.5 w-3.5" />
-						</button>
-						<button
-							class="btn btn-quiet btn-icon shrink-0"
-							:aria-label="`Rename ${meta.title}`"
-							title="Rename"
-							:disabled="openingLocalId !== null"
-							@click="onRename(meta)"
-						>
-							<Pencil class="h-3.5 w-3.5" />
-						</button>
-						<button
-							class="btn btn-quiet btn-icon shrink-0"
-							:aria-label="`Duplicate ${meta.title}`"
-							title="Duplicate"
-							:disabled="openingLocalId !== null"
-							@click="onDuplicate(meta)"
-						>
-							<Copy class="h-3.5 w-3.5" />
-						</button>
-						<button
-							class="btn btn-quiet btn-icon shrink-0"
-							:aria-label="`Edit tags for ${meta.title}`"
-							title="Tags"
-							:disabled="openingLocalId !== null"
-							@click="onEditTags(meta)"
-						>
-							<Tag class="h-3.5 w-3.5" />
-						</button>
-						<button
-							class="btn btn-quiet btn-icon shrink-0"
-							:aria-label="`File ${meta.title} in a folder`"
-							title="Folder"
-							:disabled="openingLocalId !== null"
-							@click="onEditFolder(meta)"
-						>
-							<Folder class="h-3.5 w-3.5" />
-						</button>
-						<button
-							class="btn btn-quiet btn-danger btn-icon shrink-0"
-							:aria-label="`Delete ${meta.title} from this device`"
-							title="Delete"
-							:disabled="openingLocalId !== null"
-							@click="onDelete(meta)"
-						>
-							<Trash2 class="h-3.5 w-3.5" />
-						</button>
-					</li>
-				</ul>
-			</template>
-
-			<div
-				v-if="!localLoading && !localError"
-				class="mt-3 border-t border-rule pt-3"
-			>
-				<div class="flex flex-wrap gap-1.5">
-					<button class="btn text-[11.5px]" @click="onBackupLibrary">
-						<Download class="h-3.5 w-3.5" />
-						Back up every score
-					</button>
-					<button class="btn text-[11.5px]" @click="onRestoreBackup">
-						<Upload class="h-3.5 w-3.5" />
-						Restore a backup
-					</button>
-				</div>
-				<p class="mt-1.5 text-[11px] leading-snug text-ink-3">
-					One JSON file holds every score and its tags and folders. Restoring
-					adds what is missing and leaves the scores already here alone.
-				</p>
-			</div>
-
-			<p
-				v-if="!cloudConfigured"
-				class="mt-3 border-t border-rule pt-3 text-[11.5px] leading-snug text-ink-3"
-			>
-				Cloud sync is not set up in this build. Everything here stays on this
-				device.
-			</p>
-		</div>
-
-		<div
-			v-else
-			id="library-cloud-panel"
-			role="tabpanel"
-			aria-labelledby="library-cloud-tab"
-		>
-			<div
-				v-if="auth.loading"
-				class="flex items-center justify-center gap-2 py-10 text-ink-3"
-			>
-				<Loader2 class="h-4 w-4 animate-spin" /> Checking your account…
-			</div>
-
-			<div v-else-if="!cloudSignedIn" class="py-8 text-center">
-				<p class="text-ink-3">
-					Sign in to see the scores saved to your account.
-				</p>
-				<div class="mt-3 flex justify-center">
-					<GoogleSignIn />
-				</div>
-				<p class="mx-auto mt-3 max-w-sm text-[11.5px] leading-snug text-ink-3">
-					Signing in is optional. The scores on this device are always here,
-					with or without an account.
-				</p>
-				<p v-if="auth.error" class="mt-2 text-[11.5px] text-rubric">
-					{{ auth.error }}
-				</p>
-			</div>
-
-			<div
-				v-else-if="cloudLoading"
-				class="flex items-center justify-center gap-2 py-10 text-ink-3"
-			>
-				<Loader2 class="h-4 w-4 animate-spin" /> Loading…
-			</div>
-
-			<div v-else-if="cloudError" class="py-8 text-center">
-				<p class="text-rubric">{{ cloudError }}</p>
-				<button class="btn mt-3" @click="refreshCloud()">Try again</button>
-			</div>
-
-			<p
-				v-else-if="cloudScores.length === 0"
-				class="py-10 text-center text-ink-3"
-			>
-				Nothing saved to the cloud yet. Save a score to your account and it will
-				appear here.
-			</p>
-
-			<ul v-else class="divide-y divide-rule">
-				<li
-					v-for="meta in cloudScores"
-					:key="meta.id"
-					class="group flex items-center gap-2 py-1"
+					<span class="flex items-center gap-2">
+						<Cloud class="h-3.5 w-3.5" />
+						Cloud
+					</span>
+				</button>
+				<button
+					class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-[12px] whitespace-nowrap"
+					:class="
+						section === 'backups'
+							? 'bg-ink text-paper'
+							: 'text-ink-2 hover:bg-plate'
+					"
+					:aria-current="section === 'backups' ? 'page' : undefined"
+					@click="selectSection('backups')"
 				>
-					<button
-						class="flex min-w-0 flex-1 flex-col items-start rounded-[3px] px-2 py-1.5 text-left hover:bg-plate"
-						:disabled="openingCloudId !== null"
-						:aria-label="`Open ${meta.title}`"
-						@click="onOpenCloud(meta)"
+					<span class="flex items-center gap-2">
+						<HardDrive class="h-3.5 w-3.5" />
+						Backups
+					</span>
+				</button>
+				<button
+					v-if="cloudConfigured"
+					class="flex items-center justify-between gap-2 rounded-[3px] px-2.5 py-1.5 text-left text-[12px] whitespace-nowrap"
+					:class="
+						section === 'account'
+							? 'bg-ink text-paper'
+							: 'text-ink-2 hover:bg-plate'
+					"
+					:aria-current="section === 'account' ? 'page' : undefined"
+					@click="selectSection('account')"
+				>
+					<span class="flex items-center gap-2">
+						<User class="h-3.5 w-3.5" />
+						Account
+					</span>
+				</button>
+			</nav>
+
+			<div class="scrollbar-thin min-h-0 flex-1 overflow-y-auto pr-1">
+				<section
+					v-if="section === 'scores'"
+					id="library-device-panel"
+					aria-label="Saved on this device"
+				>
+					<div
+						v-if="localLoading"
+						class="flex items-center justify-center gap-2 py-10 text-ink-3"
 					>
-						<span class="w-full truncate font-medium">
-							{{ meta.title }}
-							<span
-								v-if="meta.id === store.cloudId"
-								class="ml-1 text-[11px] font-normal text-rubric"
+						<Loader2 class="h-4 w-4 animate-spin" /> Loading…
+					</div>
+
+					<div v-else-if="localError" class="py-8 text-center">
+						<p class="text-rubric">{{ localError }}</p>
+						<button class="btn mt-3" @click="refreshLocal()">Try again</button>
+					</div>
+
+					<div
+						v-else-if="localScores.length === 0"
+						class="py-8 text-center text-ink-3"
+					>
+						<p>Nothing saved on this device yet.</p>
+						<p class="mx-auto mt-2 max-w-sm text-[11.5px] leading-snug">
+							Autosave keeps the score you are working on here as you edit.
+							<strong class="font-medium text-ink-2">Save now</strong> writes it
+							immediately: <kbd class="keycap">Ctrl</kbd
+							><kbd class="keycap">S</kbd>
+						</p>
+						<div class="mt-3 flex flex-wrap justify-center gap-1.5">
+							<button class="btn text-[11.5px]" @click="startNew">
+								New score
+							</button>
+							<button
+								class="btn text-[11.5px]"
+								@click="ui.openOverlay('templates')"
 							>
-								open now
-							</span>
-						</span>
-						<span class="text-[11px] text-ink-3">
-							Updated {{ formatDate(meta.updatedAt) }}
-						</span>
-					</button>
-					<Loader2
-						v-if="openingCloudId === meta.id"
-						class="h-4 w-4 animate-spin text-ink-3"
-					/>
-					<button
-						class="btn btn-quiet btn-icon"
-						:aria-label="`Versions for ${meta.title}`"
-						title="Versions"
-						@click="
-							ui.openCloudVersions({
-								scoreId: meta.id,
-								title: meta.title,
-								currentVersion: meta.version,
-							})
-						"
+								From a template
+							</button>
+						</div>
+					</div>
+
+					<template v-else>
+						<div class="mb-2 flex items-center gap-1.5">
+							<label class="relative min-w-0 flex-1">
+								<Search
+									class="pointer-events-none absolute top-1/2 left-2 h-3.5 w-3.5 -translate-y-1/2 text-ink-3"
+								/>
+								<input
+									v-model="search"
+									type="search"
+									class="field w-full py-1 pr-2 pl-7 text-[12px]"
+									placeholder="Search titles, tags, instruments"
+									aria-label="Search saved scores"
+								/>
+							</label>
+							<label class="flex shrink-0 items-center gap-1">
+								<ArrowUpDown class="h-3.5 w-3.5 text-ink-3" />
+								<select
+									v-model="sortBy"
+									class="field py-1 text-[11px]"
+									aria-label="Sort saved scores"
+								>
+									<option value="recent">Recent</option>
+									<option value="updated">Last saved</option>
+									<option value="title">Title</option>
+									<option value="created">Created</option>
+								</select>
+							</label>
+						</div>
+
+						<div
+							v-if="folders.length > 0 || hasUnfiled"
+							class="mb-2 flex flex-wrap gap-1"
+							role="group"
+							aria-label="Folders"
+						>
+							<button
+								class="chip py-0.5 text-[10.5px]"
+								:class="{ 'chip-on': folderFilter === 'all' }"
+								:aria-pressed="folderFilter === 'all'"
+								@click="folderFilter = 'all'"
+							>
+								All
+							</button>
+							<button
+								v-if="hasUnfiled"
+								class="chip py-0.5 text-[10.5px]"
+								:class="{ 'chip-on': folderFilter === '__unfiled__' }"
+								:aria-pressed="folderFilter === '__unfiled__'"
+								@click="folderFilter = '__unfiled__'"
+							>
+								Unfiled
+							</button>
+							<button
+								v-for="folder in folders"
+								:key="folder"
+								class="chip py-0.5 text-[10.5px]"
+								:class="{ 'chip-on': folderFilter === folder }"
+								:aria-pressed="folderFilter === folder"
+								@click="folderFilter = folder"
+							>
+								{{ folder }}
+							</button>
+						</div>
+
+						<div
+							v-if="filteredLocal.length === 0"
+							class="py-8 text-center text-ink-3"
+						>
+							<p>No scores match this search or folder.</p>
+							<button
+								class="btn mt-3"
+								@click="
+									search = '';
+									folderFilter = 'all';
+								"
+							>
+								Clear the filters
+							</button>
+						</div>
+
+						<ul v-else class="divide-y divide-rule">
+							<li
+								v-for="meta in filteredLocal"
+								:key="meta.id"
+								class="flex flex-col gap-1 py-2 sm:flex-row sm:items-center sm:gap-0.5 sm:py-1"
+							>
+								<div class="min-w-0 flex-1 px-2 py-1.5">
+									<div class="flex min-w-0 flex-wrap items-baseline gap-1">
+										<span class="min-w-0 truncate font-medium">{{
+											meta.title
+										}}</span>
+										<span
+											v-if="meta.id === store.localId"
+											class="text-[11px] font-normal text-rubric"
+										>
+											open now
+										</span>
+										<span
+											v-if="meta.folder"
+											class="rounded-[2px] border border-rule-2 px-1 text-[10px] text-ink-3"
+										>
+											{{ meta.folder }}
+										</span>
+									</div>
+									<div class="truncate text-[11px] text-ink-3">
+										{{ formatMeta(meta) }}
+									</div>
+									<div
+										v-if="meta.tags?.length"
+										class="mt-0.5 flex flex-wrap gap-1"
+									>
+										<span
+											v-for="tag in meta.tags"
+											:key="tag"
+											class="rounded-[2px] bg-plate px-1 text-[10px] text-ink-3"
+										>
+											#{{ tag }}
+										</span>
+									</div>
+									<div class="text-[10.5px] text-ink-3">
+										Updated {{ formatDate(meta.updatedAt) }}
+									</div>
+								</div>
+								<div
+									class="flex shrink-0 flex-wrap items-center gap-0.5 px-2 sm:px-0"
+								>
+									<Loader2
+										v-if="openingLocalId === meta.id"
+										class="h-4 w-4 shrink-0 animate-spin text-ink-3"
+									/>
+									<button
+										class="btn btn-quiet btn-icon shrink-0"
+										:aria-label="`Open ${meta.title}`"
+										title="Open"
+										:disabled="openingLocalId !== null"
+										@click="onOpenLocal(meta)"
+									>
+										<FolderOpen class="h-3.5 w-3.5" />
+									</button>
+									<button
+										class="btn btn-quiet btn-icon shrink-0"
+										:aria-label="`Rename ${meta.title}`"
+										title="Rename"
+										:disabled="openingLocalId !== null"
+										@click="onRename(meta)"
+									>
+										<Pencil class="h-3.5 w-3.5" />
+									</button>
+									<button
+										class="btn btn-quiet btn-icon shrink-0"
+										:aria-label="`Duplicate ${meta.title}`"
+										title="Duplicate"
+										:disabled="openingLocalId !== null"
+										@click="onDuplicate(meta)"
+									>
+										<Copy class="h-3.5 w-3.5" />
+									</button>
+									<button
+										class="btn btn-quiet btn-icon shrink-0"
+										:aria-label="`Edit tags for ${meta.title}`"
+										title="Tags"
+										:disabled="openingLocalId !== null"
+										@click="onEditTags(meta)"
+									>
+										<Tag class="h-3.5 w-3.5" />
+									</button>
+									<button
+										class="btn btn-quiet btn-icon shrink-0"
+										:aria-label="`File ${meta.title} in a folder`"
+										title="Folder"
+										:disabled="openingLocalId !== null"
+										@click="onEditFolder(meta)"
+									>
+										<Folder class="h-3.5 w-3.5" />
+									</button>
+									<button
+										class="btn btn-quiet btn-danger btn-icon shrink-0"
+										:aria-label="`Delete ${meta.title} from this device`"
+										title="Delete"
+										:disabled="openingLocalId !== null"
+										@click="onDelete(meta)"
+									>
+										<Trash2 class="h-3.5 w-3.5" />
+									</button>
+								</div>
+							</li>
+						</ul>
+					</template>
+				</section>
+
+				<section
+					v-else-if="section === 'backups'"
+					id="library-backups-panel"
+					aria-label="Backups"
+				>
+					<h3 class="stamp mb-1.5">Backups</h3>
+					<p class="text-[11.5px] leading-snug text-ink-2">
+						One JSON file holds every score and its tags and folders. Restoring
+						adds what is missing and leaves the scores already here alone.
+					</p>
+					<div class="mt-2 flex flex-wrap gap-1.5">
+						<button class="btn text-[11.5px]" @click="onBackupLibrary">
+							<Download class="h-3.5 w-3.5" />
+							Back up every score
+						</button>
+						<button class="btn text-[11.5px]" @click="onRestoreBackup">
+							<Upload class="h-3.5 w-3.5" />
+							Restore a backup
+						</button>
+					</div>
+
+					<div class="mt-4 rounded-[3px] border border-rule bg-plate-2 p-2.5">
+						<p class="text-[11.5px] font-medium">This browser's storage</p>
+						<p
+							v-if="storage"
+							class="mt-0.5 text-[11px] leading-snug text-ink-3"
+						>
+							{{ formatBytes(storage.usage) }} used
+							<span v-if="storage.quota"
+								>of {{ formatBytes(storage.quota) }}</span
+							>. That includes the offline cache, not just scores.
+						</p>
+						<p
+							v-else-if="storageError"
+							class="mt-0.5 text-[11px] leading-snug text-rubric"
+						>
+							{{ storageError }}
+						</p>
+						<p v-else class="mt-0.5 text-[11px] leading-snug text-ink-3">
+							This browser does not report storage use.
+						</p>
+						<button class="btn mt-1.5 text-[11px]" @click="refreshStorage">
+							Refresh
+						</button>
+					</div>
+
+					<p class="mt-3 text-[11.5px] leading-snug text-ink-3">
+						A backup is not sync. To move scores to another browser, back up
+						here and restore there. A `.webscore` file is better for one score.
+					</p>
+
+					<p
+						v-if="!cloudConfigured"
+						class="mt-3 border-t border-rule pt-3 text-[11.5px] leading-snug text-ink-3"
 					>
-						<History class="h-3.5 w-3.5" />
-					</button>
-					<button
-						class="btn btn-quiet btn-danger btn-icon opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
-						:aria-label="`Delete ${meta.title} from the cloud`"
-						@click="onDeleteCloud(meta)"
+						Cloud sync is not set up in this build. Everything here stays on
+						this device.
+					</p>
+				</section>
+
+				<section
+					v-else-if="section === 'account'"
+					id="library-account-panel"
+					aria-label="Account"
+				>
+					<h3 class="stamp mb-1.5">Account</h3>
+					<AccountPanel compact />
+					<p class="mt-3 text-[11.5px] leading-snug text-ink-3">
+						No account is needed to write, save or export. The library on this
+						device works on its own.
+					</p>
+				</section>
+
+				<section
+					v-else-if="section === 'cloud'"
+					id="library-cloud-panel"
+					aria-label="Cloud scores"
+				>
+					<div
+						v-if="auth.loading"
+						class="flex items-center justify-center gap-2 py-10 text-ink-3"
 					>
-						<Trash2 class="h-3.5 w-3.5" />
-					</button>
-				</li>
-			</ul>
+						<Loader2 class="h-4 w-4 animate-spin" /> Checking your account…
+					</div>
+
+					<div v-else-if="!cloudSignedIn" class="py-8 text-center">
+						<p class="text-ink-3">
+							Sign in to see the scores saved to your account.
+						</p>
+						<div class="mt-3 flex justify-center">
+							<GoogleSignIn />
+						</div>
+						<p
+							class="mx-auto mt-3 max-w-sm text-[11.5px] leading-snug text-ink-3"
+						>
+							Signing in is optional. The scores on this device are always here,
+							with or without an account.
+						</p>
+						<p v-if="auth.error" class="mt-2 text-[11.5px] text-rubric">
+							{{ auth.error }}
+						</p>
+					</div>
+
+					<div
+						v-else-if="cloudLoading"
+						class="flex items-center justify-center gap-2 py-10 text-ink-3"
+					>
+						<Loader2 class="h-4 w-4 animate-spin" /> Loading…
+					</div>
+
+					<div v-else-if="cloudError" class="py-8 text-center">
+						<p class="text-rubric">{{ cloudError }}</p>
+						<button class="btn mt-3" @click="refreshCloud()">Try again</button>
+					</div>
+
+					<p
+						v-else-if="cloudScores.length === 0"
+						class="py-10 text-center text-ink-3"
+					>
+						Nothing saved to the cloud yet. Save a score to your account and it
+						will appear here.
+					</p>
+
+					<ul v-else class="divide-y divide-rule">
+						<li
+							v-for="meta in cloudScores"
+							:key="meta.id"
+							class="group flex items-center gap-2 py-1"
+						>
+							<button
+								class="flex min-w-0 flex-1 flex-col items-start rounded-[3px] px-2 py-1.5 text-left hover:bg-plate"
+								:disabled="openingCloudId !== null"
+								:aria-label="`Open ${meta.title}`"
+								@click="onOpenCloud(meta)"
+							>
+								<span class="w-full truncate font-medium">
+									{{ meta.title }}
+									<span
+										v-if="meta.id === store.cloudId"
+										class="ml-1 text-[11px] font-normal text-rubric"
+									>
+										open now
+									</span>
+								</span>
+								<span class="text-[11px] text-ink-3">
+									Updated {{ formatDate(meta.updatedAt) }}
+								</span>
+							</button>
+							<Loader2
+								v-if="openingCloudId === meta.id"
+								class="h-4 w-4 animate-spin text-ink-3"
+							/>
+							<button
+								class="btn btn-quiet btn-icon"
+								:aria-label="`Versions for ${meta.title}`"
+								title="Versions"
+								@click="
+									ui.openCloudVersions({
+										scoreId: meta.id,
+										title: meta.title,
+										currentVersion: meta.version,
+									})
+								"
+							>
+								<History class="h-3.5 w-3.5" />
+							</button>
+							<button
+								class="btn btn-quiet btn-danger btn-icon opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
+								:aria-label="`Delete ${meta.title} from the cloud`"
+								@click="onDeleteCloud(meta)"
+							>
+								<Trash2 class="h-3.5 w-3.5" />
+							</button>
+						</li>
+					</ul>
+				</section>
+			</div>
 		</div>
+
+		<template #footer>
+			<button class="btn text-[11.5px]" @click="startNew">New score</button>
+			<button class="btn text-[11.5px]" @click="ui.openOverlay('templates')">
+				From a template
+			</button>
+			<span class="flex-1" />
+			<button class="btn btn-ink" @click="emit('close')">Done</button>
+		</template>
 	</DialogShell>
 </template>

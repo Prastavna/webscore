@@ -511,9 +511,21 @@ cloud saving is separate, explicit and never automatic.
 
 ### The local library
 
-`Ctrl/Cmd+K → Open a saved score` lists the records on this device with the
-musical facts a browse needs: instruments, tempo, key and bar count, plus any
-tags and folder you add.
+**Scores** in the masthead, or `Ctrl/Cmd+K → Open a saved score`, lists the
+records on this device with the musical facts a browse needs: instruments,
+tempo, key and bar count, plus any tags and folder you add. The palette also
+shows the five most recent scores above the commands when the search box is
+empty.
+
+The library is a full screen with a section rail:
+
+- **Scores** — the records on this device.
+- **Cloud** — only when a backend is configured; the scores saved to your
+  account.
+- **Backups** — whole-library backup and restore, plus this browser's storage
+  use.
+- **Account** — only when a backend is configured; sign-in, sign-out, export and
+  account deletion.
 
 - **Search** matches titles, tags, folders and instrument names.
 - **Sort** by recent (last opened), last saved, title or creation time.
@@ -534,8 +546,8 @@ same text.
 
 ### Backing up the whole library
 
-The library has **Back up every score** and **Restore a backup** at the bottom
-of the **This device** tab.
+The library's **Backups** section has **Back up every score** and **Restore a
+backup**, and reports how much room this browser is using.
 
 - A backup is one JSON file named `webscore-library-YYYY-MM-DD.json`. It holds
   every record's score, title, timestamps, tags and folder.
@@ -884,18 +896,19 @@ backend configured.
 
 ### When cloud is not configured
 
-- **Settings → Cloud** says: “Cloud sync is not configured in this build. Scores
-  are saved on this device.”
-- The library has only the **This device** tab and says: “Cloud sync is not set
-  up in this build. Everything here stays on this device.”
+- **Settings → Cloud and account** says: “Cloud sync is not configured in this
+  build. Scores are saved on this device.”
+- The library has only **Scores** and **Backups**; there is no Cloud or Account
+  section, and the local-only state is explained where it matters.
 - No sign-in button is offered in the masthead.
 
 ### When cloud is configured
 
-- A **Sign in** button appears in the masthead, and Settings offers Google
-  sign-in and sign-out.
-- The library gains a **Cloud** tab listing scores saved to the signed-in
-  account, newest first. A cloud score can be opened or deleted.
+- A **Sign in** button appears in the masthead, and **Scores → Account** and
+  Settings offer Google sign-in and sign-out.
+- The library gains **Cloud** and **Account** sections. **Cloud** lists scores
+  saved to the signed-in account, newest first; a cloud score can be opened or
+  deleted. **Account** holds sign-out, export and delete.
 - Signing in is optional; the local copy remains the primary save.
 
 ### Save to your account
@@ -906,7 +919,7 @@ separate from **Save now**, and `Ctrl/Cmd+S` always stays local.
 | State | What the command shows |
 | --- | --- |
 | Cloud is not configured | Disabled, with “Cloud sync is not configured in this build” |
-| Configured, signed out | Disabled, with “Sign in from Settings first” |
+| Configured, signed out | Disabled, with “Sign in from Scores → Account first” |
 | Configured and signed in | Enabled, with “Copies this score to your account; local autosave still runs” |
 
 Running it writes a new Supabase row when the score is not yet in the account,
@@ -918,10 +931,10 @@ links, embeds or collaboration.
 
 ### Opting a score in or out
 
-The cloud copy is per score. **Settings → Cloud** shows whether the score in the
-editor has one. **Keep a cloud copy** saves it explicitly; **Stop keeping a
-cloud copy** deletes the cloud row and leaves the device copy untouched. A
-build without Supabase never offers either control.
+The cloud copy is per score. **Settings → Cloud and account** shows whether the
+score in the editor has one. **Keep a cloud copy** saves it explicitly; **Stop
+keeping a cloud copy** deletes the cloud row and leaves the device copy
+untouched. A build without Supabase never offers either control.
 
 ### Conflicts, versions and leaving
 
@@ -937,10 +950,10 @@ dialog shows both versions and offers:
 
 Each replacement of a cloud row archives the previous one. The library's
 **Versions** button lists those earlier copies; **Restore** loads one into the
-editor without saving it over the current row until you press Save. Settings
-can **Export every cloud score** as one JSON archive or **Delete account**;
-deletion removes the account, its cloud scores and its version history from the
-server.
+editor without saving it over the current row until you press Save. **Scores →
+Account**, or the same panel in Settings, can **Export every cloud score** as
+one JSON archive or **Delete account**; deletion removes the account, its cloud
+scores and its version history from the server.
 
 The remote path is implemented but has not been exercised against a live
 project in this repository's current state. The unconfigured build remains the
@@ -1041,7 +1054,7 @@ nothing on a one-staff part.
 | AI does nothing or says a key is needed | Add a key in the AI dialog or **Settings → AI**. If the key was session-only, it is gone after closing the tab. Check the base URL if you entered one, and that the key is valid and not out of credit. |
 | A recovery banner appeared | The previous session closed without a clean save. **Restore** brings the draft back; **Discard** starts blank and leaves the record in the library. The record is not changed until you answer. |
 | A cloud save says the score changed elsewhere | Another tab or device saved that row first. The conflict dialog shows both versions; overwrite, open the cloud copy, or save yours as a new copy. Nothing is discarded until you choose. |
-| A cloud feature says it is not configured | This build has no Supabase project. Every local feature still works; check **Settings → Cloud** for the exact state. If cloud is wanted again, apply `supabase/migrations/` to a project and set the two `VITE_SUPABASE_*` secrets. |
+| A cloud feature says it is not configured | This build has no Supabase project. Every local feature still works; check **Settings → Cloud and account** for the exact state. If cloud is wanted again, apply `supabase/migrations/` to a project and set the two `VITE_SUPABASE_*` secrets. |
 | I want to know what the app recorded | **Settings → Privacy and diagnostics → Open the local log**. Usage events are off unless you ticked the box; errors are local and can be exported or cleared. |
 | An import fails | Read the toast. `.webscore` rejects a newer schema and names an invalid field. MusicXML must be `score-partwise`. MIDI refuses SMPTE timing, a missing header/timebase, and files with no notes. The current score is left alone when parsing fails. A MusicXML part with more than one `<transpose>` keeps only the first. |
 | It will not autosave | Private/restricted browsing or a full storage quota can block IndexedDB. Export a `.webscore` file; the app warns when a write fails. |

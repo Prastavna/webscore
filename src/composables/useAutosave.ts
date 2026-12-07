@@ -23,13 +23,17 @@ import {
 	type LocalScoreRecord,
 	clearLastScore,
 	getLocalScore,
+	listLocalScores,
 	markLastScore,
 	newLocalScoreId,
 	putLocalScore,
 	sessionToken,
 } from "@/lib/local-store";
 import { useAuthStore } from "@/stores/auth";
+import { useLibraryStore } from "@/stores/library";
 import { useScoreStore } from "@/stores/score";
+import { useSettingsStore } from "@/stores/settings";
+import { useUiStore } from "@/stores/ui";
 
 type ScoreStore = ReturnType<typeof useScoreStore>;
 
@@ -102,7 +106,9 @@ export async function saveStoreToLocal(store: ScoreStore): Promise<boolean> {
 	// Reserve the identity before the first await. Two writes can overlap —
 	// the debounce timer and Ctrl+S — and generating an id per write would put
 	// the same score in two records.
-	const id = store.localId ?? newLocalScoreId();
+	const existingId = store.localId;
+	const isNew = existingId === null;
+	const id = existingId ?? newLocalScoreId();
 	store.setLocalId(id);
 	const snapshot = JSON.stringify(store.score);
 	store.markSaving();
@@ -117,6 +123,8 @@ export async function saveStoreToLocal(store: ScoreStore): Promise<boolean> {
 		// now, and the score no longer matches what this write committed.
 		if (store.localId !== id) return true;
 		markLastScore(id);
+		// A new record changes the number in the masthead. Later writes do not.
+		if (isNew) void useLibraryStore().refreshLocalCount();
 		if (JSON.stringify(store.score) === snapshot) store.markSaved();
 		return true;
 	} catch (err) {
@@ -179,6 +187,25 @@ export function useAutosave() {
 		markLastScore(record.id);
 	}
 
+	/**
+	 * With no score to restore, a device that still holds records should show
+	 * them rather than an empty page. A first run is the exception: the
+	 * instrument picker owns the screen, and a dialog behind it would only
+	 * fight for focus. Nothing opens over unsaved keystrokes.
+	 */
+	async function offerSavedScores() {
+		if (store.hasUnsavedChanges) return;
+		try {
+			const metas = await listLocalScores();
+			useLibraryStore().localCount = metas.length;
+			if (metas.length > 0 && !useSettingsStore().needsInstrumentPick) {
+				useUiStore().openOverlay("library");
+			}
+		} catch {
+			// Storage refused; the editor still opens.
+		}
+	}
+
 	async function boot() {
 		const token = sessionToken();
 		const lastId = readStorage(LAST_SCORE_KEY);
@@ -194,7 +221,10 @@ export function useAutosave() {
 		if (cleanToken !== null && cleanToken === token) {
 			removeStorage(CLEAN_CLOSE_KEY);
 		}
-		if (!lastId) return;
+		if (!lastId) {
+			await offerSavedScores();
+			return;
+		}
 
 		let record: LocalScoreRecord | null;
 		try {
@@ -207,6 +237,7 @@ export function useAutosave() {
 		if (!record) {
 			// The hint outlived its record. Do not keep pointing at nothing.
 			clearLastScore();
+			await offerSavedScores();
 			return;
 		}
 		if (!hasContent(normalizeScore(record.score))) return;

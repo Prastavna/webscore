@@ -17,11 +17,23 @@ AI requests, directly to the endpoint; see [AI, with your own key](ai.md).)
 | Narrow-screen rail | Whether the rail starts folded away on a phone or tablet |
 | Default instrument | The part a new score starts with, and what the rail's **Add** picker opens on |
 | Side rail width | The rail, on screens wide enough for it to be a column |
-| Cloud account | Optional Google sign-in, the **Save to your account** command, and the cloud score list; local scores are unaffected |
+| Account, scores and backups | The saved-score library, optional sign-in, cloud copies and whole-library backups live in **Scores** in the masthead; account actions are repeated here |
 | AI key and base URL | The same panel the AI dialogs use — see [AI](ai.md) |
 
 Changing the default instrument leaves open scores alone; it is the starting
 point for the next one, not a conversion.
+
+## Where saved work lives
+
+**Scores** in the masthead opens the library: the records on this device, the
+cloud copy when a backend is configured, whole-library backups, and account
+actions. It is a full screen rather than a dialog, because browsing saved work
+is not a preference. `Ctrl/Cmd+K` lists the five most recent scores above the
+commands, so the palette also works as a score switcher.
+
+Settings keeps what describes the person: instrument, rail, appearance, touch,
+the AI key and diagnostics. The account panel stays here as a shortcut for the
+account half.
 
 ## Theme
 

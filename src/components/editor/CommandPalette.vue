@@ -2,9 +2,11 @@
 // Type what you want to do. Everything WebScore can do is reachable from here,
 // which is what makes the rest of the interface safe to keep quiet.
 import { Search } from "lucide-vue-next";
-import { computed, nextTick, ref, useId, watch } from "vue";
+import { computed, nextTick, onMounted, ref, useId, watch } from "vue";
 
 import { type Command, useCommands } from "@/composables/useCommands";
+import { useScoreActions } from "@/composables/useScoreActions";
+import { type LocalScoreMeta, listLocalScores } from "@/lib/local-store";
 import { useUiStore } from "@/stores/ui";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -14,11 +16,42 @@ const emit = defineEmits<{ close: [] }>();
 
 const ui = useUiStore();
 const commands = useCommands();
+const actions = useScoreActions();
 
 const query = ref("");
 const active = ref(0);
 const listId = useId();
 const listEl = ref<HTMLElement>();
+const recent = ref<LocalScoreMeta[]>([]);
+
+onMounted(async () => {
+	try {
+		const metas = await listLocalScores();
+		recent.value = [...metas]
+			.sort((a, b) =>
+				(b.openedAt ?? b.updatedAt).localeCompare(a.openedAt ?? a.updatedAt),
+			)
+			.slice(0, 5);
+	} catch {
+		// Storage can refuse; the commands still work without a recent list.
+	}
+});
+
+/**
+ * The last few scores this device holds, so the palette doubles as a score
+ * switcher. They sit above the commands only while the query is empty; typing
+ * is for finding an action, not for searching files.
+ */
+const recentCommands = computed<Command[]>(() =>
+	recent.value.map((meta) => ({
+		id: `recent-${meta.id}`,
+		title: meta.title || "Untitled score",
+		hint: "Open — saved on this device",
+		section: "Recent scores",
+		keywords: "recent open saved score device library",
+		run: () => void actions.openLocalScore(meta),
+	})),
+);
 
 /**
  * Substring on the title wins, then the hint, then the keyword bag. Loose
@@ -38,7 +71,12 @@ function score(command: Command, needle: string): number {
 
 const matches = computed<Command[]>(() => {
 	const needle = query.value.trim().toLowerCase();
-	if (!needle) return commands.value.filter((c) => c.primary);
+	if (!needle) {
+		return [
+			...recentCommands.value,
+			...commands.value.filter((c) => c.primary),
+		];
+	}
 	return commands.value
 		.map((command) => ({ command, rank: score(command, needle) }))
 		.filter((entry) => Number.isFinite(entry.rank))
@@ -196,8 +234,12 @@ function onKeyDown(e: KeyboardEvent) {
 				class="flex w-full items-center justify-between text-[11.5px] text-ink-3"
 			>
 				<span v-if="!query">
-					Showing the common ones. Type to search all
-					{{ commands.length }} commands.
+					{{
+						recent.length
+							? "Your recent scores, then the common commands."
+							: "Showing the common ones."
+					}}
+					Type to search all {{ commands.length }} commands.
 				</span>
 				<span v-else>Searching all {{ commands.length }} commands.</span>
 				<span class="flex items-center gap-2">

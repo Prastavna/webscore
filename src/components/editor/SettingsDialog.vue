@@ -5,16 +5,10 @@
 // — key, tempo, the parts themselves — stays on the rail, because it is part
 // of the music. What is left is a description of the person, and it lives in
 // this browser rather than in the score.
-import { computed } from "vue";
-import { toast } from "vue-sonner";
-
 import { useScoreActions } from "@/composables/useScoreActions";
 import { INSTRUMENTS } from "@/core/instruments";
 import { THEME_PREFERENCES, themeLabel } from "@/core/theme";
-import { deleteMyAccount, exportAccountScores } from "@/lib/scores";
-import { useAuthStore } from "@/stores/auth";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
-import { useScoreStore } from "@/stores/score";
 import {
 	RAIL_DEFAULT,
 	RAIL_MAX,
@@ -24,7 +18,7 @@ import {
 import { useThemeStore } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
 
-import GoogleSignIn from "../auth/GoogleSignIn.vue";
+import AccountPanel from "../auth/AccountPanel.vue";
 import DialogShell from "../ui/DialogShell.vue";
 import AiProviderPanel from "./AiProviderPanel.vue";
 
@@ -32,78 +26,9 @@ const emit = defineEmits<{ close: [] }>();
 
 const settings = useSettingsStore();
 const theme = useThemeStore();
-const authStore = useAuthStore();
 const diagnostics = useDiagnosticsStore();
-const scoreStore = useScoreStore();
 const ui = useUiStore();
 const actions = useScoreActions();
-
-const accountName = computed(
-	() =>
-		authStore.user?.user_metadata?.full_name ||
-		authStore.user?.email ||
-		"Signed in",
-);
-
-const handleSignOut = async () => {
-	await authStore.logout();
-};
-
-function download(filename: string, text: string) {
-	const blob = new Blob([text], { type: "application/json" });
-	const url = URL.createObjectURL(blob);
-	const link = document.createElement("a");
-	link.href = url;
-	link.download = filename;
-	link.style.display = "none";
-	document.body.append(link);
-	link.click();
-	link.remove();
-	setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-async function exportAccount() {
-	try {
-		const bundle = await exportAccountScores();
-		download(
-			`webscore-account-${new Date().toISOString().slice(0, 10)}.json`,
-			bundle,
-		);
-		toast.success("Account scores exported");
-	} catch (err) {
-		toast.error(err instanceof Error ? err.message : "Export failed");
-	}
-}
-
-async function removeCloudCopy() {
-	if (
-		!confirm(
-			"Remove this score's cloud copy? The copy in this browser stays on the device.",
-		)
-	) {
-		return;
-	}
-	await scoreStore.setCloudSync(false);
-}
-
-async function deleteAccount() {
-	if (
-		!confirm(
-			"Delete your account and every cloud score? This cannot be undone. Export first if you want a copy.",
-		)
-	) {
-		return;
-	}
-	try {
-		await deleteMyAccount();
-		await authStore.logout();
-		toast.success("Account deleted");
-	} catch (err) {
-		toast.error(
-			err instanceof Error ? err.message : "Could not delete the account",
-		);
-	}
-}
 </script>
 
 <template>
@@ -206,104 +131,18 @@ async function deleteAccount() {
 			</section>
 
 			<section>
-				<h3 class="stamp mb-1.5">Cloud</h3>
-				<p
-					v-if="!authStore.cloudConfigured"
-					class="text-[11.5px] leading-snug text-ink-3"
+				<h3 class="stamp mb-1.5">Cloud and account</h3>
+				<AccountPanel />
+				<button
+					class="btn mt-2 text-[11.5px]"
+					@click="ui.openOverlay('library')"
 				>
-					Cloud sync is not configured in this build. Scores are saved on this
-					device.
+					Open your saved scores
+				</button>
+				<p class="mt-1.5 text-[11px] leading-snug text-ink-3">
+					The saved-score list, cloud copies, backups and account actions are
+					there. This panel keeps the preferences.
 				</p>
-
-				<template v-else-if="authStore.user">
-					<div class="flex items-center justify-between gap-2">
-						<span class="min-w-0 truncate text-[12px]">
-							{{ accountName }}
-						</span>
-						<button
-							class="btn shrink-0"
-							:disabled="authStore.loading"
-							@click="handleSignOut"
-						>
-							{{ authStore.loading ? "Signing out…" : "Sign out" }}
-						</button>
-					</div>
-
-					<div class="mt-2 rounded-[3px] border border-rule bg-plate-2 p-2.5">
-						<p class="text-[11.5px] font-medium">
-							{{
-								scoreStore.cloudId
-									? "This score has a cloud copy"
-									: "This score is on this device only"
-							}}
-						</p>
-						<p class="mt-0.5 text-[11px] leading-snug text-ink-3">
-							<span v-if="scoreStore.cloudId">
-								Version {{ scoreStore.cloudVersion ?? "?" }}. Saving checks the
-								version, so another device cannot be overwritten silently.
-							</span>
-							<span v-else>
-								Opt in per score. The device copy stays primary either way.
-							</span>
-						</p>
-						<div class="mt-1.5 flex flex-wrap gap-1.5">
-							<button
-								v-if="!scoreStore.cloudId"
-								class="btn text-[11px]"
-								:disabled="scoreStore.saving"
-								@click="scoreStore.setCloudSync(true)"
-							>
-								Keep a cloud copy
-							</button>
-							<template v-else>
-								<button
-									class="btn text-[11px]"
-									@click="
-										ui.openCloudVersions({
-											scoreId: scoreStore.cloudId,
-											title: scoreStore.score.title,
-											currentVersion: scoreStore.cloudVersion ?? 1,
-										})
-									"
-								>
-									Versions
-								</button>
-								<button
-									class="btn btn-danger text-[11px]"
-									:disabled="scoreStore.saving"
-									@click="removeCloudCopy"
-								>
-									Stop keeping a cloud copy
-								</button>
-							</template>
-						</div>
-					</div>
-
-					<div class="mt-2 flex flex-wrap gap-1.5">
-						<button class="btn text-[11px]" @click="exportAccount">
-							Export every cloud score
-						</button>
-						<button class="btn btn-danger text-[11px]" @click="deleteAccount">
-							Delete account
-						</button>
-					</div>
-				</template>
-
-				<template v-else>
-					<p class="text-[11.5px] leading-snug text-ink-3">
-						Signing in is optional: it enables cloud saving on top of the copy
-						autosave already keeps in this browser.
-					</p>
-					<div class="mt-2">
-						<GoogleSignIn />
-					</div>
-					<p
-						v-if="authStore.error"
-						class="mt-1.5 text-[11.5px] leading-snug text-rubric"
-					>
-						{{ authStore.error }}
-					</p>
-				</template>
 			</section>
 
 			<section>

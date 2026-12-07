@@ -98,8 +98,8 @@ export, copy or clear it.
   browser storage is readable by any script running on the origin. **Forget
   key** removes it, and the session-only option limits its life to the tab.
 - In the local library you can rename, duplicate and delete local scores. In the
-  Cloud tab you can delete cloud scores and open their version history.
-- Signing out ends the cloud session. **Settings → Cloud → Delete account**
+  Cloud section you can delete cloud scores and open their version history.
+- Signing out ends the cloud session. **Scores → Account → Delete account**
   removes the account, its cloud scores and its version history through a
   `security definer` function scoped to `auth.uid()`. Export first if you want a
   copy; the device scores are separate and are not touched by account deletion.

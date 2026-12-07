@@ -3,9 +3,13 @@
 // These used to live inside the toolbar component. They are here so the
 // command palette, the rail and the keyboard layer can all reach the same
 // implementation instead of three copies drifting apart.
+import { nextTick } from "vue";
 import { toast } from "vue-sonner";
 
-import { saveStoreToLocal } from "@/composables/useAutosave";
+import {
+	cancelPendingAutosave,
+	saveStoreToLocal,
+} from "@/composables/useAutosave";
 import { EXAMPLES } from "@/core/examples";
 import { partEvents } from "@/core/model";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
@@ -13,7 +17,14 @@ import { exportMidi, importMidi } from "@/core/smf";
 import { exportWebscore, importWebscore } from "@/core/webscore";
 import { downloadLibraryBackup, restoreLibraryBackup } from "@/lib/backup";
 import { exportPng, exportSvg } from "@/lib/export-image";
+import {
+	type LocalScoreMeta,
+	getLocalScore,
+	markLastScore,
+	touchLocalScore,
+} from "@/lib/local-store";
 import { clearPrintPages, preparePrintPages } from "@/lib/print-sheet";
+import { useAuthStore } from "@/stores/auth";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
 import { useScoreStore } from "@/stores/score";
 import { useUiStore } from "@/stores/ui";
@@ -55,18 +66,68 @@ export function useScoreActions() {
 		);
 	}
 
-	function newScore() {
-		if (!confirmReplace("a new score")) return;
+	function newScore(): boolean {
+		if (!confirmReplace("a new score")) return false;
 		if (
 			hasContent() &&
 			!confirm(
 				"Start a new score? The current one will be replaced. (Undo restores it.)",
 			)
 		) {
-			return;
+			return false;
 		}
 		store.newScore();
 		ui.announce("Started a new score.");
+		return true;
+	}
+
+	/**
+	 * Open a record from this device as the editor's score.
+	 *
+	 * Shared by the library screen and the palette's recent list, so the
+	 * bookkeeping around a switch — the last-score pointer, the write autosave
+	 * queued for the old score, the cloud owner — has one implementation.
+	 * Returns false when the person cancels or nothing was opened.
+	 */
+	async function openLocalScore(
+		meta: Pick<LocalScoreMeta, "id" | "title">,
+	): Promise<boolean> {
+		let record;
+		try {
+			record = await getLocalScore(meta.id);
+		} catch (err) {
+			toast.error(
+				err instanceof Error ? err.message : "Could not open that score",
+			);
+			return false;
+		}
+		if (!record) {
+			toast.error("That score is no longer on this device");
+			return false;
+		}
+		if (!confirmReplace(`"${record.title}"`)) return false;
+
+		store.loadScore(record.score);
+		store.setLocalId(record.id);
+		store.cloudId = record.cloudId ?? null;
+		store.cloudVersion = record.cloudVersion ?? null;
+		store.cloudOwnerId = record.cloudOwnerId ?? null;
+		store.cloudConflict = null;
+		store.reconcileCloudOwner(useAuthStore().user?.id ?? null);
+		// Replacing the score looks like an edit to autosave's watcher. It is
+		// not: the record already holds exactly this score, so drop the write
+		// it queued and leave the record's updated time alone.
+		await nextTick();
+		cancelPendingAutosave();
+		store.markSaved();
+		markLastScore(record.id);
+		// Opening is not an edit; it only moves the record to the top of
+		// "Recent" without pretending the notes changed.
+		void touchLocalScore(record.id);
+		ui.announce(`Opened ${record.title}.`);
+		diagnostics.record("score_opened", { source: "device" });
+		toast.success(`Opened "${record.title}"`);
+		return true;
 	}
 
 	function loadExample(id: string) {
@@ -349,6 +410,7 @@ export function useScoreActions() {
 	return {
 		hasContent,
 		newScore,
+		openLocalScore,
 		loadExample,
 		exportXml,
 		importXml,

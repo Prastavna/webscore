@@ -50,6 +50,7 @@ test("back up the local library and restore it", async ({ page }) => {
 	await expect(dialog.getByRole("button", { name: /^Open / })).toBeVisible();
 
 	const downloadPromise = page.waitForEvent("download");
+	await dialog.getByRole("button", { name: "Backups" }).click();
 	await dialog.getByRole("button", { name: "Back up every score" }).click();
 	const download = await downloadPromise;
 	expect(download.suggestedFilename()).toMatch(/^webscore-library-.*\.json$/);
@@ -65,6 +66,7 @@ test("back up the local library and restore it", async ({ page }) => {
 	expect(bundle.scores[0].score.parts[0].staves[0].events).toHaveLength(3);
 
 	// Remove the only score; the library is the thing being restored.
+	await dialog.getByRole("button", { name: "Scores" }).click();
 	page.on("dialog", (confirmation) => confirmation.accept());
 	await dialog
 		.getByRole("button", { name: /^Delete .* from this device$/ })
@@ -73,6 +75,7 @@ test("back up the local library and restore it", async ({ page }) => {
 		dialog.getByText("Nothing saved on this device yet."),
 	).toBeVisible();
 
+	await dialog.getByRole("button", { name: "Backups" }).click();
 	const chooserPromise = page.waitForEvent("filechooser");
 	await dialog.getByRole("button", { name: "Restore a backup" }).click();
 	const chooser = await chooserPromise;

@@ -982,9 +982,10 @@ not broken.
 - `delete_my_account()` is a `security definer` SQL function scoped to
   `auth.uid()`; the browser's anon key cannot delete from `auth.users`, but this
   function can delete only the caller and cascades to scores and versions.
-- The library's Cloud tab is rendered only when configured; the Settings Cloud
-  section explains the local-only state otherwise. Each cloud row has a
-  **Versions** button.
+- The library's Cloud and Account sections are rendered only when configured;
+  the Settings account panel explains the local-only state otherwise. Each
+  cloud row has a **Versions** button. Saved scores, backups and account actions
+  share the full-screen library reached from **Scores** in the masthead.
 - The deploy workflow passes the two `VITE_SUPABASE_*` repository secrets into
   the build. Only the anon key belongs in the browser; never a service key.
 

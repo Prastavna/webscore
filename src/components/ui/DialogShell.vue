@@ -13,8 +13,12 @@ withDefaults(
 		width?: string;
 		/** Drops the body padding, for list-shaped dialogs like the palette. */
 		dense?: boolean;
+		/** Fills the window, for a workspace rather than a short form. */
+		full?: boolean;
+		/** Lets a full dialog own its scrolling; the body clips instead. */
+		scroll?: boolean;
 	}>(),
-	{ width: "max-w-xl", dense: false },
+	{ width: "max-w-xl", dense: false, full: false, scroll: true },
 );
 
 const emit = defineEmits<{ close: [] }>();
@@ -73,7 +77,8 @@ onBeforeUnmount(() => restoreTo?.focus?.());
 
 <template>
 	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-black/45 p-4 pt-[9vh] backdrop-blur-[1px] print:hidden"
+		class="fixed inset-0 z-50 flex items-start justify-center bg-black/45 backdrop-blur-[1px] print:hidden"
+		:class="full ? 'p-2 sm:p-3' : 'p-4 pt-[9vh]'"
 		@mousedown.self="emit('close')"
 	>
 		<div
@@ -82,8 +87,13 @@ onBeforeUnmount(() => restoreTo?.focus?.());
 			aria-modal="true"
 			:aria-labelledby="titleId"
 			tabindex="-1"
-			class="flex max-h-[82vh] w-full flex-col rounded-md border border-rule-2 bg-paper shadow-[0_24px_60px_-20px_rgb(22_24_29/0.45)] outline-none"
-			:class="width"
+			class="flex w-full flex-col rounded-md border border-rule-2 bg-paper shadow-[0_24px_60px_-20px_rgb(22_24_29/0.45)] outline-none"
+			:class="[
+				full
+					? 'h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-1.5rem)]'
+					: 'max-h-[82vh]',
+				width,
+			]"
 			@keydown="onKeyDown"
 		>
 			<header
@@ -114,8 +124,11 @@ onBeforeUnmount(() => restoreTo?.focus?.());
 			</div>
 
 			<div
-				class="scrollbar-thin min-h-0 flex-1 overflow-y-auto"
-				:class="dense ? 'py-1.5' : 'p-4'"
+				class="min-h-0 flex-1"
+				:class="[
+					dense ? 'py-1.5' : 'p-4',
+					scroll ? 'scrollbar-thin overflow-y-auto' : 'overflow-hidden',
+				]"
 			>
 				<slot />
 			</div>

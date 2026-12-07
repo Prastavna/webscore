@@ -1,8 +1,16 @@
 <script setup lang="ts">
-import { Github, Keyboard, Piano, Search, Settings } from "lucide-vue-next";
+import {
+	FolderOpen,
+	Github,
+	Keyboard,
+	Piano,
+	Search,
+	Settings,
+} from "lucide-vue-next";
 import { computed } from "vue";
 
 import { MOD } from "@/composables/useCommands";
+import { useLibraryStore } from "@/stores/library";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
@@ -13,6 +21,7 @@ import SegnoMark from "../ui/SegnoMark.vue";
 const store = useScoreStore();
 const ui = useUiStore();
 const settings = useSettingsStore();
+const library = useLibraryStore();
 
 /** Colour carries status here: ink when safe, saffron mid-write, rubric late. */
 const saveDot = computed(() => {
@@ -98,6 +107,24 @@ const saveHint = computed(() => {
 			<Keyboard class="h-3.5 w-3.5" />
 			<span class="hidden sm:inline">Keys</span>
 			<kbd class="keycap hidden sm:inline-flex">?</kbd>
+		</button>
+
+		<!-- Saved scores are a destination, not a command to remember. The
+		     count is the honest answer to "did my work get saved?" -->
+		<button
+			class="btn btn-quiet h-7 gap-1.5 px-2"
+			aria-label="Open your saved scores"
+			:aria-pressed="ui.overlay === 'library'"
+			@click="ui.openOverlay('library')"
+		>
+			<FolderOpen class="h-3.5 w-3.5" />
+			<span class="hidden sm:inline">Scores</span>
+			<span
+				v-if="library.localCount"
+				class="numeral hidden rounded-full bg-shell-2 px-1.5 text-[10px] text-paper sm:inline"
+			>
+				{{ library.localCount }}
+			</span>
 		</button>
 
 		<!-- The on-screen instrument lives on the phone; the palette is the other

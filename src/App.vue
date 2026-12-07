@@ -15,6 +15,7 @@ import { player } from "@/core/playback";
 import { fatalError, reportFatal } from "@/lib/fatal";
 import { useAuthStore } from "@/stores/auth";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
+import { useLibraryStore } from "@/stores/library";
 import { useMidiStore } from "@/stores/midi";
 import { useScoreStore } from "@/stores/score";
 import { useSettingsStore } from "@/stores/settings";
@@ -96,6 +97,7 @@ function closeOverlay() {
 
 onMounted(() => {
 	void authStore.initAuth();
+	void useLibraryStore().refreshLocalCount();
 	diagnostics.record("app_open", {
 		online: typeof navigator !== "undefined" ? navigator.onLine : true,
 		cloud: authStore.cloudConfigured,
