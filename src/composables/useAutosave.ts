@@ -206,7 +206,7 @@ export function useAutosave() {
 		}
 		if (!record) {
 			// The hint outlived its record. Do not keep pointing at nothing.
-			removeStorage(LAST_SCORE_KEY);
+			clearLastScore();
 			return;
 		}
 		if (!hasContent(normalizeScore(record.score))) return;
