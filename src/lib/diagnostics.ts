@@ -49,7 +49,52 @@ export function redactDiagnostic(text: string): string {
 		.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[email]")
 		.replace(/\bsk-ant-[A-Za-z0-9_-]{8,}\b/g, "[api-key]")
 		.replace(/\bBearer\s+[A-Za-z0-9._-]{12,}\b/gi, "Bearer [token]")
+		.replace(
+			/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g,
+			"[token]",
+		)
+		.replace(
+			/\b(access_token|refresh_token|id_token|provider_token|code_verifier|code)=([^&\s]+)/gi,
+			"$1=[redacted]",
+		)
 		.slice(0, 1000);
+}
+
+const SENSITIVE_URL_PARAMS =
+	/^(?:access_token|refresh_token|id_token|provider_token|provider_refresh_token|code|code_verifier|state|error|error_code|error_description)$/i;
+
+function redactUrlParams(params: URLSearchParams): void {
+	for (const key of [...params.keys()]) {
+		if (SENSITIVE_URL_PARAMS.test(key)) params.set(key, "[redacted]");
+	}
+}
+
+/**
+ * A URL safe to store or share.
+ *
+ * OAuth callbacks carry credentials in the fragment, and error bundles are
+ * explicitly meant to be attached to a bug report. Redaction therefore happens
+ * at capture time, not only when a dialog renders.
+ */
+export function redactUrl(value: string): string {
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		return redactDiagnostic(value);
+	}
+	redactUrlParams(url.searchParams);
+	if (url.hash.length > 1) {
+		const raw = url.hash.slice(1);
+		if (raw.includes("=")) {
+			const params = new URLSearchParams(raw);
+			redactUrlParams(params);
+			url.hash = params.toString();
+		} else {
+			url.hash = "redacted";
+		}
+	}
+	return url.toString();
 }
 
 function readJson<T>(key: string, fallback: T): T {
@@ -174,7 +219,9 @@ export function recordDiagnosticError(error: unknown, context?: string): void {
 		message: redactDiagnostic(message).slice(0, 300),
 		...(detail ? { detail: redactDiagnostic(detail).slice(0, 4000) } : {}),
 		...(context ? { context: redactDiagnostic(context).slice(0, 200) } : {}),
-		...(typeof window !== "undefined" ? { url: window.location.href } : {}),
+		...(typeof window !== "undefined"
+			? { url: redactUrl(window.location.href) }
+			: {}),
 		...(typeof navigator !== "undefined"
 			? { userAgent: navigator.userAgent.slice(0, 300) }
 			: {}),

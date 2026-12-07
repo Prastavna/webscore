@@ -7,6 +7,7 @@
 import { Copy, Download, RotateCcw } from "lucide-vue-next";
 import { computed, ref } from "vue";
 
+import { redactUrl } from "@/lib/diagnostics";
 import { fatalError } from "@/lib/fatal";
 
 import SegnoMark from "./ui/SegnoMark.vue";
@@ -68,7 +69,7 @@ function errorDetails(): string {
 			at: current?.at ?? null,
 			message: current?.message ?? "Unknown error",
 			detail: current?.detail ?? null,
-			url: window.location.href,
+			url: redactUrl(window.location.href),
 			userAgent: navigator.userAgent,
 		},
 		null,

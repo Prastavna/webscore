@@ -9,6 +9,7 @@ import {
 	recordDiagnosticError,
 	recordDiagnosticEvent,
 	redactDiagnostic,
+	redactUrl,
 	setDiagnosticsEnabled,
 	summarizeDiagnostics,
 } from "./diagnostics";
@@ -66,6 +67,25 @@ describe("error log", () => {
 		expect(redactDiagnostic("Bearer abcdefghijklmnopqrstuvwxyz")).toContain(
 			"Bearer [token]",
 		);
+	});
+
+	it("redacts OAuth tokens anywhere in text", () => {
+		const text = redactDiagnostic(
+			"access_token=abc123&refresh_token=def456 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.signature",
+		);
+		expect(text).not.toContain("abc123");
+		expect(text).not.toContain("def456");
+		expect(text).not.toContain("eyJhbGciOiJIUzI1NiJ9");
+	});
+
+	it("strips credentials from a stored page URL", () => {
+		const url = redactUrl(
+			"https://example.test/webscore/?keep=1#access_token=abc&refresh_token=def&expires_in=3600&token_type=bearer",
+		);
+		expect(url).not.toContain("abc");
+		expect(url).not.toContain("def");
+		expect(url).toContain("keep=1");
+		expect(url).toContain("access_token=%5Bredacted%5D");
 	});
 });
 
