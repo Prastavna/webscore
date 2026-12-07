@@ -1,5 +1,11 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onErrorCaptured, onMounted } from "vue";
+import {
+	nextTick,
+	onBeforeUnmount,
+	onErrorCaptured,
+	onMounted,
+	watch,
+} from "vue";
 import { Toaster } from "vue-sonner";
 
 import CrashScreen from "@/components/CrashScreen.vue";
@@ -48,6 +54,14 @@ const ui = useUiStore();
 
 useEditorKeys();
 const autosave = useAutosave();
+
+// A cloud row belongs to one account. Signing in as someone else must not
+// leave the open score pointing at the previous account's id.
+watch(
+	() => authStore.user?.id ?? null,
+	(id) => scoreStore.reconcileCloudOwner(id),
+	{ immediate: true },
+);
 
 // A child component can fail without taking the whole mount down. Recording it
 // swaps the shell for the recovery screen; returning false stops the error from

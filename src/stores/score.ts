@@ -159,6 +159,7 @@ export interface HistoryEntry {
 	localId: string | null;
 	cloudId: string | null;
 	cloudVersion: number | null;
+	cloudOwnerId: string | null;
 }
 
 interface ScoreState {
@@ -187,6 +188,8 @@ interface ScoreState {
 	cloudId: string | null;
 	/** The row version this device last saw, for an optimistic save. */
 	cloudVersion: number | null;
+	/** The account that owns `cloudId`, so an account switch can drop it. */
+	cloudOwnerId: string | null;
 	/** A save that lost the version race, waiting for a choice. */
 	cloudConflict: CloudConflict | null;
 	saving: boolean;
@@ -314,6 +317,7 @@ export const useScoreStore = defineStore("score", {
 		fretBufferAt: 0,
 		cloudId: null,
 		cloudVersion: null,
+		cloudOwnerId: null,
 		cloudConflict: null,
 		saving: false,
 		cloudDirty: false,
@@ -625,6 +629,7 @@ export const useScoreStore = defineStore("score", {
 				localId: this.localId,
 				cloudId: this.cloudId,
 				cloudVersion: this.cloudVersion,
+				cloudOwnerId: this.cloudOwnerId,
 			});
 			this.undoStack = trimHistory(
 				this.undoStack,
@@ -642,6 +647,7 @@ export const useScoreStore = defineStore("score", {
 				localId: this.localId,
 				cloudId: this.cloudId,
 				cloudVersion: this.cloudVersion,
+				cloudOwnerId: this.cloudOwnerId,
 			});
 			this.redoStack = trimHistory(
 				this.redoStack,
@@ -652,6 +658,7 @@ export const useScoreStore = defineStore("score", {
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;
 			this.cloudVersion = entry.cloudVersion;
+			this.cloudOwnerId = entry.cloudOwnerId;
 			this.cloudConflict = null;
 			this.clampCursor();
 			this.clearSelection();
@@ -666,6 +673,7 @@ export const useScoreStore = defineStore("score", {
 				localId: this.localId,
 				cloudId: this.cloudId,
 				cloudVersion: this.cloudVersion,
+				cloudOwnerId: this.cloudOwnerId,
 			});
 			this.undoStack = trimHistory(
 				this.undoStack,
@@ -676,6 +684,7 @@ export const useScoreStore = defineStore("score", {
 			this.localId = entry.localId;
 			this.cloudId = entry.cloudId;
 			this.cloudVersion = entry.cloudVersion;
+			this.cloudOwnerId = entry.cloudOwnerId;
 			this.cloudConflict = null;
 			this.clampCursor();
 			this.clearSelection();
@@ -700,6 +709,33 @@ export const useScoreStore = defineStore("score", {
 				);
 			this.undoStack = scrub(this.undoStack);
 			this.redoStack = scrub(this.redoStack);
+		},
+
+		/**
+		 * Drop a cloud pointer that belongs to a different account.
+		 *
+		 * `cloudId` outlives sign-out in IndexedDB, and RLS makes every later
+		 * action fail closed — but the app should also stop claiming the row is
+		 * its own. A legacy record with no recorded owner adopts the current
+		 * account; a known different owner clears the pointer.
+		 */
+		reconcileCloudOwner(ownerId: string | null) {
+			if (ownerId === null) return;
+			if (!this.cloudId) {
+				this.cloudOwnerId = ownerId;
+				return;
+			}
+			if (!this.cloudOwnerId) {
+				this.cloudOwnerId = ownerId;
+				return;
+			}
+			if (this.cloudOwnerId !== ownerId) {
+				this.cloudId = null;
+				this.cloudVersion = null;
+				this.cloudOwnerId = ownerId;
+				this.cloudConflict = null;
+				this.cloudDirty = false;
+			}
 		},
 		markUnsaved() {
 			this.saveState = "unsaved";
@@ -727,6 +763,7 @@ export const useScoreStore = defineStore("score", {
 			id: string,
 			cloudId: string | null = null,
 			cloudVersion: number | null = null,
+			cloudOwnerId: string | null = null,
 		) {
 			this.score = normalizeScore(score);
 			this.normalizeKits();
@@ -742,6 +779,7 @@ export const useScoreStore = defineStore("score", {
 			// recording belongs to the piece, not to this one.
 			this.cloudId = cloudId;
 			this.cloudVersion = cloudVersion;
+			this.cloudOwnerId = cloudOwnerId;
 			this.cloudConflict = null;
 			this.cloudDirty = false;
 			this.clearSelection();
@@ -753,6 +791,7 @@ export const useScoreStore = defineStore("score", {
 			score: Score,
 			cloudId: string | null = null,
 			cloudVersion: number | null = null,
+			cloudOwnerId: string | null = null,
 		) {
 			this.snapshot("Open a score");
 			this.score = normalizeScore(score);
@@ -766,6 +805,7 @@ export const useScoreStore = defineStore("score", {
 			this.clearSelection();
 			this.cloudId = cloudId;
 			this.cloudVersion = cloudVersion;
+			this.cloudOwnerId = cloudOwnerId;
 			this.cloudConflict = null;
 			this.cloudDirty = false;
 			// A different piece earns its own record on the next autosave.
@@ -790,6 +830,7 @@ export const useScoreStore = defineStore("score", {
 			this.clearSelection();
 			this.cloudId = null;
 			this.cloudVersion = null;
+			this.cloudOwnerId = null;
 			this.cloudConflict = null;
 			this.localId = null;
 			this.cloudDirty = false;
@@ -819,6 +860,7 @@ export const useScoreStore = defineStore("score", {
 				toast.error("Sign in with Google to save scores to the cloud");
 				return;
 			}
+			const ownerId = auth.user.id;
 			this.saving = true;
 			try {
 				const plain: Score = JSON.parse(JSON.stringify(this.score));
@@ -846,6 +888,7 @@ export const useScoreStore = defineStore("score", {
 					this.cloudVersion = result.version;
 					created = true;
 				}
+				this.cloudOwnerId = ownerId;
 				this.cloudDirty = false;
 				this.cloudConflict = null;
 				if (this.localId && this.cloudId) {
@@ -853,6 +896,7 @@ export const useScoreStore = defineStore("score", {
 						this.localId,
 						this.cloudId,
 						this.cloudVersion,
+						ownerId,
 					);
 				}
 				useDiagnosticsStore().record("cloud_saved", { created });
@@ -911,6 +955,7 @@ export const useScoreStore = defineStore("score", {
 						this.localId,
 						this.cloudId,
 						this.cloudVersion,
+						this.cloudOwnerId,
 					);
 				}
 				toast.success("Overwrote the cloud copy with this device's version");
@@ -952,6 +997,7 @@ export const useScoreStore = defineStore("score", {
 				const result = await createCloudScore(plain);
 				this.cloudId = result.id;
 				this.cloudVersion = result.version;
+				this.cloudOwnerId = useAuthStore().user?.id ?? null;
 				this.cloudConflict = null;
 				this.cloudDirty = false;
 				if (this.localId) {
@@ -959,6 +1005,7 @@ export const useScoreStore = defineStore("score", {
 						this.localId,
 						this.cloudId,
 						this.cloudVersion,
+						this.cloudOwnerId,
 					);
 				}
 				toast.success("Saved this device's copy as a new cloud score");
@@ -1001,9 +1048,10 @@ export const useScoreStore = defineStore("score", {
 				await deleteCloudScore(id);
 				this.cloudId = null;
 				this.cloudVersion = null;
+				this.cloudOwnerId = null;
 				this.cloudConflict = null;
 				if (this.localId) {
-					void updateLocalScoreCloud(this.localId, null, null);
+					void updateLocalScoreCloud(this.localId, null, null, null);
 				}
 				toast.success("Removed the cloud copy; the device copy is unchanged");
 			} catch (err) {

@@ -254,6 +254,7 @@ async function onOpenLocal(meta: LocalScoreMeta) {
 		store.setLocalId(record.id);
 		store.cloudId = record.cloudId ?? null;
 		store.cloudVersion = record.cloudVersion ?? null;
+		store.cloudOwnerId = record.cloudOwnerId ?? null;
 		store.cloudConflict = null;
 		// Replacing the score looks like an edit to autosave's watcher. It is
 		// not: the record already holds exactly this score, so drop the write it
@@ -425,7 +426,12 @@ async function onOpenCloud(meta: CloudScoreMeta) {
 	openingCloudId.value = meta.id;
 	try {
 		const record = await fetchCloudScore(meta.id);
-		store.loadScore(record.score, record.id, record.version);
+		store.loadScore(
+			record.score,
+			record.id,
+			record.version,
+			auth.user?.id ?? null,
+		);
 		ui.announce(`Opened ${meta.title}.`);
 		diagnostics.record("score_opened", { source: "cloud" });
 		toast.success(`Opened "${meta.title}"`);
@@ -447,9 +453,10 @@ async function onDeleteCloud(meta: CloudScoreMeta) {
 		if (wasCurrent) store.cloudId = null;
 		if (wasCurrent) {
 			store.cloudVersion = null;
+			store.cloudOwnerId = null;
 			store.cloudConflict = null;
 			if (store.localId) {
-				void updateLocalScoreCloud(store.localId, null, null);
+				void updateLocalScoreCloud(store.localId, null, null, null);
 			}
 		}
 		ui.announce(`Deleted ${meta.title} from the cloud.`);

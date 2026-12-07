@@ -12,6 +12,7 @@ import {
 	fetchCloudVersion,
 	listCloudVersions,
 } from "@/lib/scores";
+import { useAuthStore } from "@/stores/auth";
 import { useScoreStore } from "@/stores/score";
 
 import DialogShell from "../ui/DialogShell.vue";
@@ -24,6 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [] }>();
 
 const store = useScoreStore();
+const auth = useAuthStore();
 const versions = ref<CloudVersionMeta[]>([]);
 const loading = ref(true);
 const error = ref<string | null>(null);
@@ -61,7 +63,12 @@ async function restore(version: CloudVersionMeta) {
 	restoring.value = version.id;
 	try {
 		const record = await fetchCloudVersion(version.id);
-		store.loadScore(record.score, props.scoreId, props.currentVersion);
+		store.loadScore(
+			record.score,
+			props.scoreId,
+			props.currentVersion,
+			auth.user?.id ?? null,
+		);
 		toast.success(`Restored version ${version.version}`);
 		emit("close");
 	} catch (err) {

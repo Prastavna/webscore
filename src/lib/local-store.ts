@@ -117,6 +117,8 @@ export interface LocalScoreMeta {
 	cloudId?: string | null;
 	/** The row version this device last saw, for conflict detection. */
 	cloudVersion?: number | null;
+	/** The account the cloud row belongs to, so a switch drops it. */
+	cloudOwnerId?: string | null;
 }
 
 /** What a caller may set when creating or updating a record. */
@@ -126,6 +128,7 @@ export interface LocalScoreMetaInput {
 	openedAt?: string;
 	cloudId?: string | null;
 	cloudVersion?: number | null;
+	cloudOwnerId?: string | null;
 }
 
 /** A score and the bookkeeping that lets it be found again. */
@@ -289,6 +292,7 @@ export function metaFromRecord(record: LocalScoreRecord): LocalScoreMeta {
 		bars: record.bars ?? facts.bars,
 		cloudId: record.cloudId ?? null,
 		cloudVersion: record.cloudVersion ?? null,
+		cloudOwnerId: record.cloudOwnerId ?? null,
 	};
 }
 
@@ -390,6 +394,10 @@ export async function putLocalScore(
 						meta.cloudVersion !== undefined
 							? meta.cloudVersion
 							: (existing?.cloudVersion ?? null),
+					cloudOwnerId:
+						meta.cloudOwnerId !== undefined
+							? meta.cloudOwnerId
+							: (existing?.cloudOwnerId ?? null),
 					...describeScore(plain),
 					score: plain,
 				};
@@ -463,6 +471,7 @@ export async function restoreLocalScores(
 			folder: normalizeFolder(entry.folder),
 			cloudId: null,
 			cloudVersion: null,
+			cloudOwnerId: null,
 			...describeScore(score),
 			score,
 		};
@@ -572,6 +581,7 @@ export async function setLocalScoreMeta(
 		folder?: string | null;
 		cloudId?: string | null;
 		cloudVersion?: number | null;
+		cloudOwnerId?: string | null;
 	},
 ): Promise<LocalScoreMeta | null> {
 	if (!hasIndexedDb()) return null;
@@ -602,6 +612,10 @@ export async function setLocalScoreMeta(
 					patch.cloudVersion !== undefined
 						? patch.cloudVersion
 						: (existing.cloudVersion ?? null),
+				cloudOwnerId:
+					patch.cloudOwnerId !== undefined
+						? patch.cloudOwnerId
+						: (existing.cloudOwnerId ?? null),
 			};
 			meta = metaFromRecord(next);
 			store.put(next);
@@ -618,6 +632,7 @@ export async function updateLocalScoreCloud(
 	id: string,
 	cloudId: string | null,
 	cloudVersion: number | null,
+	cloudOwnerId: string | null = null,
 ): Promise<LocalScoreMeta | null> {
-	return setLocalScoreMeta(id, { cloudId, cloudVersion });
+	return setLocalScoreMeta(id, { cloudId, cloudVersion, cloudOwnerId });
 }

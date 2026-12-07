@@ -114,6 +114,23 @@ describe("score history storage identity", () => {
 		expect(store.cloudId).toBe("row-2");
 		expect(store.cloudVersion).toBe(6);
 	});
+
+	it("drops a cloud link that belongs to a different account", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Linked"), "row-2", 6, "user-a");
+		store.reconcileCloudOwner("user-b");
+		expect(store.cloudId).toBeNull();
+		expect(store.cloudVersion).toBeNull();
+		expect(store.cloudOwnerId).toBe("user-b");
+	});
+
+	it("adopts the current account for a legacy link with no owner", () => {
+		const store = useScoreStore();
+		store.loadScore(score("Legacy"), "row-old", 3);
+		store.reconcileCloudOwner("user-a");
+		expect(store.cloudId).toBe("row-old");
+		expect(store.cloudOwnerId).toBe("user-a");
+	});
 });
 
 describe("score staves", () => {
