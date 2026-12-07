@@ -1698,6 +1698,19 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: () => ui.openOverlay("score-text"),
 			},
 			{
+				id: "report-issue",
+				title: "Report a problem",
+				hint: "Opens a GitHub issue with the browser and steps to fill in",
+				section: "Help",
+				keywords: "bug issue feedback github support broken wrong",
+				run: () =>
+					window.open(
+						"https://github.com/Prastavna/webscore/issues/new?template=bug_report.yml",
+						"_blank",
+						"noopener,noreferrer",
+					),
+			},
+			{
 				id: "keymap",
 				title: ui.keyMapOpen
 					? "Hide the keyboard map"

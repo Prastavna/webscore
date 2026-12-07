@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Keyboard, Search, Settings } from "lucide-vue-next";
+import { Github, Keyboard, Search, Settings } from "lucide-vue-next";
 import { computed } from "vue";
 
 import { MOD } from "@/composables/useCommands";
@@ -92,6 +92,17 @@ const saveHint = computed(() => {
 			<span class="hidden sm:inline">Keys</span>
 			<kbd class="keycap">?</kbd>
 		</button>
+
+		<a
+			class="btn btn-quiet btn-icon h-7 w-7"
+			href="https://github.com/Prastavna/webscore/issues/new?template=bug_report.yml"
+			target="_blank"
+			rel="noreferrer"
+			aria-label="Report an issue on GitHub"
+			title="Report an issue"
+		>
+			<Github class="h-3.5 w-3.5" />
+		</a>
 
 		<button
 			class="btn btn-quiet btn-icon h-7 w-7"

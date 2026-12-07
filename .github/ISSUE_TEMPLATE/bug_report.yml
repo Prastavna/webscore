@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in WebScore broke or behaved unexpectedly.
+title: "[Bug] "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Please do not paste a score, an API key
+        or private data. If the crash screen offered error details, paste only
+        the message and stack you are comfortable sharing.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What did you do, and what did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Press ...
+        3. See ...
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: Chrome 131 on Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where did it happen?
+      options:
+        - Writing or editing a score
+        - Playback, practice or mixer
+        - Import or export
+        - Print or image export
+        - Local library or autosave
+        - Cloud account
+        - AI
+        - Offline install
+        - Something else
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else?
+      description: Error text, console messages, or a screenshot. Remove private data first.
+    validations:
+      required: false
