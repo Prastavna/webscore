@@ -35,6 +35,7 @@ import { useUiStore } from "@/stores/ui";
 import { useScoreActions } from "./useScoreActions";
 
 export type CommandSection =
+	| "Recent scores"
 	| "Transport"
 	| "Input"
 	| "Write"
