@@ -82,6 +82,39 @@ function throwIfCancelled(signal: AbortSignal | undefined): void {
 		throw new DOMException("Export cancelled.", "AbortError");
 }
 
+/**
+ * Stop waiting for a render when the signal aborts.
+ *
+ * `OfflineAudioContext.startRendering()` has no abort method, so the browser
+ * finishes the work in the background; this rejects the promise the UI is
+ * awaiting instead of leaving Cancel inert until the whole render completes.
+ * No blob is created for an aborted run.
+ */
+function withAbort<T>(
+	work: Promise<T>,
+	signal: AbortSignal | undefined,
+): Promise<T> {
+	if (!signal) return work;
+	if (signal.aborted) {
+		return Promise.reject(new DOMException("Export cancelled.", "AbortError"));
+	}
+	return new Promise<T>((resolve, reject) => {
+		const onAbort = () =>
+			reject(new DOMException("Export cancelled.", "AbortError"));
+		signal.addEventListener("abort", onAbort, { once: true });
+		work.then(
+			(value) => {
+				signal.removeEventListener("abort", onAbort);
+				resolve(value);
+			},
+			(error: unknown) => {
+				signal.removeEventListener("abort", onAbort);
+				reject(error);
+			},
+		);
+	});
+}
+
 interface LoadedKit {
 	player: Smplr;
 	voice: Voice;
@@ -224,7 +257,7 @@ async function renderParts(
 	}
 
 	options.onProgress?.(0.9, "Rendering");
-	return ctx.startRendering();
+	return withAbort(ctx.startRendering(), options.signal);
 }
 
 /**

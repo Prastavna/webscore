@@ -24,6 +24,51 @@ export interface DecodedAudio {
 }
 
 /**
+ * Read a recording's duration from its container before decoding it.
+ *
+ * `decodeAudioData` materialises the whole buffer, so the duration check has
+ * to happen first or a long file has already cost the memory the check exists
+ * to avoid. Returns null when the browser cannot read metadata; the decoded
+ * check below still applies in that case.
+ */
+export function probeAudioDuration(file: File): Promise<number | null> {
+	if (typeof Audio === "undefined" || typeof URL === "undefined") {
+		return Promise.resolve(null);
+	}
+	const url = URL.createObjectURL(file);
+	return new Promise<number | null>((resolve) => {
+		const audio = new Audio();
+		let settled = false;
+		const finish = (value: number | null) => {
+			if (settled) return;
+			settled = true;
+			audio.removeAttribute("src");
+			URL.revokeObjectURL(url);
+			resolve(value);
+		};
+		const timer = setTimeout(() => finish(null), 10_000);
+		audio.preload = "metadata";
+		audio.addEventListener(
+			"loadedmetadata",
+			() => {
+				clearTimeout(timer);
+				finish(Number.isFinite(audio.duration) ? audio.duration : null);
+			},
+			{ once: true },
+		);
+		audio.addEventListener(
+			"error",
+			() => {
+				clearTimeout(timer);
+				finish(null);
+			},
+			{ once: true },
+		);
+		audio.src = url;
+	});
+}
+
+/**
  * Decode, downmix and resample in one pass.
  *
  * `decodeAudioData` resamples to the context rate, so decoding straight into a
@@ -37,6 +82,13 @@ export async function decodeForTranscription(
 	if (file.size > MAX_AUDIO_BYTES) {
 		throw new Error(
 			`File is ${(file.size / 1024 / 1024).toFixed(0)} MB — the limit is ${MAX_AUDIO_BYTES / 1024 / 1024} MB.`,
+		);
+	}
+
+	const probed = await probeAudioDuration(file);
+	if (probed !== null && probed > MAX_AUDIO_SECONDS) {
+		throw new Error(
+			`Audio is ${formatDuration(probed)} — the limit is ${formatDuration(MAX_AUDIO_SECONDS)}.`,
 		);
 	}
 
