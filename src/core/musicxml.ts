@@ -1031,6 +1031,27 @@ function readJumpWords(score: Score, measure: number, words: string): boolean {
 	return false;
 }
 
+/**
+ * A staff number from a file, bounded before it can size an allocation.
+ *
+ * The model draws one lane per staff, so a document that names 10^20 staves
+ * would otherwise allocate until the tab runs out of memory. Values are read
+ * from text the file controls, so the rejection happens here rather than at the
+ * loop that trusts this number.
+ */
+export const MAX_IMPORT_STAVES = 16;
+
+export function importedStaffNumber(value: string | null | undefined): number {
+	const number = Number.parseInt(value ?? "1", 10);
+	if (!Number.isFinite(number) || number < 1) return 1;
+	if (number > MAX_IMPORT_STAVES) {
+		throw new Error(
+			`This file names ${number} staves; WebScore imports at most ${MAX_IMPORT_STAVES}.`,
+		);
+	}
+	return number;
+}
+
 export function importMusicXml(xml: string): Score {
 	const doc = new DOMParser().parseFromString(xml, "application/xml");
 	if (doc.querySelector("parsererror")) {
@@ -1145,14 +1166,10 @@ export function importMusicXml(xml: string): Score {
 					}
 					const staves = text(el, "staves");
 					if (staves) {
-						declaredStaves = Math.max(
-							declaredStaves,
-							Number.parseInt(staves, 10) || 1,
-						);
+						declaredStaves = Math.max(declaredStaves, importedStaffNumber(staves));
 					}
 					for (const clef of el.querySelectorAll("clef")) {
-						const number =
-							Number.parseInt(clef.getAttribute("number") ?? "1", 10) || 1;
+						const number = importedStaffNumber(clef.getAttribute("number"));
 						const line = Number.parseInt(text(clef, "line") ?? "", 10);
 						clefs.set(
 							number,
@@ -1316,8 +1333,7 @@ export function importMusicXml(xml: string): Score {
 					}
 					const dynamic = readDynamic(el);
 					if (dynamic) {
-						const staffNumber =
-							Number.parseInt(text(el, "staff") ?? "1", 10) || 1;
+						const staffNumber = importedStaffNumber(text(el, "staff"));
 						const voiceText = text(el, "voice");
 						const voiceNumber = voiceText
 							? Number.parseInt(voiceText, 10) || 1
@@ -1334,8 +1350,7 @@ export function importMusicXml(xml: string): Score {
 					const ticks = (Number.parseInt(durText, 10) / divisions) * PPQ;
 					const isChord = el.querySelector("chord") !== null;
 					const isRest = el.querySelector("rest") !== null;
-					const staffNumber =
-						Number.parseInt(text(el, "staff") ?? "1", 10) || 1;
+					const staffNumber = importedStaffNumber(text(el, "staff"));
 					const voiceNumber =
 						Number.parseInt(text(el, "voice") ?? "1", 10) || 1;
 					const laneKey = voiceKey(staffNumber, voiceNumber);
@@ -1506,6 +1521,11 @@ export function importMusicXml(xml: string): Score {
 		let staffCount = declaredStaves;
 		for (const key of voiceEvents.keys()) {
 			staffCount = Math.max(staffCount, Number(key.split(":")[0]) || 1);
+		}
+		if (staffCount > MAX_IMPORT_STAVES) {
+			throw new Error(
+				`This file names ${staffCount} staves; WebScore imports at most ${MAX_IMPORT_STAVES}.`,
+			);
 		}
 		const staves: Staff[] = [];
 		for (let number = 1; number <= staffCount; number++) {

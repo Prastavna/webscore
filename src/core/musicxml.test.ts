@@ -9,6 +9,7 @@ import {
 	clefFromSign,
 	exportMusicXml,
 	guessInstrument,
+	importedStaffNumber,
 	transposeXmlParts,
 	writtenTransposeFromXml,
 } from "./musicxml";
@@ -712,5 +713,17 @@ describe("musicxml bars and form export", () => {
 		expect(xml).toContain("<harmony>");
 		expect(xml).toContain("<root-step>D</root-step>");
 		expect(xml).toContain('<kind text="D">major</kind>');
+	});
+});
+
+describe("musicxml import bounds", () => {
+	it("bounds staff numbers before they size an allocation", () => {
+		expect(importedStaffNumber("3")).toBe(3);
+		expect(importedStaffNumber(null)).toBe(1);
+		expect(importedStaffNumber("nonsense")).toBe(1);
+		expect(() => importedStaffNumber("200000")).toThrow(/at most 16/);
+		expect(() => importedStaffNumber("100000000000000000000")).toThrow(
+			/at most 16/,
+		);
 	});
 });
