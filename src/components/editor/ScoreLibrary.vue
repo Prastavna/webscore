@@ -520,7 +520,7 @@ watch(folders, (list) => {
 	<DialogShell
 		title="Your saved scores"
 		subtitle="Opening a score replaces the one in the editor. Ctrl+Z brings it back."
-		width="max-w-[1200px]"
+		width="max-w-4xl"
 		full
 		:scroll="false"
 		@close="emit('close')"

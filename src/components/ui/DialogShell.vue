@@ -77,8 +77,8 @@ onBeforeUnmount(() => restoreTo?.focus?.());
 
 <template>
 	<div
-		class="fixed inset-0 z-50 flex items-start justify-center bg-black/45 backdrop-blur-[1px] print:hidden"
-		:class="full ? 'p-2 sm:p-3' : 'p-4 pt-[9vh]'"
+		class="fixed inset-0 z-50 flex justify-center bg-black/45 backdrop-blur-[1px] print:hidden"
+		:class="full ? 'items-center p-2 sm:p-3' : 'items-start p-4 pt-[9vh]'"
 		@mousedown.self="emit('close')"
 	>
 		<div
@@ -89,9 +89,7 @@ onBeforeUnmount(() => restoreTo?.focus?.());
 			tabindex="-1"
 			class="flex w-full flex-col rounded-md border border-rule-2 bg-paper shadow-[0_24px_60px_-20px_rgb(22_24_29/0.45)] outline-none"
 			:class="[
-				full
-					? 'h-[calc(100dvh-1rem)] sm:h-[calc(100dvh-1.5rem)]'
-					: 'max-h-[82vh]',
+				full ? 'h-[calc(100dvh-1rem)] sm:h-[min(720px,82dvh)]' : 'max-h-[82vh]',
 				width,
 			]"
 			@keydown="onKeyDown"
