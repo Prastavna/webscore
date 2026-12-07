@@ -1055,6 +1055,30 @@ function commitChord(e: Event) {
 				Writing on voice {{ store.cursor.voiceIndex + 1 }} of {{ voiceCount }}.
 			</p>
 
+			<!-- Adding a part comes before the selected part's instrument
+			     settings, so it reads as "add one, then tweak it". -->
+			<div class="mt-2">
+				<span class="field-label">Add instrument</span>
+				<div class="mt-0.5 flex gap-1">
+					<select
+						v-model="addInstrumentId"
+						aria-label="Instrument to add"
+						class="field min-w-0 flex-1 text-[12px]"
+					>
+						<option
+							v-for="instr in INSTRUMENTS"
+							:key="instr.id"
+							:value="instr.id"
+						>
+							{{ instr.name }}
+						</option>
+					</select>
+					<button class="btn shrink-0" @click="store.addPart(addInstrumentId)">
+						<Plus class="h-3.5 w-3.5" /> Add
+					</button>
+				</div>
+			</div>
+
 			<label v-if="store.currentPart" class="mt-2 block">
 				<span class="field-label">Instrument</span>
 				<select
@@ -1221,24 +1245,6 @@ function commitChord(e: Event) {
 				</div>
 			</details>
 
-			<div class="mt-2 flex gap-1">
-				<select
-					v-model="addInstrumentId"
-					aria-label="Instrument to add"
-					class="field min-w-0 flex-1 text-[12px]"
-				>
-					<option
-						v-for="instr in INSTRUMENTS"
-						:key="instr.id"
-						:value="instr.id"
-					>
-						{{ instr.name }}
-					</option>
-				</select>
-				<button class="btn shrink-0" @click="store.addPart(addInstrumentId)">
-					<Plus class="h-3.5 w-3.5" /> Add
-				</button>
-			</div>
 			<button
 				class="btn btn-quiet mt-2 w-full"
 				@click="ui.openOverlay('templates')"
