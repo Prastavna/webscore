@@ -2,6 +2,7 @@
 import {
 	ArrowUpDown,
 	Copy,
+	Download,
 	Folder,
 	FolderOpen,
 	History,
@@ -10,6 +11,7 @@ import {
 	Search,
 	Tag,
 	Trash2,
+	Upload,
 } from "lucide-vue-next";
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { toast } from "vue-sonner";
@@ -18,6 +20,7 @@ import {
 	cancelPendingAutosave,
 	saveStoreToLocal,
 } from "@/composables/useAutosave";
+import { useScoreActions } from "@/composables/useScoreActions";
 import {
 	LAST_SCORE_KEY,
 	type LocalScoreMeta,
@@ -51,6 +54,7 @@ const store = useScoreStore();
 const auth = useAuthStore();
 const diagnostics = useDiagnosticsStore();
 const ui = useUiStore();
+const actions = useScoreActions();
 
 type LibraryTab = "device" | "cloud";
 
@@ -471,6 +475,17 @@ onMounted(() => {
 	void refreshLocal();
 });
 
+/** Restore in place: the action owns the picker, this list owns the refresh. */
+function onRestoreBackup() {
+	actions.restoreLibrary(async () => {
+		await refreshLocal();
+	});
+}
+
+function onBackupLibrary() {
+	void actions.backupLibrary();
+}
+
 // Auth can finish after the dialog opens. Fill the cloud list as soon as both
 // the account and the Cloud tab are ready, without loading it before then.
 watch(
@@ -740,6 +755,26 @@ watch(folders, (list) => {
 					</li>
 				</ul>
 			</template>
+
+			<div
+				v-if="!localLoading && !localError"
+				class="mt-3 border-t border-rule pt-3"
+			>
+				<div class="flex flex-wrap gap-1.5">
+					<button class="btn text-[11.5px]" @click="onBackupLibrary">
+						<Download class="h-3.5 w-3.5" />
+						Back up every score
+					</button>
+					<button class="btn text-[11.5px]" @click="onRestoreBackup">
+						<Upload class="h-3.5 w-3.5" />
+						Restore a backup
+					</button>
+				</div>
+				<p class="mt-1.5 text-[11px] leading-snug text-ink-3">
+					One JSON file holds every score and its tags and folders. Restoring
+					adds what is missing and leaves the scores already here alone.
+				</p>
+			</div>
 
 			<p
 				v-if="!cloudConfigured"

@@ -158,7 +158,10 @@ folders and instruments; sort by recent, last saved, title or creation; filter
 by folder; edit tags and folders; open, rename, duplicate or delete the scores
 kept in this browser. Each row says what the piece is — instruments, tempo, key
 and bar count. No account is involved. Export a `.webscore` file to back one up
-or move it to another device; the local library is not a sync service.
+or move it to another device, or use **Back up every score** in the library to
+put the whole collection, tags and folders included, into one JSON file.
+**Restore a backup** adds the records that are missing and never overwrites one
+already here. The local library is not a sync service.
 
 Cloud is optional. A build with Supabase configured offers Google sign-in, an
 explicit **Save to your account** command in the file palette, a per-score

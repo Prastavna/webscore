@@ -511,14 +511,32 @@ Tags and folders live with the local record, not in the `.webscore` file. A
 folder is one shared name, so two scores are in the same folder when they use the
 same text.
 
+### Backing up the whole library
+
+The library has **Back up every score** and **Restore a backup** at the bottom
+of the **This device** tab.
+
+- A backup is one JSON file named `webscore-library-YYYY-MM-DD.json`. It holds
+  every record's score, title, timestamps, tags and folder.
+- Restoring validates every score through the same reader as a `.webscore`
+  import before it writes anything. A damaged backup names the entry it could
+  not read.
+- Restore is additive: it adds ids that are missing and skips ids already on the
+  device, so restoring an old backup never overwrites newer work. Restoring the
+  same file twice is harmless.
+- Cloud identity is deliberately not part of a backup. A restored score is a
+  local record; save it to an account again if you want a cloud copy.
+- This is a backup, not sync. It is the quickest way to move a whole library to
+  another browser or to recover after clearing site data.
+
 ### Where the data lives
 
 Scores live in the browser's IndexedDB database `webscore`, in an object store
 called `scores`. Small preferences and the pointers to the last score and the
 clean-close flag live in `localStorage`. Clearing the site's data in the
-browser erases all of it, so export a `.webscore` file for anything you want to
-keep. Private or restricted browsing modes can refuse storage; the app keeps
-working in memory but warns that it could not autosave.
+browser erases all of it, so back up the library or export a `.webscore` file
+for anything you want to keep. Private or restricted browsing modes can refuse
+storage; the app keeps working in memory but warns that it could not autosave.
 
 ### Crash recovery
 

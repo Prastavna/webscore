@@ -11,6 +11,7 @@ import { partEvents } from "@/core/model";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
 import { exportMidi, importMidi } from "@/core/smf";
 import { exportWebscore, importWebscore } from "@/core/webscore";
+import { downloadLibraryBackup, restoreLibraryBackup } from "@/lib/backup";
 import { exportPng, exportSvg } from "@/lib/export-image";
 import { clearPrintPages, preparePrintPages } from "@/lib/print-sheet";
 import { useDiagnosticsStore } from "@/stores/diagnostics";
@@ -258,6 +259,74 @@ export function useScoreActions() {
 		ui.openOverlay("library");
 	}
 
+	/** Download every local score as one file the library can restore. */
+	async function backupLibrary() {
+		try {
+			const { count } = await downloadLibraryBackup();
+			toast.success(
+				count === 0
+					? "The library is empty, but the backup file is ready"
+					: `Backed up ${count} ${count === 1 ? "score" : "scores"}`,
+			);
+			ui.announce(
+				count === 0
+					? "Library backup downloaded. There were no scores in it."
+					: `Library backup downloaded with ${count} ${count === 1 ? "score" : "scores"}.`,
+			);
+			diagnostics.record("library_backed_up", { scores: count });
+		} catch (err) {
+			toast.error(
+				err instanceof Error ? err.message : "Could not back up the library",
+			);
+		}
+	}
+
+	/** Pick a backup file and add the scores it holds, without overwriting. */
+	function restoreLibrary(
+		after?: (result: {
+			added: number;
+			skipped: number;
+			total: number;
+		}) => void | Promise<void>,
+	) {
+		const input = document.createElement("input");
+		input.type = "file";
+		input.accept = ".json,application/json";
+		input.addEventListener("change", async () => {
+			const file = input.files?.[0];
+			if (!file) return;
+			try {
+				const result = await restoreLibraryBackup(await file.text());
+				const { added, skipped, total } = result;
+				if (added === 0) {
+					toast.info(
+						total === 0
+							? "That backup contains no scores"
+							: "Every score in that backup is already on this device",
+					);
+				} else {
+					toast.success(
+						`Restored ${added} ${added === 1 ? "score" : "scores"}` +
+							(skipped ? `, skipped ${skipped} already here` : ""),
+					);
+				}
+				ui.announce(
+					added === 0
+						? "The backup did not add a score."
+						: `Restored ${added} ${added === 1 ? "score" : "scores"}.`,
+				);
+				diagnostics.record("library_restored", { added, skipped, total });
+				await after?.(result);
+				if (added > 0) ui.openOverlay("library");
+			} catch (err) {
+				toast.error(
+					err instanceof Error ? err.message : "Could not restore that backup",
+				);
+			}
+		});
+		input.click();
+	}
+
 	function removePart(index: number) {
 		if (store.score.parts.length <= 1) {
 			toast.error("A score needs at least one instrument");
@@ -284,6 +353,8 @@ export function useScoreActions() {
 		downloadPdf,
 		saveNow,
 		openLibrary,
+		backupLibrary,
+		restoreLibrary,
 		removePart,
 	};
 }

@@ -850,6 +850,13 @@ The score belongs on the device first. `lib/local-store.ts` owns IndexedDB;
 - A record written before staves is normalized through `core/migrate.ts` when
   it is read, rather than rewritten in place. A record from before M4 derives
   its missing metadata from the score on read.
+- `core/backup.ts` defines the whole-library file: every record's score plus
+  its title, timestamps, tags and folder, wrapped as
+  `{ app: "webscore", kind: "library-backup", schemaVersion, createdAt, scores }`.
+  It reuses the `.webscore` reader to validate each score and leaves cloud
+  identity behind. `lib/local-store.ts` restores additively: an id already on
+  the device is skipped, never overwritten, so an old backup cannot undo newer
+  work.
 
 `localStorage` holds small pointers and preferences:
 

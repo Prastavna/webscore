@@ -1505,6 +1505,22 @@ export function useCommands(): ComputedRef<Command[]> {
 				run: actions.openLibrary,
 			},
 			{
+				id: "backup-library",
+				title: "Back up the local library",
+				hint: "Every score on this device in one restorable JSON file",
+				section: "File",
+				keywords: "backup export all library device download archive restore",
+				run: () => void actions.backupLibrary(),
+			},
+			{
+				id: "restore-library",
+				title: "Restore a local backup",
+				hint: "Adds the backup's scores; ones already here are skipped",
+				section: "File",
+				keywords: "restore import backup library device json archive",
+				run: actions.restoreLibrary,
+			},
+			{
 				id: "export",
 				title: "Export MusicXML",
 				hint: "Opens in Sibelius, Dorico, MuseScore",

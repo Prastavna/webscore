@@ -9,6 +9,7 @@
 // the same file can be pulled into a Node test. A runtime without IndexedDB
 // gets empty answers from reads and a rejected write, never an import crash.
 
+import type { BackupScoreEntry } from "@/core/backup";
 import { barCount } from "@/core/bars";
 import { getInstrument } from "@/core/instruments";
 import type { Score } from "@/core/model";
@@ -229,7 +230,7 @@ export function metaFromRecord(record: LocalScoreRecord): LocalScoreMeta {
 }
 
 /** Newest first, which is the order a "recent scores" list wants. */
-export async function listLocalScores(): Promise<LocalScoreMeta[]> {
+export async function listLocalScoreRecords(): Promise<LocalScoreRecord[]> {
 	if (!hasIndexedDb()) return [];
 	const db = await openDb();
 	const tx = db.transaction(STORE, "readonly");
@@ -237,7 +238,11 @@ export async function listLocalScores(): Promise<LocalScoreMeta[]> {
 		tx.objectStore(STORE).index(UPDATED_INDEX).getAll(),
 	);
 	// The index sorts ascending; a list is read from the most recent down.
-	return (records as LocalScoreRecord[]).reverse().map(metaFromRecord);
+	return (records as LocalScoreRecord[]).reverse();
+}
+
+export async function listLocalScores(): Promise<LocalScoreMeta[]> {
+	return (await listLocalScoreRecords()).map(metaFromRecord);
 }
 
 export async function getLocalScore(
@@ -320,6 +325,56 @@ export async function deleteLocalScore(id: string): Promise<void> {
 	const tx = db.transaction(STORE, "readwrite");
 	tx.objectStore(STORE).delete(id);
 	await committed(tx);
+}
+
+/**
+ * Add the scores from a library backup, keeping the ids and timestamps.
+ *
+ * A restore is additive on purpose. An id that is already on this device is
+ * skipped, not overwritten: restoring yesterday's backup must not undo work
+ * written since. Clearing site data first leaves no ids to collide with, which
+ * is the usual reason to restore at all.
+ */
+export async function restoreLocalScores(
+	entries: readonly BackupScoreEntry[],
+): Promise<{ added: number; skipped: number }> {
+	if (!hasIndexedDb()) {
+		throw new Error("This browser cannot store scores locally.");
+	}
+	const db = await openDb();
+	const keys = await request(
+		db.transaction(STORE, "readonly").objectStore(STORE).getAllKeys(),
+	);
+	const seen = new Set(keys.map(String));
+	const tx = db.transaction(STORE, "readwrite");
+	const store = tx.objectStore(STORE);
+	let added = 0;
+	let skipped = 0;
+	for (const entry of entries) {
+		if (seen.has(entry.id)) {
+			skipped++;
+			continue;
+		}
+		seen.add(entry.id);
+		const score = entry.score;
+		const record: LocalScoreRecord = {
+			id: entry.id,
+			title: entry.title.trim() || score.title.trim() || "Untitled Score",
+			createdAt: entry.createdAt,
+			updatedAt: entry.updatedAt,
+			openedAt: entry.openedAt ?? entry.updatedAt,
+			tags: normalizeTags(entry.tags),
+			folder: normalizeFolder(entry.folder),
+			cloudId: null,
+			cloudVersion: null,
+			...describeScore(score),
+			score,
+		};
+		store.put(record);
+		added++;
+	}
+	await committed(tx);
+	return { added, skipped };
 }
 
 /**
