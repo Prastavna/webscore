@@ -245,8 +245,16 @@ export async function fetchCloudVersion(
 }
 
 /** Download every cloud score as one JSON archive. */
+/** One request per score builds one in-memory bundle; cap what one export does. */
+export const MAX_EXPORT_SCORES = 500;
+
 export async function exportAccountScores(): Promise<string> {
 	const metas = await listCloudScores();
+	if (metas.length > MAX_EXPORT_SCORES) {
+		throw new Error(
+			`This account has ${metas.length} cloud scores; export at most ${MAX_EXPORT_SCORES} at a time.`,
+		);
+	}
 	const scores: AccountScore[] = [];
 	for (const meta of metas) {
 		const record = await fetchCloudScore(meta.id);
