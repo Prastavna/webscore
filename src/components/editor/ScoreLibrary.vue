@@ -22,12 +22,14 @@ import {
 } from "@/composables/useAutosave";
 import { useScoreActions } from "@/composables/useScoreActions";
 import {
-	LAST_SCORE_KEY,
 	type LocalScoreMeta,
+	clearLastScore as clearStoredLastScore,
 	deleteLocalScore,
 	duplicateLocalScore,
 	getLocalScore,
+	lastScoreId,
 	listLocalScores,
+	markLastScore,
 	renameLocalScore,
 	setLocalScoreMeta,
 	touchLocalScore,
@@ -156,30 +158,15 @@ const cloudSignedIn = computed(() => auth.user !== null);
  * library is the one place that has to keep it in step when it removes one.
  */
 function setLastScore(id: string) {
-	if (typeof localStorage === "undefined") return;
-	try {
-		localStorage.setItem(LAST_SCORE_KEY, id);
-	} catch {
-		// A private-mode refusal only costs the next session's restore hint.
-	}
+	markLastScore(id);
 }
 
 function readLastScore(): string | null {
-	if (typeof localStorage === "undefined") return null;
-	try {
-		return localStorage.getItem(LAST_SCORE_KEY);
-	} catch {
-		return null;
-	}
+	return lastScoreId();
 }
 
 function clearLastScore() {
-	if (typeof localStorage === "undefined") return;
-	try {
-		localStorage.removeItem(LAST_SCORE_KEY);
-	} catch {
-		// See setLastScore.
-	}
+	clearStoredLastScore();
 }
 
 function formatDate(iso: string): string {
@@ -405,6 +392,7 @@ async function onDelete(meta: LocalScoreMeta) {
 	if (wasOpen) cancelPendingAutosave();
 	try {
 		await deleteLocalScore(meta.id);
+		store.forgetLocalId(meta.id);
 		if (wasOpen) {
 			store.setLocalId(null);
 			clearLastScore();

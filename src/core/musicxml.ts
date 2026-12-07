@@ -1166,7 +1166,10 @@ export function importMusicXml(xml: string): Score {
 					}
 					const staves = text(el, "staves");
 					if (staves) {
-						declaredStaves = Math.max(declaredStaves, importedStaffNumber(staves));
+						declaredStaves = Math.max(
+							declaredStaves,
+							importedStaffNumber(staves),
+						);
 					}
 					for (const clef of el.querySelectorAll("clef")) {
 						const number = importedStaffNumber(clef.getAttribute("number"));

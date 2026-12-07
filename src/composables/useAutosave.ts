@@ -18,10 +18,15 @@ import { partEvents } from "@/core/model";
 import {
 	CLEAN_CLOSE_KEY,
 	LAST_SCORE_KEY,
+	LAST_SCORE_SESSION_KEY,
+	LocalScoreDeletedError,
 	type LocalScoreRecord,
+	clearLastScore,
 	getLocalScore,
+	markLastScore,
 	newLocalScoreId,
 	putLocalScore,
+	sessionToken,
 } from "@/lib/local-store";
 import { useScoreStore } from "@/stores/score";
 
@@ -109,10 +114,20 @@ export async function saveStoreToLocal(store: ScoreStore): Promise<boolean> {
 		// A restore can land while the write is in flight. It owns the identity
 		// now, and the score no longer matches what this write committed.
 		if (store.localId !== id) return true;
-		writeStorage(LAST_SCORE_KEY, id);
+		markLastScore(id);
 		if (JSON.stringify(store.score) === snapshot) store.markSaved();
 		return true;
-	} catch {
+	} catch (err) {
+		if (err instanceof LocalScoreDeletedError) {
+			// Another tab deleted this record. Do not recreate it; keep the notes
+			// on screen and let the next edit start a fresh record.
+			store.setLocalId(null);
+			if (JSON.stringify(store.score) === snapshot) store.markUnsaved();
+			toast.info(
+				"This score was deleted in another tab. Your edits are still here.",
+			);
+			return false;
+		}
 		if (JSON.stringify(store.score) === snapshot) store.markUnsaved();
 		if (!failureNotified) {
 			failureNotified = true;
@@ -155,15 +170,24 @@ export function useAutosave() {
 		await nextTick();
 		restoring = false;
 		store.markSaved();
-		writeStorage(LAST_SCORE_KEY, record.id);
+		markLastScore(record.id);
 	}
 
 	async function boot() {
+		const token = sessionToken();
 		const lastId = readStorage(LAST_SCORE_KEY);
-		const clean = readStorage(CLEAN_CLOSE_KEY) === "1";
-		// Read the old flag first: from here this session is unclean until it
-		// proves otherwise on the way out.
-		writeStorage(CLEAN_CLOSE_KEY, "0");
+		const lastSession = readStorage(LAST_SCORE_SESSION_KEY);
+		const cleanToken = readStorage(CLEAN_CLOSE_KEY);
+		// Clean means the tab that last wrote this record also closed with no
+		// unfinished work. A missing or different token is a crash, an old
+		// install, or another tab's unsaved record — all worth asking about.
+		const clean =
+			lastId !== null && lastSession !== null && cleanToken === lastSession;
+		// A clean mark left by this same tab is spent: from here this page
+		// session is unclean until it proves otherwise on the way out.
+		if (cleanToken !== null && cleanToken === token) {
+			removeStorage(CLEAN_CLOSE_KEY);
+		}
 		if (!lastId) return;
 
 		let record: LocalScoreRecord | null;
@@ -221,7 +245,7 @@ export function useAutosave() {
 		store.setPendingRecovery(null);
 		store.newScore();
 		store.markSaved();
-		removeStorage(LAST_SCORE_KEY);
+		clearLastScore();
 		void nextTick(() => {
 			restoring = false;
 		});
@@ -244,10 +268,10 @@ export function useAutosave() {
 			event.preventDefault();
 			event.returnValue = "";
 		}
-		// An unanswered recovery is also unfinished business: leave the flag at
-		// "0" so the next load offers the record again.
+		// An unanswered recovery is also unfinished business: leave the clean
+		// mark unwritten so the next load offers the record again.
 		if (store.saveState === "saved" && !store.pendingRecovery) {
-			writeStorage(CLEAN_CLOSE_KEY, "1");
+			writeStorage(CLEAN_CLOSE_KEY, sessionToken());
 		}
 	}
 
@@ -258,7 +282,7 @@ export function useAutosave() {
 			// A different piece earns its own record. Drop the old pointer
 			// before the debounce writes the new one, so a reload in between
 			// cannot restore the score this edit just replaced.
-			if (!store.localId) removeStorage(LAST_SCORE_KEY);
+			if (!store.localId) clearLastScore();
 			store.markUnsaved();
 			cancelTimer();
 			timer = window.setTimeout(() => {

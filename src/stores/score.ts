@@ -686,6 +686,21 @@ export const useScoreStore = defineStore("score", {
 		setLocalId(id: string | null) {
 			this.localId = id;
 		},
+		/**
+		 * Forget a deleted record in the undo and redo stacks.
+		 *
+		 * History entries carry the record id they belonged to, so undoing past
+		 * a delete would otherwise put autosave back on the id this device just
+		 * removed. Clearing it lets the next write start a fresh record.
+		 */
+		forgetLocalId(id: string) {
+			const scrub = (entries: HistoryEntry[]): HistoryEntry[] =>
+				entries.map((entry) =>
+					entry.localId === id ? { ...entry, localId: null } : entry,
+				);
+			this.undoStack = scrub(this.undoStack);
+			this.redoStack = scrub(this.redoStack);
+		},
 		markUnsaved() {
 			this.saveState = "unsaved";
 		},

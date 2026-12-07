@@ -15,19 +15,78 @@ import { getInstrument } from "@/core/instruments";
 import type { Score } from "@/core/model";
 
 export const DB_NAME = "webscore";
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 const STORE = "scores";
 const UPDATED_INDEX = "updatedAt";
+/** Ids deleted on this device, so a queued write in another tab cannot revive them. */
+const DELETED = "deleted";
 
 /** The record this browser was last working on. */
 export const LAST_SCORE_KEY = "webscore.lastScoreId";
 /**
- * "1" when the previous session closed with no unsaved work. Anything else —
- * including a missing value, which is what a first run and a crash both look
- * like — means the last record deserves a recovery offer.
+ * The per-tab token that wrote `LAST_SCORE_KEY`. A clean close records the same
+ * token under `CLEAN_CLOSE_KEY`; the two matching means no tab was left with
+ * unfinished work. Tokens live in sessionStorage, so one tab's exit cannot
+ * answer another tab's recovery question.
+ */
+export const LAST_SCORE_SESSION_KEY = "webscore.lastScoreSession";
+export const SESSION_TOKEN_KEY = "webscore.sessionToken";
+/**
+ * "1" was the old origin-wide flag. Both keys are kept as names because old
+ * installs may still hold them; the value is now a session token.
  */
 export const CLEAN_CLOSE_KEY = "webscore.cleanClose";
+
+/** A fresh token for this tab. Survives reloads, disappears when it closes. */
+export function sessionToken(): string {
+	try {
+		if (typeof sessionStorage === "undefined") return "tab";
+		let token = sessionStorage.getItem(SESSION_TOKEN_KEY);
+		if (!token) {
+			token =
+				typeof crypto !== "undefined" && "randomUUID" in crypto
+					? crypto.randomUUID()
+					: `t${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
+			sessionStorage.setItem(SESSION_TOKEN_KEY, token);
+		}
+		return token;
+	} catch {
+		return "tab";
+	}
+}
+
+/** Point the next boot at `id`, tagged with the tab that wrote it. */
+export function markLastScore(id: string): void {
+	if (typeof localStorage === "undefined") return;
+	try {
+		localStorage.setItem(LAST_SCORE_KEY, id);
+		localStorage.setItem(LAST_SCORE_SESSION_KEY, sessionToken());
+	} catch {
+		// A private-mode refusal only costs the next session's restore hint.
+	}
+}
+
+/** Drop the restore hint, and the session tag that goes with it. */
+export function clearLastScore(): void {
+	if (typeof localStorage === "undefined") return;
+	try {
+		localStorage.removeItem(LAST_SCORE_KEY);
+		localStorage.removeItem(LAST_SCORE_SESSION_KEY);
+	} catch {
+		// See markLastScore.
+	}
+}
+
+/** The record a reload should start with, if any. */
+export function lastScoreId(): string | null {
+	if (typeof localStorage === "undefined") return null;
+	try {
+		return localStorage.getItem(LAST_SCORE_KEY);
+	} catch {
+		return null;
+	}
+}
 
 /**
  * The cheap part of a record, for listing without reading every score.
@@ -91,9 +150,13 @@ function openDb(): Promise<IDBDatabase> {
 		const request = indexedDB.open(DB_NAME, DB_VERSION);
 		request.onupgradeneeded = () => {
 			const db = request.result;
-			if (db.objectStoreNames.contains(STORE)) return;
-			const store = db.createObjectStore(STORE, { keyPath: "id" });
-			store.createIndex(UPDATED_INDEX, "updatedAt");
+			if (!db.objectStoreNames.contains(STORE)) {
+				const store = db.createObjectStore(STORE, { keyPath: "id" });
+				store.createIndex(UPDATED_INDEX, "updatedAt");
+			}
+			if (!db.objectStoreNames.contains(DELETED)) {
+				db.createObjectStore(DELETED, { keyPath: "id" });
+			}
 		};
 		request.onsuccess = () => {
 			const db = request.result;
@@ -258,12 +321,28 @@ export async function getLocalScore(
 	return { ...record, ...metaFromRecord(record) };
 }
 
+/** A write refused because the record was deleted (possibly in another tab). */
+export class LocalScoreDeletedError extends Error {
+	readonly id: string;
+
+	constructor(id: string) {
+		super("This score was deleted.");
+		this.name = "LocalScoreDeletedError";
+		this.id = id;
+	}
+}
+
 /**
  * Write a score under `id`, creating the record or refreshing it.
  *
  * `createdAt` belongs to the first write and survives every later one. The
  * title is mirrored from the score so a renamed piece lists under its new name
  * without a second write.
+ *
+ * A tombstone is read in the same transaction. IndexedDB serialises write
+ * transactions on a store, so either this put commits before a delete (which
+ * then removes it) or it starts after one and refuses; a debounce timer in a
+ * second tab cannot recreate a deleted record.
  */
 export async function putLocalScore(
 	id: string,
@@ -274,38 +353,48 @@ export async function putLocalScore(
 	const now = new Date().toISOString();
 	const plain = plainScore(score);
 	const record = await new Promise<LocalScoreRecord>((resolve, reject) => {
-		const tx = db.transaction(STORE, "readwrite");
+		const tx = db.transaction([STORE, DELETED], "readwrite");
 		const store = tx.objectStore(STORE);
 		let saved: LocalScoreRecord | null = null;
-		const read = store.get(id);
-		read.onsuccess = () => {
-			const existing = read.result as LocalScoreRecord | undefined;
-			saved = {
-				id,
-				title: plain.title.trim() || "Untitled Score",
-				createdAt: existing?.createdAt ?? now,
-				updatedAt: now,
-				openedAt: meta.openedAt ?? existing?.openedAt ?? now,
-				tags:
-					meta.tags !== undefined
-						? normalizeTags(meta.tags)
-						: normalizeTags(existing?.tags),
-				folder:
-					meta.folder !== undefined
-						? normalizeFolder(meta.folder)
-						: normalizeFolder(existing?.folder),
-				cloudId:
-					meta.cloudId !== undefined
-						? meta.cloudId
-						: (existing?.cloudId ?? null),
-				cloudVersion:
-					meta.cloudVersion !== undefined
-						? meta.cloudVersion
-						: (existing?.cloudVersion ?? null),
-				...describeScore(plain),
-				score: plain,
+		let refused = false;
+		const tombstone = tx.objectStore(DELETED).get(id);
+		tombstone.onsuccess = () => {
+			if (tombstone.result) {
+				refused = true;
+				reject(new LocalScoreDeletedError(id));
+				tx.abort();
+				return;
+			}
+			const read = store.get(id);
+			read.onsuccess = () => {
+				const existing = read.result as LocalScoreRecord | undefined;
+				saved = {
+					id,
+					title: plain.title.trim() || "Untitled Score",
+					createdAt: existing?.createdAt ?? now,
+					updatedAt: now,
+					openedAt: meta.openedAt ?? existing?.openedAt ?? now,
+					tags:
+						meta.tags !== undefined
+							? normalizeTags(meta.tags)
+							: normalizeTags(existing?.tags),
+					folder:
+						meta.folder !== undefined
+							? normalizeFolder(meta.folder)
+							: normalizeFolder(existing?.folder),
+					cloudId:
+						meta.cloudId !== undefined
+							? meta.cloudId
+							: (existing?.cloudId ?? null),
+					cloudVersion:
+						meta.cloudVersion !== undefined
+							? meta.cloudVersion
+							: (existing?.cloudVersion ?? null),
+					...describeScore(plain),
+					score: plain,
+				};
+				store.put(saved);
 			};
-			store.put(saved);
 		};
 		tx.oncomplete = () => {
 			if (saved) resolve(saved);
@@ -313,8 +402,11 @@ export async function putLocalScore(
 		};
 		tx.onerror = () =>
 			reject(tx.error ?? new Error("Could not save the score locally."));
-		tx.onabort = () =>
-			reject(tx.error ?? new Error("The local save was aborted."));
+		tx.onabort = () => {
+			if (!refused) {
+				reject(tx.error ?? new Error("The local save was aborted."));
+			}
+		};
 	});
 	return record;
 }
@@ -322,8 +414,9 @@ export async function putLocalScore(
 export async function deleteLocalScore(id: string): Promise<void> {
 	if (!hasIndexedDb()) return;
 	const db = await openDb();
-	const tx = db.transaction(STORE, "readwrite");
+	const tx = db.transaction([STORE, DELETED], "readwrite");
 	tx.objectStore(STORE).delete(id);
+	tx.objectStore(DELETED).put({ id, deletedAt: new Date().toISOString() });
 	await committed(tx);
 }
 
@@ -346,8 +439,9 @@ export async function restoreLocalScores(
 		db.transaction(STORE, "readonly").objectStore(STORE).getAllKeys(),
 	);
 	const seen = new Set(keys.map(String));
-	const tx = db.transaction(STORE, "readwrite");
+	const tx = db.transaction([STORE, DELETED], "readwrite");
 	const store = tx.objectStore(STORE);
+	const tombstones = tx.objectStore(DELETED);
 	let added = 0;
 	let skipped = 0;
 	for (const entry of entries) {
@@ -356,6 +450,8 @@ export async function restoreLocalScores(
 			continue;
 		}
 		seen.add(entry.id);
+		// An explicit restore is allowed to bring back a deleted id.
+		tombstones.delete(entry.id);
 		const score = entry.score;
 		const record: LocalScoreRecord = {
 			id: entry.id,
