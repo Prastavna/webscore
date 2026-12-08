@@ -72,6 +72,25 @@ test("write with the on-screen keybed and keep the phone layout in bounds", asyn
 	);
 	expect(overflow).toBeLessThanOrEqual(1);
 
+	// Re-engraving briefly empties the canvas. The scroll position must survive
+	// it, or a long score on a phone jumps back to the top on every scroll.
+	const scrolled = await page.evaluate(() => {
+		const main = document.querySelector("main");
+		if (!main) return 0;
+		main.scrollTop = 120;
+		return main.scrollTop;
+	});
+	expect(scrolled).toBeGreaterThan(0);
+	await page.waitForTimeout(300);
+	const keptScroll = await page.evaluate(
+		() => document.querySelector("main")?.scrollTop ?? 0,
+	);
+	expect(keptScroll).toBe(scrolled);
+	await page.evaluate(() => {
+		const main = document.querySelector("main");
+		if (main) main.scrollTop = 0;
+	});
+
 	// The rail starts folded on a coarse pointer; opening it must not push the
 	// page sideways, and closing it again gives the score back.
 	const showRail = page.getByRole("button", {

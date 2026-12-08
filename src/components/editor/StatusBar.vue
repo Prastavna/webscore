@@ -110,7 +110,7 @@ watch(readout, (value) => ui.announce(value));
 
 <template>
 	<footer
-		class="on-shell flex items-center gap-4 border-t border-shell-2 bg-shell px-3 py-1.5 text-[11.5px] text-shell-ink print:hidden"
+		class="on-shell flex items-center gap-2 border-t border-shell-2 bg-shell px-2 py-1.5 text-[11.5px] text-shell-ink sm:gap-4 sm:px-3 print:hidden"
 	>
 		<button
 			class="btn btn-quiet h-7 gap-1.5 px-2"
@@ -123,7 +123,7 @@ watch(readout, (value) => ui.announce(value));
 				:class="store.isPlaying ? 'text-saffron' : ''"
 			/>
 			{{ store.isPlaying ? "Stop" : "Play" }}
-			<kbd class="keycap ml-0.5">Space</kbd>
+			<kbd class="keycap ml-0.5 hidden sm:inline-flex">Space</kbd>
 		</button>
 
 		<span class="h-4 w-px shrink-0 bg-shell-3" />
@@ -168,7 +168,7 @@ watch(readout, (value) => ui.announce(value));
 			</span>
 			<button
 				v-if="transposes"
-				class="btn btn-quiet h-6 shrink-0 px-1.5 text-[10.5px]"
+				class="btn btn-quiet hidden h-6 shrink-0 px-1.5 text-[10.5px] sm:flex"
 				:aria-pressed="settings.concertPitch"
 				:title="`Switch between written and concert pitch (${viewLabel})`"
 				@click="settings.toggleConcertPitch()"

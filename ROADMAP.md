@@ -87,7 +87,7 @@ plus optional AI is what makes it more than a generic staff editor.
 | Offline | Installable PWA, cached shell/chunks/fonts, offline editing | Works from a production build; Chromium validated |
 | Cloud | Optional Supabase save (Google sign-in), per-score opt-in, version conflicts, history restore, account export/delete | Safe and optional; remote path needs a project to verify |
 | Editing | Cursor entry, range selection, shift-click, copy/cut/paste/duplicate across parts, undo/redo with a byte cap, voices, bar operations | Everyday editing is covered; no multi-lane selection |
-| Touch and mobile | Collapsible narrow-screen rail, on-screen piano/fretboard/drum pads, tap-to-place, long-press range selection, 44 px targets | Built and tested with emulation; real phone and tablet hardware still to check |
+| Touch and mobile | Collapsible narrow-screen rail, on-screen piano/fretboard/drum pads, tap-to-place, long-press range selection, 44 px targets | Android phone checked; iOS Safari and tablet hardware still to check |
 | Appearance | System, Light and Dark themes; the theme follows the device; the score sheet stays paper-white | Complete; no interface language work is planned |
 | Accessibility | Skip link, live cursor announcements, text score view, AA contrast test, coarse-pointer targets, focus-trapped dialogs | Audited against the M5 bar; not a formal third-party audit |
 | Quality | 306 unit tests in 35 files, 26 Playwright paths, `vp check` and build gates in CI | At the bar the plan set |
@@ -506,9 +506,10 @@ Instrumentation must be **opt-in**, minimal, and documented.
 1. **Remote analytics:** local opt-in diagnostics are implemented, but there is
    no hosted dashboard. Is a maintained, privacy-respecting endpoint wanted, or
    should exported bundles remain the only path?
-2. **Real-device pass:** L8 and L10 are built and tested with emulation, but no
-   real phone, tablet, keyboard or kit result exists yet. Run the touch paths on
-   iOS and Android, then record the first MIDI rows in the compatibility matrix.
+2. **Real-device pass:** the touch paths pass on an Android phone, and that
+   pass fixed a redraw that reset the score scroll and footer crowding at
+   360 px. iOS Safari, a tablet, an installed-PWA launch and audible audition
+   remain, as do the first real MIDI rows in the compatibility matrix.
 
 ---
 

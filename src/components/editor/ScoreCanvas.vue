@@ -778,6 +778,12 @@ function drawSystemAnnotations(
 function render() {
 	const el = container.value;
 	if (!el) return;
+	// Emptying the canvas briefly collapses the scroll height. Chrome then
+	// clamps a phone's page scroll to the top, so every redraw would undo the
+	// scroll that triggered it. Hold the old height until the new engraving is
+	// in place, then let the container take its natural height again.
+	const heldHeight = el.offsetHeight;
+	if (heldHeight > 0) el.style.minHeight = `${heldHeight}px`;
 	el.innerHTML = "";
 	eventBoxes = [];
 	measureBoxes = [];
@@ -1341,6 +1347,7 @@ function render() {
 	updateCaret();
 	updatePlayhead();
 	updateEmphasis();
+	el.style.minHeight = "";
 }
 
 /**

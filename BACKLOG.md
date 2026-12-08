@@ -31,17 +31,19 @@ Operational follow-ups that are not product roadmap work.
 
 ## L8–L10 follow-ups
 
-- [ ] **Run the touch entry on real phones and tablets.** Emulation covers the
-  piano keybed, fretboard, drum pads, tap-to-place, long-press selection and the
-  collapsible rail. Check iOS Safari and Android Chrome for vertical scroll over
-  the score, double-tap timing, audible audition and PWA install.
+- [ ] **Finish the touch entry on real phones and tablets.** An Android phone
+  (360×712 CSS px, Brave/Chromium) passed the fretboard, keybed, tap-to-place,
+  long-press selection, score scrolling, rail and touch-entry toggles, dark
+  theme, install prompt and offline reload. That pass found and fixed a redraw
+  that reset the score scroll and footer crowding at 360 px. Still to check:
+  iOS Safari, a tablet, audible audition and launching the installed PWA.
 - [ ] **Record the first real MIDI device results.** Use the in-app MIDI hardware
   check on at least one keyboard and one kit, then copy the findings into
   `docs/midi-compatibility.md`. The matrix ships empty and must not look tested
   until this is done.
-- [ ] **Check the dark palette on a real display.** Contrast is unit-tested, but
-  the score sheet, dialogs, charts and native controls have not been reviewed on
-  a low-brightness phone or an external monitor.
+- [ ] **Check the dark palette on a real display.** Contrast is unit-tested. The
+  shell, score sheet, touch entry and footer were checked on an Android phone in
+  dark mode; dialogs, charts, native controls and low brightness remain.
 
 ## M5 follow-ups
 
