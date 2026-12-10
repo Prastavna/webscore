@@ -15,7 +15,7 @@ const ui = useUiStore();
 		title="Scroll the score back to the playhead and follow it again"
 		@click="ui.resumeFollowPlayhead()"
 	>
-		<LocateFixed class="h-3.5 w-3.5 text-saffron-2" />
+		<LocateFixed class="h-3.5 w-3.5 text-ink" />
 		Follow playhead
 	</button>
 </template>
