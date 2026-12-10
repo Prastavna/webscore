@@ -1039,19 +1039,28 @@ function render() {
 	const ctx = renderer.getContext();
 
 	if (paged) {
+		const svg = el.querySelector<SVGSVGElement>("svg");
 		for (let p = 0; p < pagePlans.length; p++) {
 			const column = p % pageColumns;
 			const row = Math.floor(p / pageColumns);
 			const pageX = pageOuter + column * (pageWidth + pageGap);
 			const pageY = pageOuter + row * (pageHeight + pageGap);
-			ctx.save();
-			ctx.setFillStyle("#ffffff");
-			ctx.setStrokeStyle("#b4bac1");
-			ctx.beginPath();
-			ctx.rect(pageX, pageY, pageWidth, pageHeight);
-			ctx.fill();
-			ctx.stroke();
-			ctx.restore();
+			if (svg) {
+				// A real white sheet behind the notation. SVGContext's rect() adds
+				// an element with a canvas-style fill, so set the sheet directly.
+				const sheet = document.createElementNS(
+					"http://www.w3.org/2000/svg",
+					"rect",
+				);
+				sheet.setAttribute("x", String(pageX));
+				sheet.setAttribute("y", String(pageY));
+				sheet.setAttribute("width", String(pageWidth));
+				sheet.setAttribute("height", String(pageHeight));
+				sheet.setAttribute("fill", "#ffffff");
+				sheet.setAttribute("stroke", "#b4bac1");
+				sheet.setAttribute("stroke-width", "1");
+				svg.append(sheet);
+			}
 
 			if (p === 0 && layout.titleBlock) {
 				ctx.save();
