@@ -32,6 +32,7 @@ import CommandPalette from "./components/editor/CommandPalette.vue";
 import ContextTip from "./components/editor/ContextTip.vue";
 import DiagnosticsDialog from "./components/editor/DiagnosticsDialog.vue";
 import FirstRunDialog from "./components/editor/FirstRunDialog.vue";
+import FollowPlayhead from "./components/editor/FollowPlayhead.vue";
 import HelpDialog from "./components/editor/HelpDialog.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
 import Masthead from "./components/editor/Masthead.vue";
@@ -157,17 +158,26 @@ onBeforeUnmount(() => {
 			/>
 			<RailHandle />
 
-			<main class="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
-				<div class="print-area mx-auto flex min-h-full max-w-5xl flex-col">
-					<div class="hidden text-center print:block">
-						<h1 class="display-title text-2xl">{{ scoreStore.score.title }}</h1>
-						<p v-if="scoreStore.score.composer" class="text-sm">
-							{{ scoreStore.score.composer }}
-						</p>
+			<div class="relative flex min-h-0 flex-1 flex-col">
+				<main class="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
+					<div class="print-area mx-auto flex min-h-full max-w-5xl flex-col">
+						<div class="hidden text-center print:block">
+							<h1 class="display-title text-2xl">
+								{{ scoreStore.score.title }}
+							</h1>
+							<p v-if="scoreStore.score.composer" class="text-sm">
+								{{ scoreStore.score.composer }}
+							</p>
+						</div>
+						<ScoreCanvas />
 					</div>
-					<ScoreCanvas />
-				</div>
-			</main>
+				</main>
+
+				<FollowPlayhead
+					v-if="scoreStore.isPlaying && !ui.followPlayhead"
+					class="absolute right-4 top-3 z-30 print:hidden"
+				/>
+			</div>
 		</div>
 
 		<TouchEntry v-if="settings.showTouchEntry" />

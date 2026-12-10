@@ -37,7 +37,7 @@ A range stays in one staff and voice. Copy it, change part, and paste: pitches s
 		keywords: "practice loop speed metronome click count in slow play cursor",
 		body: `Shift+Space plays from the caret. L loops the bar under the caret; Shift+L loops the selected bars. M turns the click on, and the rail adds a count-in and 50–120% speed without changing notation.
 
-A loop follows repeats and jumps in performance order, so a written bar that repeats is heard the way the score plays. Play-along with a transcription stays out of a loop.`,
+A loop follows repeats and jumps in performance order, so a written bar that repeats is heard the way the score plays. Play-along with a transcription stays out of a loop. While it plays, the page follows the playhead; scroll the score yourself to stop that, then press **Follow playhead** at the top right to resume.`,
 	},
 	{
 		id: "mixer",

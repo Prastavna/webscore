@@ -194,6 +194,11 @@ let renderedFirstSystem = 0;
 let renderedLastSystem = 0;
 let lastSystemHeight = 0;
 let lastMeasuresPerSystem = 1;
+/** The scroll position a follow move asked for, so the reader's scroll is not mistaken for it. */
+let lastFollowScrollTop: number | null = null;
+let lastFollowScrollAt = 0;
+/** Where following last left the page; a different value means the reader moved it. */
+let lastFollowViewTop: number | null = null;
 
 // Rubric red: the colour reserved for "where you are". Ink for everything the
 // engraver would have punched, grey for the parts you are not editing.
@@ -1749,6 +1754,74 @@ function onTouchContextMenu(e: MouseEvent) {
 	}
 }
 
+/** The page scroller the score lives in; `main` owns the vertical scroll. */
+function scrollContainer(): HTMLElement | null {
+	return container.value?.closest("main") ?? null;
+}
+
+/**
+ * Bring a slice of the engraved score into view when playback leaves the
+ * comfortable part of the viewport. The playhead moves down the system, so it
+ * only needs a scroll when it crosses the lower margin (or jumps back on a
+ * repeat). A reader who scrolls away turns this off before the next tick.
+ */
+function revealDuringPlayback(top: number, bottom: number) {
+	if (!store.isPlaying || !ui.followPlayhead) return;
+	const main = scrollContainer();
+	const el = container.value;
+	if (!main || !el) return;
+	// `top` is in canvas pixels; add the canvas offset inside the scroller.
+	const contentTop =
+		el.getBoundingClientRect().top -
+		main.getBoundingClientRect().top +
+		main.scrollTop;
+	const y0 = contentTop + top;
+	const y1 = contentTop + bottom;
+	const viewHeight = main.clientHeight;
+	const margin = Math.min(96, viewHeight * 0.2);
+	const viewTop = main.scrollTop;
+	// A playhead tick can arrive before the browser dispatches the scroll event
+	// that the reader's gesture caused. Compare against where following left
+	// the page so a manual move wins before the next tick scrolls it back.
+	if (lastFollowViewTop !== null && Math.abs(viewTop - lastFollowViewTop) > 2) {
+		ui.pauseFollowPlayhead();
+		return;
+	}
+	if (y0 >= viewTop + margin && y1 <= viewTop + viewHeight - margin) {
+		lastFollowViewTop = viewTop;
+		return;
+	}
+	const target = Math.max(
+		0,
+		Math.min(y0 - viewHeight * 0.3, main.scrollHeight - main.clientHeight),
+	);
+	if (Math.abs(target - viewTop) < 2) {
+		lastFollowViewTop = viewTop;
+		return;
+	}
+	lastFollowScrollTop = target;
+	lastFollowScrollAt = performance.now();
+	main.scrollTop = target;
+	lastFollowViewTop = target;
+}
+
+/**
+ * A playhead can sit in a system that the windowed engraver left out because
+ * the reader scrolled away. Derive that system from the performance order and
+ * scroll there; the scroll event then asks for the system to be drawn.
+ */
+function revealPlaybackMeasure(tick: number) {
+	if (!store.isPlaying || !ui.followPlayhead) return;
+	if (lastSystemHeight <= 0 || lastMeasuresPerSystem <= 0) return;
+	const span = performanceMeasures(store.score).find(
+		(s) => tick >= s.startTick && tick < s.endTick,
+	);
+	if (!span) return;
+	const system = Math.floor(span.measure / lastMeasuresPerSystem);
+	const top = 10 + system * lastSystemHeight;
+	revealDuringPlayback(top, top + lastSystemHeight);
+}
+
 function updatePlayhead() {
 	const tick = store.playbackTick;
 	if (tick < 0) {
@@ -1756,7 +1829,13 @@ function updatePlayhead() {
 		return;
 	}
 	const span = tickSpans.find((s) => tick >= s.startTick && tick < s.endTick);
-	if (!span) return;
+	if (!span) {
+		// A stale overlay would sit on top of a system that no longer holds the
+		// playhead. Hide it and, when following, ask for that system to be drawn.
+		playheadStyle.value = null;
+		revealPlaybackMeasure(tick);
+		return;
+	}
 	const t =
 		span.endTick > span.startTick
 			? (tick - span.startTick) / (span.endTick - span.startTick)
@@ -1767,10 +1846,25 @@ function updatePlayhead() {
 		top: `${span.y0}px`,
 		height: `${span.y1 - span.y0}px`,
 	};
+	revealDuringPlayback(span.y0, span.y1);
+}
+
+/**
+ * A wheel, touch drag or scrollbar grab is a deliberate move away from the
+ * playhead. Listening to the gesture catches it before the next playback tick,
+ * which would otherwise scroll the page back first.
+ */
+function onManualScroll(event: Event) {
+	if (!store.isPlaying || !ui.followPlayhead) return;
+	if (event.type === "pointerdown" && event.target !== event.currentTarget) {
+		return;
+	}
+	ui.pauseFollowPlayhead();
 }
 
 let resizeObserver: ResizeObserver | null = null;
 let unregisterFullRenderer: (() => void) | null = null;
+let scrollElement: HTMLElement | null = null;
 let renderQueued = false;
 function queueRender() {
 	if (renderQueued) return;
@@ -1786,7 +1880,19 @@ function queueRender() {
  * score can be tens of thousands of pixels tall; redrawing on every scroll
  * event would make the page fight the wheel.
  */
-function onScroll() {
+function onScroll(event: Event) {
+	const main = scrollContainer();
+	if (main && event.target === main && store.isPlaying && ui.followPlayhead) {
+		const expected = lastFollowScrollTop;
+		lastFollowScrollTop = null;
+		if (
+			performance.now() - lastFollowScrollAt > 200 &&
+			(expected === null || Math.abs(main.scrollTop - expected) > 2)
+		) {
+			ui.pauseFollowPlayhead();
+		}
+	}
+
 	const el = container.value;
 	if (!el || lastSystemHeight <= 0) return;
 	const viewportTop = -el.getBoundingClientRect().top;
@@ -1811,6 +1917,14 @@ onMounted(() => {
 		renderEverything = true;
 		render();
 	});
+	scrollElement = scrollContainer();
+	scrollElement?.addEventListener("wheel", onManualScroll, { passive: true });
+	scrollElement?.addEventListener("touchmove", onManualScroll, {
+		passive: true,
+	});
+	scrollElement?.addEventListener("pointerdown", onManualScroll, {
+		passive: true,
+	});
 	window.addEventListener("scroll", onScroll, {
 		passive: true,
 		capture: true,
@@ -1819,6 +1933,9 @@ onMounted(() => {
 onBeforeUnmount(() => {
 	resizeObserver?.disconnect();
 	unregisterFullRenderer?.();
+	scrollElement?.removeEventListener("wheel", onManualScroll);
+	scrollElement?.removeEventListener("touchmove", onManualScroll);
+	scrollElement?.removeEventListener("pointerdown", onManualScroll);
 	window.removeEventListener("scroll", onScroll, { capture: true });
 });
 
@@ -1827,6 +1944,30 @@ watch(() => store.cursor, updateEmphasis, { deep: true });
 watch(() => store.selection, updateEmphasis, { deep: true });
 watch(() => settings.concertPitch, queueRender);
 watch(() => store.playbackTick, updatePlayhead);
+// A fresh playback starts in follow mode. Manual scrolling can turn it off
+// without stopping the music; the visible control turns it back on.
+watch(
+	() => store.isPlaying,
+	(playing, wasPlaying) => {
+		if (!playing) {
+			lastFollowViewTop = null;
+			return;
+		}
+		if (!wasPlaying) {
+			lastFollowViewTop = null;
+			ui.followPlayhead = true;
+		}
+	},
+);
+watch(
+	() => ui.followPlayhead,
+	(following) => {
+		if (following && store.isPlaying) {
+			lastFollowViewTop = null;
+			updatePlayhead();
+		}
+	},
+);
 // Escape from a dialog or a text field hands the keyboard back here.
 watch(
 	() => ui.focusScoreRequest,
@@ -1880,6 +2021,7 @@ watch(
 		<div
 			v-if="playheadStyle"
 			class="pointer-events-none absolute w-0.5 bg-saffron print:hidden"
+			data-playhead
 			:style="playheadStyle"
 		></div>
 	</div>

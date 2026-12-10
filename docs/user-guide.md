@@ -703,6 +703,10 @@ hands play together rather than one after the other. Repeats, endings and one
 D.C. or D.S. jump are followed, and the playhead moves with them. Ties are held
 as one sound, written dynamics set the level, and staccato shortens the note.
 
+While the score plays, the page follows the playhead. A manual scroll keeps the
+part you chose and stops the following. A **Follow playhead** button then
+appears at the top right; press it to bring the view back and follow again.
+
 - If the score is empty, the app says there is nothing to play.
 - If the browser blocks audio, click anywhere on the page and press Play again.
   Browsers require a gesture before sound.

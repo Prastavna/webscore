@@ -32,6 +32,8 @@ interface UiState {
 	} | null;
 	/** The keyboard map along the bottom edge. Toggled with `?`. */
 	keyMapOpen: boolean;
+	/** Whether playback scrolls the score to keep the playhead in view. */
+	followPlayhead: boolean;
 	/** Physical keys currently held, lower-cased, for the keyboard map. */
 	pressed: string[];
 	/** Last message for the polite live region. */
@@ -45,6 +47,7 @@ export const useUiStore = defineStore("ui", {
 		overlay: null,
 		versionTarget: null,
 		keyMapOpen: false,
+		followPlayhead: true,
 		pressed: [],
 		announcement: "",
 		focusScoreRequest: 0,
@@ -78,6 +81,23 @@ export const useUiStore = defineStore("ui", {
 		},
 		toggleKeyMap() {
 			this.keyMapOpen = !this.keyMapOpen;
+		},
+
+		/** Keep the score in step with the playhead while it plays. */
+		resumeFollowPlayhead() {
+			if (this.followPlayhead) return;
+			this.followPlayhead = true;
+			this.announce("Following the playhead.");
+		},
+
+		/**
+		 * Stop following after a deliberate scroll. Playback continues; the
+		 * reader keeps the part of the score they chose.
+		 */
+		pauseFollowPlayhead() {
+			if (!this.followPlayhead) return;
+			this.followPlayhead = false;
+			this.announce("Stopped following the playhead.");
 		},
 
 		/** Hand the keyboard back to the score after a dialog or a text field. */
