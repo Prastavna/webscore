@@ -23,6 +23,23 @@ const CONCERT_PITCH_STORAGE = "webscore.concertPitch";
 const TOUCH_ENTRY_STORAGE = "webscore.touchEntry";
 const TOUR_STORAGE = "webscore.tourSeen";
 const TIPS_STORAGE = "webscore.dismissedTips";
+const SCORE_ZOOM_STORAGE = "webscore.scoreZoom";
+const SCORE_PAGES_STORAGE = "webscore.scorePages";
+
+/** The score's on-screen scale, kept per browser rather than per score. */
+export const SCORE_ZOOM_MIN = 0.5;
+export const SCORE_ZOOM_MAX = 2;
+export const SCORE_ZOOM_STEP = 0.05;
+/** A two-page spread needs room for two A4 pages and the gap between them. */
+export const SCORE_PAGES_MIN_VIEWPORT = 1280;
+
+function clampScoreZoom(value: number): number {
+	return (
+		Math.round(
+			Math.min(SCORE_ZOOM_MAX, Math.max(SCORE_ZOOM_MIN, value)) * 100,
+		) / 100
+	);
+}
 
 /** What a new score is written for before anyone has said otherwise. */
 export const FALLBACK_INSTRUMENT_ID = "guitar";
@@ -183,6 +200,15 @@ function readDismissedTips(): string[] {
 	}
 }
 
+function readScoreZoom(): number {
+	const saved = Number(localStorage.getItem(SCORE_ZOOM_STORAGE));
+	return Number.isFinite(saved) && saved > 0 ? clampScoreZoom(saved) : 1;
+}
+
+function readScorePages(): boolean {
+	return localStorage.getItem(SCORE_PAGES_STORAGE) === "1";
+}
+
 interface SettingsState {
 	/** The instrument a new score, and the rail's Add picker, start on. */
 	defaultInstrumentId: string;
@@ -198,6 +224,10 @@ interface SettingsState {
 	concertPitch: boolean;
 	/** Whether the on-screen touch entry surface is showing. */
 	touchEntry: boolean;
+	/** Score view scale, 0.5 to 2. */
+	scoreZoom: number;
+	/** Whether wide screens show the score as a two-page spread. */
+	scorePages: boolean;
 	/** Whether the 60-second tour has been completed or skipped. */
 	hasSeenTour: boolean;
 	/** Contextual tips this person has closed for good. */
@@ -213,6 +243,8 @@ export const useSettingsStore = defineStore("settings", {
 		kitByInstrument: readKitByInstrument(),
 		concertPitch: readConcertPitch(),
 		touchEntry: readTouchEntry(),
+		scoreZoom: readScoreZoom(),
+		scorePages: readScorePages(),
 		hasSeenTour: readTourSeen(),
 		dismissedTips: readDismissedTips(),
 	}),
@@ -318,6 +350,40 @@ export const useSettingsStore = defineStore("settings", {
 
 		toggleTouchEntry() {
 			this.setTouchEntry(!this.touchEntry);
+		},
+
+		/** Scale the score view without changing the score. */
+		setScoreZoom(value: number) {
+			const next = clampScoreZoom(value);
+			if (this.scoreZoom === next) return;
+			this.scoreZoom = next;
+			localStorage.setItem(SCORE_ZOOM_STORAGE, String(next));
+		},
+
+		nudgeScoreZoom(delta: number) {
+			this.setScoreZoom(this.scoreZoom + delta);
+		},
+
+		resetScoreZoom() {
+			this.setScoreZoom(1);
+		},
+
+		/**
+		 * Show two pages side by side where the window is wide enough. The
+		 * setting is kept so the choice survives a reload; a narrow window
+		 * falls back to the continuous view without losing it.
+		 */
+		setScorePages(value: boolean) {
+			if (this.scorePages === value) return;
+			this.scorePages = value;
+			localStorage.setItem(SCORE_PAGES_STORAGE, value ? "1" : "0");
+			useUiStore().announce(
+				value ? "Two-page view on wide screens." : "Single continuous score.",
+			);
+		},
+
+		toggleScorePages() {
+			this.setScorePages(!this.scorePages);
 		},
 
 		/**

@@ -28,7 +28,7 @@ import { useAuthStore } from "@/stores/auth";
 import { useMidiStore } from "@/stores/midi";
 import { usePracticeStore } from "@/stores/practice";
 import { useScoreStore, type MeasureFlag } from "@/stores/score";
-import { useSettingsStore } from "@/stores/settings";
+import { SCORE_PAGES_MIN_VIEWPORT, useSettingsStore } from "@/stores/settings";
 import { useThemeStore } from "@/stores/theme";
 import { useUiStore } from "@/stores/ui";
 
@@ -46,6 +46,7 @@ export type CommandSection =
 	| "Score"
 	| "File"
 	| "AI"
+	| "View"
 	| "Settings"
 	| "Help";
 
@@ -1674,6 +1675,52 @@ export function useCommands(): ComputedRef<Command[]> {
 				primary: true,
 				keywords: "audio mp3 wav import listen notate",
 				run: () => ui.openOverlay("audio"),
+			},
+		);
+
+		// ---- View ----
+		list.push(
+			{
+				id: "zoom-in",
+				title: "Zoom the score in",
+				hint: `Currently ${Math.round(settings.scoreZoom * 100)}% — up to 200%`,
+				section: "View",
+				keys: [MOD, "+"],
+				keywords: "zoom in bigger larger enlarge scale view notation",
+				run: () => settings.nudgeScoreZoom(0.1),
+			},
+			{
+				id: "zoom-out",
+				title: "Zoom the score out",
+				hint: `Currently ${Math.round(settings.scoreZoom * 100)}% — down to 50%`,
+				section: "View",
+				keys: [MOD, "-"],
+				keywords: "zoom out smaller reduce scale view notation",
+				run: () => settings.nudgeScoreZoom(-0.1),
+			},
+			{
+				id: "zoom-reset",
+				title: "Reset the score zoom",
+				hint: "Back to 100%",
+				section: "View",
+				keys: [MOD, "0"],
+				keywords: "zoom reset actual size 100 view notation",
+				run: () => settings.resetScoreZoom(),
+			},
+			{
+				id: "two-page",
+				title: settings.scorePages ? "Show one page" : "Show two pages",
+				hint:
+					typeof window !== "undefined" &&
+					window.innerWidth >= SCORE_PAGES_MIN_VIEWPORT
+						? "A page spread on this wide window"
+						: `Needs a window at least ${SCORE_PAGES_MIN_VIEWPORT} px wide`,
+				section: "View",
+				disabled:
+					typeof window !== "undefined" &&
+					window.innerWidth < SCORE_PAGES_MIN_VIEWPORT,
+				keywords: "pages page spread two book layout wide screen",
+				run: () => settings.toggleScorePages(),
 			},
 		);
 

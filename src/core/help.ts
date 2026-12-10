@@ -118,6 +118,14 @@ Tap a staff to move the cursor. Double-tap a staff position to write the pitch a
 The score sheet stays white in every theme, because notation and print are black on paper. The rail, dialogs and charts follow the theme.`,
 	},
 	{
+		id: "view",
+		title: "Zoom and page spread",
+		keywords: "zoom page pages spread two book wide screen scale view controls",
+		body: `The controls at the top right of the score set the scale from 50% to 200%. Ctrl/Cmd++ and Ctrl/Cmd+- change it; Ctrl/Cmd+0 returns to 100%.
+
+On a window 1280 px or wider, the split button switches between one continuous score and two pages side by side. A manual scroll during playback stops the playhead following; Follow playhead below the zoom slider resumes it.`,
+	},
+	{
 		id: "privacy",
 		title: "What leaves this device",
 		keywords: "privacy telemetry analytics errors diagnostics network",

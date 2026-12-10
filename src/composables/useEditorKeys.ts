@@ -72,6 +72,24 @@ export function useEditorKeys() {
 			return;
 		}
 
+		// The score's scale is a view command, so it keeps working while a form
+		// field or the zoom slider has focus.
+		if (mod && (e.key === "+" || e.key === "=")) {
+			e.preventDefault();
+			run("zoom-in");
+			return;
+		}
+		if (mod && e.key === "-") {
+			e.preventDefault();
+			run("zoom-out");
+			return;
+		}
+		if (mod && e.key === "0") {
+			e.preventDefault();
+			run("zoom-reset");
+			return;
+		}
+
 		if (inFormField(e.target)) {
 			// Escape leaves a text field and hands the keyboard back to the score.
 			if (e.key === "Escape") {

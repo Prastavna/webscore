@@ -196,7 +196,7 @@ test("keyboard focus reaches the score and the score reads as text", async ({
 	// region. A browser that restores focus near the end of the page may need a
 	// few Tabs to wrap around to it.
 	const skip = page.getByRole("link", { name: "Skip to the score" });
-	for (let i = 0; i < 6; i++) {
+	for (let i = 0; i < 12; i++) {
 		if (await skip.evaluate((el) => el === document.activeElement)) break;
 		await page.keyboard.press("Tab");
 	}

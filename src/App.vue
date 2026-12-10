@@ -32,7 +32,6 @@ import CommandPalette from "./components/editor/CommandPalette.vue";
 import ContextTip from "./components/editor/ContextTip.vue";
 import DiagnosticsDialog from "./components/editor/DiagnosticsDialog.vue";
 import FirstRunDialog from "./components/editor/FirstRunDialog.vue";
-import FollowPlayhead from "./components/editor/FollowPlayhead.vue";
 import HelpDialog from "./components/editor/HelpDialog.vue";
 import KeyboardMap from "./components/editor/KeyboardMap.vue";
 import Masthead from "./components/editor/Masthead.vue";
@@ -42,6 +41,7 @@ import RecoveryBanner from "./components/editor/RecoveryBanner.vue";
 import ScoreCanvas from "./components/editor/ScoreCanvas.vue";
 import ScoreLibrary from "./components/editor/ScoreLibrary.vue";
 import ScoreTextDialog from "./components/editor/ScoreTextDialog.vue";
+import ScoreViewControls from "./components/editor/ScoreViewControls.vue";
 import SettingsDialog from "./components/editor/SettingsDialog.vue";
 import SideRail from "./components/editor/SideRail.vue";
 import StatusBar from "./components/editor/StatusBar.vue";
@@ -150,7 +150,7 @@ onBeforeUnmount(() => {
 			@discard="autosave.discardPending()"
 		/>
 
-		<div class="flex min-h-0 flex-1 flex-col lg:flex-row">
+		<div class="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
 			<RailToggle />
 			<SideRail
 				id="rail-panels"
@@ -158,8 +158,10 @@ onBeforeUnmount(() => {
 			/>
 			<RailHandle />
 
-			<div class="relative flex min-h-0 flex-1 flex-col">
-				<main class="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-4 lg:p-6">
+			<div class="relative flex min-h-0 min-w-0 flex-1 flex-col">
+				<main
+					class="scrollbar-thin min-h-0 min-w-0 flex-1 overflow-auto p-4 lg:p-6"
+				>
 					<div class="print-area mx-auto flex min-h-full max-w-5xl flex-col">
 						<div class="hidden text-center print:block">
 							<h1 class="display-title text-2xl">
@@ -173,10 +175,7 @@ onBeforeUnmount(() => {
 					</div>
 				</main>
 
-				<FollowPlayhead
-					v-if="scoreStore.isPlaying && !ui.followPlayhead"
-					class="absolute right-4 top-3 z-30 print:hidden"
-				/>
+				<ScoreViewControls class="absolute right-4 top-3 z-30 print:hidden" />
 			</div>
 		</div>
 

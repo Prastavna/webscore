@@ -81,6 +81,10 @@ command palette.
   has them, sit under its staff, and dynamics below it. Clicking a note selects
   it; clicking a staff also chooses that hand; clicking past the last note, or
   in an empty bar, puts the cursor at the append position.
+- The **view controls** at the top right of the score set the score zoom from
+  50% to 200%. On a window 1280 px or wider, the split button switches between
+  one continuous score and two pages side by side. The same choices are in the
+  command palette, and `Ctrl/Cmd` + `+`, `-` and `0` zoom in, out and reset.
 - The **touch entry** sits above the status bar when it is on. It shows a piano
   keybed, a fretboard or drum pads for the part being written.
 - The **status bar** says which part, bar/beat and voice you are on, whether the
@@ -1010,6 +1014,8 @@ selected part.
 | `Ctrl/Cmd+S` | Save now |
 | `Ctrl/Cmd+K` | Open the command palette |
 | `Ctrl/Cmd+P` | Print / Save as PDF |
+| `Ctrl/Cmd++` / `Ctrl/Cmd+-` | Zoom the score in / out |
+| `Ctrl/Cmd+0` | Reset the score zoom to 100% |
 | `Ctrl/Cmd+,` | Open settings |
 | `Ctrl/Cmd+A` | Select the whole current voice |
 | `Ctrl/Cmd+C` / `X` / `V` / `D` | Copy / cut / paste / duplicate the selection |
@@ -1044,10 +1050,10 @@ selected part.
 | Palette only | Move the capo down a fret |
 
 On a Mac, the app displays `⌘` where the table says `Ctrl/Cmd`. `Ctrl/Cmd+K`,
-`Ctrl/Cmd+S` and `Ctrl/Cmd+,` work even while a text field has focus; the other
-editor keys do not. On a tab part, plain digits are frets — `0`, `1`, `8` and
-`9` included — so note lengths move to `Shift` + `2`–`7`. The hand keys do
-nothing on a one-staff part.
+`Ctrl/Cmd+S`, `Ctrl/Cmd+,` and the zoom keys work even while a text field has
+focus; the other editor keys do not. On a tab part, plain digits are frets —
+`0`, `1`, `8` and `9` included — so note lengths move to `Shift` + `2`–`7`. The
+hand keys do nothing on a one-staff part.
 
 ## Troubleshooting
 

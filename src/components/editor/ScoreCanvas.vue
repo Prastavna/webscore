@@ -47,6 +47,7 @@ import { chordForDisplay } from "@/core/chord-symbol";
 import { performanceMeasures } from "@/core/form";
 import { getDrum, getInstrument, tuningFor } from "@/core/instruments";
 import { voiceFor } from "@/core/kits";
+import { layoutFor, pageDimensions, planPrintPages } from "@/core/layout";
 import {
 	PPQ,
 	type Clef,
@@ -69,7 +70,7 @@ import {
 } from "@/core/touch";
 import { registerFullRenderer } from "@/lib/render-bus";
 import { useScoreStore } from "@/stores/score";
-import { useSettingsStore } from "@/stores/settings";
+import { SCORE_PAGES_MIN_VIEWPORT, useSettingsStore } from "@/stores/settings";
 import { useUiStore } from "@/stores/ui";
 
 const store = useScoreStore();
@@ -77,6 +78,12 @@ const settings = useSettingsStore();
 const ui = useUiStore();
 const container = ref<HTMLDivElement>();
 const sheet = ref<HTMLDivElement>();
+const root = ref<HTMLDivElement>();
+const pagedView = ref(false);
+const wideEnough = ref(
+	typeof window !== "undefined" &&
+		window.innerWidth >= SCORE_PAGES_MIN_VIEWPORT,
+);
 const playheadStyle = ref<Record<string, string> | null>(null);
 const caretStyle = ref<Record<string, string> | null>(null);
 
@@ -194,6 +201,12 @@ let renderedFirstSystem = 0;
 let renderedLastSystem = 0;
 let lastSystemHeight = 0;
 let lastMeasuresPerSystem = 1;
+/** Top of each system in canvas coordinates; pages are not a linear grid. */
+let systemTops: number[] = [];
+/** Left edge of each system, for a two-page spread. */
+let systemLefts: number[] = [];
+/** CSS zoom currently applied to the score root. */
+let viewScale = 1;
 /** The scroll position a follow move asked for, so the reader's scroll is not mistaken for it. */
 let lastFollowScrollTop: number | null = null;
 let lastFollowScrollAt = 0;
@@ -710,10 +723,10 @@ function drawSystemAnnotations(
 	firstMeasure: number,
 	lastMeasure: number,
 	measureW: number,
+	left: number,
 	staffTop: number,
 ) {
-	const xOf = (measure: number) =>
-		MARGIN_X + (measure - firstMeasure) * measureW;
+	const xOf = (measure: number) => left + (measure - firstMeasure) * measureW;
 	const topY = staffTop - 6;
 	ctx.save();
 	ctx.setFillStyle(INK);
@@ -780,26 +793,63 @@ function drawSystemAnnotations(
 	ctx.restore();
 }
 
+/** Apply the view scale, and the fixed grid width when pages are showing. */
+function applyRootView(paged: boolean, width: number) {
+	const el = root.value;
+	if (!el) return;
+	if (paged) {
+		el.style.zoom = String(viewScale);
+		el.style.width = `${width}px`;
+		el.style.marginInline = "auto";
+	} else {
+		el.style.zoom = viewScale === 1 ? "" : String(viewScale);
+		el.style.width = "";
+		el.style.marginInline = "";
+	}
+}
+
 function render() {
 	const el = container.value;
 	if (!el) return;
-	// Emptying the canvas briefly collapses the scroll height. Chrome then
-	// clamps a phone's page scroll to the top, so every redraw would undo the
-	// scroll that triggered it. Hold the old height until the new engraving is
-	// in place, then let the container take its natural height again.
-	const heldHeight = el.offsetHeight;
-	if (heldHeight > 0) el.style.minHeight = `${heldHeight}px`;
-	el.innerHTML = "";
-	eventBoxes = [];
-	measureBoxes = [];
-	tickSpans = [];
-	drawnNotes = new Map();
 
 	const score = store.score;
-	const width = Math.max(360, el.clientWidth);
-	const usable = width - MARGIN_X * 2;
-	const measuresPerSystem = Math.max(1, Math.floor(usable / 300));
-	const measureW = Math.floor(usable / measuresPerSystem);
+	// A full pass is output-only: print and image export crop a continuous
+	// score, so the page spread must not leak into it.
+	const full = renderEverything;
+	renderEverything = false;
+	const paged = !full && settings.scorePages && wideEnough.value;
+	pagedView.value = paged;
+
+	const layout = layoutFor(score);
+	const page = pageDimensions(layout);
+	const pageWidth = page.width;
+	let pageHeight = page.height;
+	const pageMargin = Math.min(
+		layout.margin,
+		Math.floor(Math.min(pageWidth, page.height) / 3),
+	);
+	const pageGap = 24;
+	const pageOuter = 16;
+	const titleSpace = layout.titleBlock ? 56 : 0;
+
+	let width = 0;
+	let usable = 0;
+	let measuresPerSystem = 1;
+	let measureW = 1;
+	if (paged) {
+		usable = pageWidth - pageMargin * 2;
+		measuresPerSystem = Math.max(1, Math.floor(usable / 300));
+		measureW = Math.floor(usable / measuresPerSystem);
+	} else {
+		// Output always engraves at 100%; the reader's zoom returns on the next
+		// frame, after print or image export has cloned the SVG.
+		viewScale = full ? 1 : settings.scoreZoom;
+		applyRootView(false, 0);
+		width = Math.max(360 / viewScale, el.clientWidth);
+		usable = width - MARGIN_X * 2;
+		measuresPerSystem = Math.max(1, Math.floor(usable / 300));
+		measureW = Math.floor(usable / measuresPerSystem);
+	}
 
 	// Slice every voice of every staff into measures, keeping each event's index
 	// within its own voice so the cursor and click handling stay local to the
@@ -843,28 +893,95 @@ function render() {
 		SYSTEM_GAP +
 		ANNOTATION_H;
 	const systemCount = Math.ceil(measureCount / measuresPerSystem);
-	const totalHeight = systemCount * systemHeight + 40;
+	// A dense score may be taller than a sheet of paper. Keep it whole rather
+	// than clipping the bottom staff: the screen page grows to one system.
+	if (paged && systemHeight + pageMargin * 2 + titleSpace > pageHeight) {
+		pageHeight = systemHeight + pageMargin * 2 + titleSpace + 12;
+	}
+	let totalHeight = 0;
+	let pagePlans: ReturnType<typeof planPrintPages> = [];
+	let pageColumns = 1;
+	if (paged) {
+		const systemsPerPage = Math.max(
+			1,
+			Math.min(
+				layout.systemsPerPage,
+				Math.floor((pageHeight - pageMargin * 2 - titleSpace) / systemHeight),
+			),
+		);
+		pagePlans = planPrintPages(systemCount, {
+			...layout,
+			systemsPerPage,
+			// The title takes its own space above the music; it does not cost a
+			// system on the screen spread, where the reader wants both pages full.
+			titleBlock: false,
+		});
+		pageColumns = Math.min(2, Math.max(1, pagePlans.length));
+		width =
+			pageWidth * pageColumns + pageGap * (pageColumns - 1) + pageOuter * 2;
+		const scroller = scrollContainer();
+		const available = Math.max(
+			280,
+			(scroller?.clientWidth ?? window.innerWidth) - 48,
+		);
+		// Fit the two pages into the window at 100%; the reader's zoom then
+		// acts on top, and horizontal scrolling takes over when it no longer fits.
+		viewScale = Math.min(1, available / width) * settings.scoreZoom;
+		applyRootView(true, width);
+		const rows = Math.ceil(pagePlans.length / pageColumns);
+		totalHeight =
+			pageOuter * 2 + rows * pageHeight + Math.max(0, rows - 1) * pageGap;
+		systemTops = [];
+		systemLefts = [];
+		const titleHeight = layout.titleBlock ? 56 : 0;
+		for (let p = 0; p < pagePlans.length; p++) {
+			const plan = pagePlans[p];
+			const column = p % pageColumns;
+			const row = Math.floor(p / pageColumns);
+			const pageX = pageOuter + column * (pageWidth + pageGap);
+			const pageY = pageOuter + row * (pageHeight + pageGap);
+			const header = p === 0 ? titleHeight : 0;
+			const top = pageY + pageMargin + header + 10;
+			for (let i = 0; i < plan.systems; i++) {
+				const system = plan.firstSystem + i;
+				systemTops[system] = top + i * systemHeight;
+				systemLefts[system] = pageX + pageMargin;
+			}
+		}
+	} else {
+		totalHeight = systemCount * systemHeight + 40;
+		systemTops = Array.from(
+			{ length: systemCount },
+			(_, system) => 10 + system * systemHeight,
+		);
+		systemLefts = Array.from({ length: systemCount }, () => MARGIN_X);
+	}
 
 	// The editor is a long, scrollable score. Drawing every system on every
 	// change is what made a 96-bar, six-part score take seconds to move through,
 	// so only the systems near the viewport are engraved. The caret and any
 	// selection end are always included, and output asks for one full pass.
-	const full = renderEverything;
-	renderEverything = false;
-	const viewportTop = -el.getBoundingClientRect().top;
-	const viewportBottom = viewportTop + (window.innerHeight || 900);
-	let firstSystem = full
-		? 0
-		: Math.max(
-				0,
-				Math.floor((viewportTop - WINDOW_BUFFER_PX - 10) / systemHeight),
-			);
-	let lastSystem = full
-		? systemCount - 1
-		: Math.min(
-				systemCount - 1,
-				Math.floor((viewportBottom + WINDOW_BUFFER_PX - 10) / systemHeight),
-			);
+	const viewportTop = -el.getBoundingClientRect().top / viewScale;
+	const viewportBottom = viewportTop + (window.innerHeight || 900) / viewScale;
+	let firstSystem = 0;
+	let lastSystem = systemCount - 1;
+	if (!full) {
+		firstSystem = systemCount;
+		for (let system = 0; system < systemCount; system++) {
+			if (systemTops[system] + systemHeight >= viewportTop - WINDOW_BUFFER_PX) {
+				firstSystem = system;
+				break;
+			}
+		}
+		lastSystem = 0;
+		for (let system = 0; system < systemCount; system++) {
+			if (systemTops[system] <= viewportBottom + WINDOW_BUFFER_PX) {
+				lastSystem = system;
+			} else {
+				break;
+			}
+		}
+	}
 	const includeMeasure = (measure: number) => {
 		const system = Math.max(
 			0,
@@ -888,6 +1005,20 @@ function render() {
 	lastSystemHeight = systemHeight;
 	lastMeasuresPerSystem = measuresPerSystem;
 
+	// Emptying the canvas briefly collapses the scroll height. Chrome then
+	// clamps a phone's page scroll to the top, so every redraw would undo the
+	// scroll that triggered it. Hold the old height until the new engraving is
+	// in place, then let the container take its natural height again.
+	const heldHeight = el.offsetHeight;
+	if (heldHeight > 0) el.style.minHeight = `${heldHeight}px`;
+	el.innerHTML = "";
+	eventBoxes = [];
+	measureBoxes = [];
+	tickSpans = [];
+	drawnNotes = new Map();
+	el.dataset.paged = paged ? "1" : "0";
+	el.dataset.pages = String(paged ? pagePlans.length : 0);
+
 	// The print sheet crops this drawing into pages instead of engraving a
 	// second time, so it needs the geometry rather than the DOM's opinion of it.
 	// The count leaves out the blank measure kept for appending: a last written
@@ -906,6 +1037,60 @@ function render() {
 	const renderer = new Renderer(el, Renderer.Backends.SVG);
 	renderer.resize(width, totalHeight);
 	const ctx = renderer.getContext();
+
+	if (paged) {
+		for (let p = 0; p < pagePlans.length; p++) {
+			const column = p % pageColumns;
+			const row = Math.floor(p / pageColumns);
+			const pageX = pageOuter + column * (pageWidth + pageGap);
+			const pageY = pageOuter + row * (pageHeight + pageGap);
+			ctx.save();
+			ctx.setFillStyle("#ffffff");
+			ctx.setStrokeStyle("#b4bac1");
+			ctx.beginPath();
+			ctx.rect(pageX, pageY, pageWidth, pageHeight);
+			ctx.fill();
+			ctx.stroke();
+			ctx.restore();
+
+			if (p === 0 && layout.titleBlock) {
+				ctx.save();
+				ctx.setFillStyle(INK);
+				ctx.setFont("Bodoni Moda, Georgia, serif", 22, "bold");
+				const title = score.title || "Untitled Score";
+				const titleWidth = ctx.measureText(title).width;
+				ctx.fillText(
+					title,
+					pageX + pageWidth / 2 - titleWidth / 2,
+					pageY + pageMargin + 24,
+				);
+				if (score.composer.trim()) {
+					ctx.setFont("IBM Plex Sans, system-ui", 11, "normal");
+					const composerWidth = ctx.measureText(score.composer).width;
+					ctx.fillText(
+						score.composer,
+						pageX + pageWidth / 2 - composerWidth / 2,
+						pageY + pageMargin + 42,
+					);
+				}
+				ctx.restore();
+			}
+
+			if (layout.pageNumbers) {
+				ctx.save();
+				ctx.setFillStyle(INK_MUTED);
+				ctx.setFont("IBM Plex Sans, system-ui", 10, "normal");
+				const label = `${p + 1} / ${pagePlans.length}`;
+				const labelWidth = ctx.measureText(label).width;
+				ctx.fillText(
+					label,
+					pageX + pageWidth / 2 - labelWidth / 2,
+					pageY + pageHeight - pageMargin / 2,
+				);
+				ctx.restore();
+			}
+		}
+	}
 
 	const marks = new Map<number, MeasureMark>();
 	for (const mark of score.marks ?? []) marks.set(mark.measure, mark);
@@ -939,7 +1124,8 @@ function render() {
 			firstMeasure + measuresPerSystem,
 			measureCount,
 		);
-		const sysY = 10 + sys * systemHeight;
+		const sysY = systemTops[sys] ?? 10 + sys * systemHeight;
+		const left = systemLefts[sys] ?? MARGIN_X;
 
 		const systemStaves: Stave[] = [];
 		// First note x in each measure of the reference staff, for the playhead.
@@ -967,7 +1153,7 @@ function render() {
 				// Leave room for the first system's bar number at the margin.
 				ctx.fillText(
 					part.name,
-					MARGIN_X + (partIndex === 0 ? 30 : 0),
+					left + (partIndex === 0 ? 30 : 0),
 					partTop + 14,
 				);
 				ctx.restore();
@@ -984,7 +1170,7 @@ function render() {
 				const staffHeight = NOTATION_H + (isTabStaff ? TAB_H : 0);
 
 				for (let m = firstMeasure; m < lastMeasure; m++) {
-					const x = MARGIN_X + (m - firstMeasure) * measureW;
+					const x = left + (m - firstMeasure) * measureW;
 					const stave = new Stave(x, staffTop + 20, measureW);
 					const mark = marks.get(m);
 					stave.setBegBarType(
@@ -1295,11 +1481,7 @@ function render() {
 		ctx.setFont("IBM Plex Sans, system-ui", 9, "normal");
 		ctx.setFillStyle(INK_MUTED);
 		const systemBarNumber = score.pickup ? firstMeasure : firstMeasure + 1;
-		ctx.fillText(
-			String(systemBarNumber),
-			MARGIN_X + 4,
-			sysY + ANNOTATION_H + 13,
-		);
+		ctx.fillText(String(systemBarNumber), left + 4, sysY + ANNOTATION_H + 13);
 		ctx.restore();
 
 		drawSystemAnnotations(
@@ -1309,13 +1491,14 @@ function render() {
 			firstMeasure,
 			lastMeasure,
 			measureW,
+			left,
 			sysY + ANNOTATION_H,
 		);
 
 		// Remember where each written bar sits. The playhead is built later
 		// from the performance order, so a repeat can point back here.
 		for (let m = firstMeasure; m < lastMeasure; m++) {
-			const x = MARGIN_X + (m - firstMeasure) * measureW;
+			const x = left + (m - firstMeasure) * measureW;
 			measureGeometry.set(m, {
 				x0: x,
 				x1: x + measureW,
@@ -1499,8 +1682,8 @@ function localPoint(e: PointerEvent): { x: number; y: number } | null {
 	if (!el) return null;
 	const rect = el.getBoundingClientRect();
 	return {
-		x: e.clientX - rect.left,
-		y: e.clientY - rect.top + el.scrollTop,
+		x: (e.clientX - rect.left) / viewScale,
+		y: (e.clientY - rect.top + el.scrollTop) / viewScale,
 	};
 }
 
@@ -1517,8 +1700,8 @@ function onClick(e: MouseEvent) {
 	if (!el) return;
 	const rect = el.getBoundingClientRect();
 	commitAt(
-		e.clientX - rect.left,
-		e.clientY - rect.top + el.scrollTop,
+		(e.clientX - rect.left) / viewScale,
+		(e.clientY - rect.top + el.scrollTop) / viewScale,
 		e.shiftKey,
 	);
 }
@@ -1775,8 +1958,8 @@ function revealDuringPlayback(top: number, bottom: number) {
 		el.getBoundingClientRect().top -
 		main.getBoundingClientRect().top +
 		main.scrollTop;
-	const y0 = contentTop + top;
-	const y1 = contentTop + bottom;
+	const y0 = contentTop + top * viewScale;
+	const y1 = contentTop + bottom * viewScale;
 	const viewHeight = main.clientHeight;
 	const margin = Math.min(96, viewHeight * 0.2);
 	const viewTop = main.scrollTop;
@@ -1818,7 +2001,7 @@ function revealPlaybackMeasure(tick: number) {
 	);
 	if (!span) return;
 	const system = Math.floor(span.measure / lastMeasuresPerSystem);
-	const top = 10 + system * lastSystemHeight;
+	const top = systemTops[system] ?? 10 + system * lastSystemHeight;
 	revealDuringPlayback(top, top + lastSystemHeight);
 }
 
@@ -1865,6 +2048,13 @@ function onManualScroll(event: Event) {
 let resizeObserver: ResizeObserver | null = null;
 let unregisterFullRenderer: (() => void) | null = null;
 let scrollElement: HTMLElement | null = null;
+let pageBreakpoint: MediaQueryList | null = null;
+
+function syncPageBreakpoint() {
+	wideEnough.value = pageBreakpoint?.matches ?? false;
+	queueRender();
+}
+
 let renderQueued = false;
 function queueRender() {
 	if (renderQueued) return;
@@ -1894,16 +2084,27 @@ function onScroll(event: Event) {
 	}
 
 	const el = container.value;
-	if (!el || lastSystemHeight <= 0) return;
-	const viewportTop = -el.getBoundingClientRect().top;
-	const viewportBottom = viewportTop + (window.innerHeight || 900);
-	const first = Math.max(
-		0,
-		Math.floor((viewportTop - WINDOW_BUFFER_PX - 10) / lastSystemHeight),
-	);
-	const last = Math.floor(
-		(viewportBottom + WINDOW_BUFFER_PX - 10) / lastSystemHeight,
-	);
+	if (!el || systemTops.length === 0 || lastSystemHeight <= 0) return;
+	const viewportTop = -el.getBoundingClientRect().top / viewScale;
+	const viewportBottom = viewportTop + (window.innerHeight || 900) / viewScale;
+	let first = systemTops.length;
+	for (let system = 0; system < systemTops.length; system++) {
+		if (
+			systemTops[system] + lastSystemHeight >=
+			viewportTop - WINDOW_BUFFER_PX
+		) {
+			first = system;
+			break;
+		}
+	}
+	let last = 0;
+	for (let system = 0; system < systemTops.length; system++) {
+		if (systemTops[system] <= viewportBottom + WINDOW_BUFFER_PX) {
+			last = system;
+		} else {
+			break;
+		}
+	}
 	if (first !== renderedFirstSystem || last !== renderedLastSystem) {
 		queueRender();
 	}
@@ -1916,6 +2117,11 @@ onMounted(() => {
 	unregisterFullRenderer = registerFullRenderer(() => {
 		renderEverything = true;
 		render();
+		// Print and image export clone the continuous drawing synchronously.
+		// Restore the reader's view on the next frame, after the clone is made.
+		if (settings.scorePages || settings.scoreZoom !== 1) {
+			requestAnimationFrame(queueRender);
+		}
 	});
 	scrollElement = scrollContainer();
 	scrollElement?.addEventListener("wheel", onManualScroll, { passive: true });
@@ -1925,6 +2131,12 @@ onMounted(() => {
 	scrollElement?.addEventListener("pointerdown", onManualScroll, {
 		passive: true,
 	});
+	pageBreakpoint = window.matchMedia(
+		`(min-width: ${SCORE_PAGES_MIN_VIEWPORT}px)`,
+	);
+	wideEnough.value = pageBreakpoint.matches;
+	pageBreakpoint.addEventListener("change", syncPageBreakpoint);
+	window.addEventListener("resize", queueRender);
 	window.addEventListener("scroll", onScroll, {
 		passive: true,
 		capture: true,
@@ -1936,6 +2148,8 @@ onBeforeUnmount(() => {
 	scrollElement?.removeEventListener("wheel", onManualScroll);
 	scrollElement?.removeEventListener("touchmove", onManualScroll);
 	scrollElement?.removeEventListener("pointerdown", onManualScroll);
+	pageBreakpoint?.removeEventListener("change", syncPageBreakpoint);
+	window.removeEventListener("resize", queueRender);
 	window.removeEventListener("scroll", onScroll, { capture: true });
 });
 
@@ -1943,6 +2157,24 @@ watch(() => store.score, queueRender, { deep: true });
 watch(() => store.cursor, updateEmphasis, { deep: true });
 watch(() => store.selection, updateEmphasis, { deep: true });
 watch(() => settings.concertPitch, queueRender);
+watch([() => settings.scoreZoom, () => settings.scorePages], () => {
+	// Re-engraving changes the scroll height. Keep the same relative place,
+	// unless playback is holding the view on the playhead already.
+	const main = scrollContainer();
+	const keepPlace = !store.isPlaying || !ui.followPlayhead;
+	const ratio =
+		main && main.scrollHeight > main.clientHeight
+			? main.scrollTop / (main.scrollHeight - main.clientHeight)
+			: 0;
+	queueRender();
+	if (keepPlace) {
+		requestAnimationFrame(() => {
+			if (!main) return;
+			const range = main.scrollHeight - main.clientHeight;
+			if (range > 0) main.scrollTop = ratio * range;
+		});
+	}
+});
 watch(() => store.playbackTick, updatePlayhead);
 // A fresh playback starts in follow mode. Manual scrolling can turn it off
 // without stopping the music; the visible control turns it back on.
@@ -1976,7 +2208,7 @@ watch(
 </script>
 
 <template>
-	<div class="relative flex min-h-0 flex-1 flex-col">
+	<div ref="root" class="relative flex min-h-0 flex-1 flex-col">
 		<div
 			id="score"
 			ref="sheet"
@@ -1985,7 +2217,10 @@ watch(
 			aria-roledescription="score editor"
 			:aria-label="scoreAriaLabel"
 			aria-keyshortcuts="A B C D E F G"
-			class="sheet score-canvas relative flex-1 rounded-[3px] pb-6"
+			:class="[
+				'sheet score-canvas relative flex-1 rounded-[3px] pb-6',
+				pagedView ? 'sheet-paged' : '',
+			]"
 			style="touch-action: pan-y pinch-zoom"
 			@click="onClick"
 			@pointerdown="onTouchPointerDown"

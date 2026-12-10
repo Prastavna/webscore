@@ -437,8 +437,10 @@
 		box-shadow:
 			0 1px 2px rgb(22 24 29 / 0.06),
 			0 8px 24px -12px rgb(22 24 29 / 0.18);
-		/* Paper is paper: the light palette is scoped back inside it so a hint
-		   or a keycap drawn on the page stays readable in dark mode. */
+		/*
+		 * Paper is paper: the light palette is scoped back inside it so a hint
+		 * or a keycap drawn on the page stays readable in dark mode.
+		 */
 		--color-ink: #16181d;
 		--color-ink-2: #474d57;
 		--color-ink-3: #5f6672;
@@ -454,6 +456,17 @@
 		--color-saffron-2: #8a6410;
 		--color-saffron-soft: #fcf3df;
 		color: var(--color-ink);
+	}
+
+	/* Pages carry their own paper, so the sheet around them gives way. */
+	.sheet-paged {
+		background: transparent;
+		border-color: transparent;
+		box-shadow: none;
+	}
+
+	.score-zoom {
+		accent-color: var(--color-saffron);
 	}
 
 	.note-hint {
@@ -531,6 +544,14 @@
 		scrollbar-width: thin;
 		scrollbar-color: var(--color-rule-2) transparent;
 	}
+}
+
+/*
+ * A spread may use the whole score column; one sheet keeps its measured width.
+ * Unlayered so it clears the `max-w-5xl` utility on the same element.
+ */
+main:has(.sheet-paged) .print-area {
+	max-width: none;
 }
 
 /*
