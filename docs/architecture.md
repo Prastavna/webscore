@@ -84,6 +84,7 @@ src/
     layout.ts             Page geometry and the system-per-page planner
     templates.ts          Starter scores built as ordinary Score objects
     musicxml.ts           MusicXML export/import, staves, voices, transposition
+    mxl.ts                Compressed MusicXML (`.mxl`) archive reader
     smf.ts                Standard MIDI File read/write in performance order
     webscore.ts           Native JSON file, schema version and validation
     playback.ts           Web Audio transport, loops, speed, count-in and click
@@ -800,7 +801,10 @@ bar tempi write their barline and direction elements. A chord symbol writes a
 printed spelling in `<kind text="…">`, with a `<bass>` for a slash chord. It is
 written in the part's written key, like its notes.
 
-Import is deliberately best-effort and accepts `score-partwise` only. It reads
+Import is deliberately best-effort and accepts `score-partwise` only. A `.mxl`
+file is a ZIP archive, so `core/mxl.ts` finds the entry `META-INF/container.xml`
+names (and inflates it through `DecompressionStream`) before the XML parser ever
+runs; a plain `.musicxml` or `.xml` passes through unchanged. It reads
 `<staves>` and the numbered clefs, routes each note to the staff and voice named
 in `<staff>`/`<voice>`, keeps chords within their lane, reads `<lyric>` text and
 extenders, reads `<staff-details>` tuning and `<capo>`, and resolves drum voices
@@ -1045,7 +1049,9 @@ programming errors.
   `core/form.test.ts`; page planning in `core/layout.test.ts`; mix rules in
   `core/mix.test.ts`; MusicXML staves, voices, transposition, lyrics,
   tuning/capo, drums, ties, slurs, dynamics, articulations, harmony, pickup and
-  form in `core/musicxml.test.ts`; performance padding and repeats in
+  form in `core/musicxml.test.ts`; `.mxl` archives — container rootfile,
+  stored and deflated entries, and the failure messages — in
+  `core/mxl.test.ts`; performance padding and repeats in
   `core/performance.test.ts`; loop ranges and speed bounds in
   `core/practice.test.ts`; range maths and paste adaptation in
   `core/selection.test.ts`; the undo byte budget in `core/history.test.ts`;

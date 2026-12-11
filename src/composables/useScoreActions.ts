@@ -13,6 +13,7 @@ import {
 import { EXAMPLES } from "@/core/examples";
 import { partEvents } from "@/core/model";
 import { exportMusicXml, importMusicXml } from "@/core/musicxml";
+import { readMusicXmlBytes } from "@/core/mxl";
 import { exportMidi, importMidi } from "@/core/smf";
 import { exportWebscore, importWebscore } from "@/core/webscore";
 import { downloadLibraryBackup, restoreLibraryBackup } from "@/lib/backup";
@@ -31,6 +32,9 @@ import { useUiStore } from "@/stores/ui";
 
 /** A real score is far smaller; the cap keeps the parser's work bounded. */
 const MAX_MIDI_BYTES = 4 * 1024 * 1024;
+
+/** A `.mxl` is read whole before it is unpacked, so it needs its own cap. */
+const MAX_XML_FILE_BYTES = 64 * 1024 * 1024;
 
 function download(filename: string, content: BlobPart, type: string) {
 	const blob = new Blob([content], { type });
@@ -260,12 +264,25 @@ export function useScoreActions() {
 	function importXml() {
 		const input = document.createElement("input");
 		input.type = "file";
-		input.accept = ".musicxml,.xml";
+		// `.mxl` is the compressed form the notation programs hand out; the
+		// reader accepts it as well as plain XML, so the picker must not hide
+		// it.
+		input.accept = ".musicxml,.xml,.mxl,application/vnd.recordare.musicxml";
 		input.addEventListener("change", async () => {
 			const file = input.files?.[0];
 			if (!file) return;
 			try {
-				const score = importMusicXml(await file.text());
+				if (file.size > MAX_XML_FILE_BYTES) {
+					toast.error(
+						`That MusicXML file is ${(file.size / 1024 / 1024).toFixed(0)} MB — the limit is ${MAX_XML_FILE_BYTES / 1024 / 1024} MB.`,
+					);
+					return;
+				}
+				// A `.mxl` is a ZIP, so its bytes are unpacked before the XML
+				// parser sees them; a plain `.musicxml` passes through as text.
+				const score = importMusicXml(
+					await readMusicXmlBytes(new Uint8Array(await file.arrayBuffer())),
+				);
 				if (!confirmReplace("the imported MusicXML file")) return;
 				store.loadScore(score);
 				diagnostics.record("score_imported", { format: "musicxml" });

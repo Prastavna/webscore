@@ -70,10 +70,10 @@ AI never receives the whole score unless you ask it to compose one.`,
 		id: "files",
 		title: "Save, back up and hand over",
 		keywords:
-			"save export import file webscore musicxml midi wav svg png print pdf",
+			"save export import file webscore musicxml mxl compressed midi wav svg png print pdf",
 		body: `Autosave keeps the working score in this browser. Save now (Ctrl/Cmd+S) writes it immediately. The library holds every device score, with search, tags, folders and duplicate.
 
-Export a .webscore file for an exact backup, MusicXML for another notation program, MIDI for a DAW, WAV for listening or stems, SVG/PNG for a picture, or use Print → Save as PDF. A .webscore file is the only format that keeps kits, mix, form and layout exactly.`,
+Import takes a .musicxml, .xml or compressed .mxl file from another notation program. Export a .webscore file for an exact backup, MusicXML for another notation program, MIDI for a DAW, WAV for listening or stems, SVG/PNG for a picture, or use Print → Save as PDF. A .webscore file is the only format that keeps kits, mix, form and layout exactly.`,
 	},
 	{
 		id: "offline",

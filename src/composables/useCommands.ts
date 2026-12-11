@@ -1555,7 +1555,7 @@ export function useCommands(): ComputedRef<Command[]> {
 				title: "Import MusicXML",
 				section: "File",
 				primary: true,
-				keywords: "upload open xml file",
+				keywords: "upload open xml file mxl compressed zip",
 				run: actions.importXml,
 			},
 			{

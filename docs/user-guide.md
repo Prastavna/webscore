@@ -594,7 +594,7 @@ All file actions are in the command palette (`Ctrl/Cmd+K`).
 | Format | What it is for | What it preserves |
 | --- | --- | --- |
 | **`.webscore`** | Backup, moving a score, the exact project file | The whole model: title, composer, tempo, time, key, parts, staves, voices, kits, notes, chords, rests, dots, triplets, grace notes, tremolo, alternate tunings, capo, lyrics and all sixteen drum voices, tab string/fret positions, ties, slurs, dynamics, articulations, chord symbols, pickup, form marks, page layout and mixer levels |
-| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar | Staff notation including grand-staff parts as two staff lanes, independent voices as `<voice>` lanes, written pitch and `<transpose>`, parts, chords, rests, dots, triplets, tab string/fret, tuning and capo, lyrics, drums as unpitched notes with their exact voice, tempo/time/key, ties, slurs, dynamics, articulations, `<harmony>` chord symbols, pickup, repeats/endings/jumps and bar text; grace notes and tremolo on export only |
+| **MusicXML** | Opening the score in Sibelius, Dorico, MuseScore and similar; import accepts `.musicxml`, `.xml` and the compressed `.mxl` | Staff notation including grand-staff parts as two staff lanes, independent voices as `<voice>` lanes, written pitch and `<transpose>`, parts, chords, rests, dots, triplets, tab string/fret, tuning and capo, lyrics, drums as unpitched notes with their exact voice, tempo/time/key, ties, slurs, dynamics, articulations, `<harmony>` chord symbols, pickup, repeats/endings/jumps and bar text; grace notes and tremolo on export only |
 | **MIDI** | A DAW, sequencer, sampler or hardware module | Pitches and exact tick timing at 480 PPQ, repeats expanded into performance order, one track per part with its staves and voices merged, written velocities scaled by the mixer, GM programs from the kit, drums on channel 10 with their exact GM voice, bar tempi |
 | **WAV** | Listening away from the app, a quick mix, or stems for a DAW | A stereo 16-bit render at 44.1 kHz of the performed score, with repeats, ties, dynamics, articulations, voices, mixer levels and master level; one mix or one file per audible part |
 | **SVG** | A scalable picture for a page, slide or another app | The drawn staves, notes, tab, lyrics, chord symbols and part names; white paper background; selection colour turned back to ink |
@@ -644,12 +644,13 @@ articulations write their MusicXML elements. A pickup is measure 0 with
 `implicit="yes"`; repeats, endings, segno/coda, fine, D.C./D.S., rehearsal marks,
 text and bar tempos write their barline and direction elements.
 
-Import is best effort and supports `score-partwise` only; it guesses each
-part's instrument from its name, reads notes, chords, rests, durations, key,
-time, tempo and tab positions, routes notes to the staff and voice named in
-`<staff>`/`<voice>`, and reads lyrics, tuning, capo and each drum's MIDI voice.
-It reads ties, slurs, dynamics and articulations, the pickup, and the form marks
-above. Only the first `<transpose>` in a part is read; a mid-piece transposition
+Import is best effort and accepts `score-partwise` only, as plain `.musicxml`
+or `.xml` and in the compressed `.mxl` archive a notation program usually hands
+out. It guesses each part's instrument from its name, reads notes, chords,
+rests, durations, key, time, tempo and tab positions, routes notes to the staff
+and voice named in `<staff>`/`<voice>`, and reads lyrics, tuning, capo and each
+drum's MIDI voice. It reads ties, slurs, dynamics and articulations, the pickup,
+and the form marks above. Only the first `<transpose>` in a part is read; a mid-piece transposition
 change and `<double>` are not modelled. It skips grace notes and cues. Tremolo
 is written on export but not read on import. Use `.webscore` for a backup and
 MusicXML to move the music into another notation program.
@@ -1066,7 +1067,7 @@ hand keys do nothing on a one-staff part.
 | A cloud save says the score changed elsewhere | Another tab or device saved that row first. The conflict dialog shows both versions; overwrite, open the cloud copy, or save yours as a new copy. Nothing is discarded until you choose. |
 | A cloud feature says it is not configured | This build has no Supabase project. Every local feature still works; check **Settings → Cloud and account** for the exact state. If cloud is wanted again, apply `supabase/migrations/` to a project and set the two `VITE_SUPABASE_*` secrets. |
 | I want to know what the app recorded | **Settings → Privacy and diagnostics → Open the local log**. Usage events are off unless you ticked the box; errors are local and can be exported or cleared. |
-| An import fails | Read the toast. `.webscore` rejects a newer schema and names an invalid field. MusicXML must be `score-partwise`. MIDI refuses SMPTE timing, a missing header/timebase, and files with no notes. The current score is left alone when parsing fails. A MusicXML part with more than one `<transpose>` keeps only the first. |
+| An import fails | Read the toast. `.webscore` rejects a newer schema and names an invalid field. MusicXML must be `score-partwise`, and a `.mxl` archive must hold a score it can find. MIDI refuses SMPTE timing, a missing header/timebase, and files with no notes. The current score is left alone when parsing fails. A MusicXML part with more than one `<transpose>` keeps only the first. |
 | It will not autosave | Private/restricted browsing or a full storage quota can block IndexedDB. Export a `.webscore` file; the app warns when a write fails. |
 | The app will not load offline | Install it once from a production build (`chrome://apps` or the browser's install control) and open it online once so the service worker can cache the shell and chunks. A dev server does not register the worker. Samples and fonts are cached as they are used; AI and cloud always need the network. |
 | WAV export is slow or quiet | Rendering runs offline and can take a few seconds for a long score. A sampled kit that is not cached falls back to the synth, which is quieter than the recorded kit. Check the mixer and master levels first; a muted part is omitted. |
